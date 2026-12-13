@@ -60,6 +60,25 @@ export function buildContextChat(
   }
 }
 
+function scratchImages(header: unknown) {
+  if (typeof header !== 'string' || !header) return undefined
+  try {
+    const parsed: unknown = JSON.parse(header)
+    if (!Array.isArray(parsed) || parsed.length > 2) return undefined
+    const images = parsed.filter((v): v is { type: 'image'; data: string; mimeType: string } => {
+      if (!v || typeof v !== 'object') return false
+      const im = v as { data: unknown; mimeType: unknown }
+      return (
+        typeof im.data === 'string' &&
+        im.data.length <= 11_000_000 &&
+        (im.mimeType === 'image/png' || im.mimeType === 'image/jpeg')
+      )
+    })
+    return images.length ? images : undefined
+  } catch {
+    return undefined
+  }
+}
 export function registerChat(
   app: FastifyInstance,
   store: ReturnType<typeof registerStudy>,
@@ -106,6 +125,7 @@ export function registerChat(
       { turnId: s.turnId, blockId: s.blockId, revision: start.revision },
       images.length ? images : undefined,
       armed?.fileIds.length ? armed.fileIds : undefined,
+      images.length ? true : undefined,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -118,7 +138,13 @@ export function registerChat(
       )
         return res.code(400).send()
       if (!(await models.checkAuth(chat.provider))) return res.code(401).send()
-      if (!res.raw.destroyed) return stream(res, chat)
+      if (!res.raw.destroyed)
+        return stream(
+          res,
+          chat,
+          undefined,
+          path === 'scratch' ? scratchImages(req.headers['x-manta-images']) : undefined,
+        )
     })
   async function stream(
     res: FastifyReply,
@@ -126,6 +152,7 @@ export function registerChat(
     accepted?: { turnId: string; blockId: string; revision: number },
     images?: Parameters<typeof run>[7],
     notebookPageIds?: string[],
+    notebookImages?: boolean,
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -176,7 +203,7 @@ export function registerChat(
             }
           : undefined,
         images,
-        images?.length ? true : undefined,
+        notebookImages,
         notebookPageIds,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')

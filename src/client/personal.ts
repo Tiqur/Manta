@@ -12,7 +12,12 @@ export type Summary = {
   elapsedMs: number
   updatedAt: number
 }
-export type Active = Summary & { draft: string; problem: string; activeSince: number | null }
+export type Active = Summary & {
+  draft: string
+  problem: string
+  activeSince: number | null
+  assistanceUsed?: number
+}
 export type Parked = { id: string; blockId: string; question: string; createdAt: number }
 type Snapshot = {
   blocks: Summary[]
@@ -499,5 +504,6 @@ export function usePersonal(
     park,
     restore,
     discardLocal,
+    reload: load,
   }
 }

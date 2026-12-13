@@ -417,3 +417,57 @@ test('attached notebook pages ride one typed send with page ids; marks persist; 
   expect(r3.statusCode).toBe(200)
   expect(seen[2].images ?? []).toHaveLength(0)
 })
+
+test('scratch images forward to the tutor without notebook guidance; assistance flag sets once', async () => {
+  const seen: { images?: unknown; notebook?: unknown }[] = []
+  const run: typeof tutor = async (
+    _,
+    chat,
+    _signal,
+    emit,
+    _summary,
+    _onVisual,
+    _toolKit,
+    images,
+    notebook,
+  ) => {
+    if (chat.scratch) seen.push({ images, notebook })
+    emit('side')
+  }
+  const a = setup(run)
+  await a.post('blocks', initial)
+  const scratchChat = {
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    topic: 'Study',
+    scratch: true,
+    messages: [{ role: 'user', text: 'side question' }],
+  }
+  const res = await a.app.inject({
+    method: 'POST',
+    url: '/api/scratch',
+    headers: {
+      'x-manta-images': JSON.stringify([
+        {
+          type: 'image',
+          data: Buffer.from([0x89, 0x50]).toString('base64'),
+          mimeType: 'image/png',
+        },
+      ]),
+    },
+    payload: scratchChat,
+  })
+  expect(res.statusCode).toBe(200)
+  expect(seen[0].notebook).toBeUndefined()
+  expect(seen[0].images).toHaveLength(1)
+  const flagged = await a.app.inject({
+    method: 'POST',
+    url: '/api/blocks/b/assistance',
+    payload: {},
+  })
+  expect(flagged.statusCode).toBe(200)
+  expect(flagged.json().assistanceUsed).toBe(1)
+  const ws = await a.workspace()
+  expect(ws.active.assistanceUsed).toBe(1)
+})

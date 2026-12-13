@@ -456,8 +456,8 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
           list.map((t) => t ?? ''),
         )
       const insBlock = db.prepare(
-        `INSERT OR IGNORE INTO blocks(id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR IGNORE INTO blocks(id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash,assistanceUsed)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       for (const bl of blocks) {
         id(bl.id)
@@ -474,6 +474,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
             (bl.revision as number) ?? 0,
             (bl.updatedAt as number) ?? 0,
             (bl.creationHash as string) ?? '',
+            (bl.assistanceUsed as number) ?? 0,
           ).changes,
         )
       }

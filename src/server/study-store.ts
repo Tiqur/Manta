@@ -76,7 +76,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 3 ||
       version === 4 ||
       version === 5 ||
-      version === 6
+      version === 6 ||
+      version === 7
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -95,6 +96,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         )
       if (version < 6)
         db.exec('ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6')
+      if (version < 7)
+        db.exec(
+          'ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7',
+        )
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -115,7 +120,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       ${RELAY_SQL}; PRAGMA user_version=4;
       ALTER TABLE turns ADD COLUMN provider TEXT; ALTER TABLE turns ADD COLUMN model TEXT;
       ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5;
-      ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6;`)
+      ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6;
+      ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7;`)
     makeFts(db)
   })
   function makeFts(handle: typeof db) {
@@ -133,7 +139,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     ?.sql?.toString()
     .includes('fts5')
   const lookup = db.prepare(
-    'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt FROM blocks WHERE id=?',
+    'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
   function turnOut(row: Record<string, unknown>): Turn {
@@ -163,7 +169,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   function workspace() {
     const blocks = db
       .prepare(
-        'SELECT id,title,mode,status,revision,elapsedMs,updatedAt FROM blocks ORDER BY updatedAt DESC,rowid DESC',
+        'SELECT id,title,mode,status,revision,elapsedMs,updatedAt,assistanceUsed FROM blocks ORDER BY updatedAt DESC,rowid DESC',
       )
       .all()
     const activeId = blocks.find((b) => b.status === 'active')?.id as string | undefined
@@ -243,6 +249,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.prepare(
         'UPDATE blocks SET draft=?,status=?,activeSince=?,revision=revision+1,updatedAt=? WHERE id=?',
       ).run(draft, status, activeSince, clock(), key)
+      return block(key)
+    }),
+  )
+  app.post<{ Params: { id: string } }>('/api/blocks/:id/assistance', async (req) =>
+    atomic(() => {
+      const key = id(req.params.id)
+      db.prepare('UPDATE blocks SET assistanceUsed=1 WHERE id=?').run(key)
       return block(key)
     }),
   )

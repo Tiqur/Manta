@@ -282,6 +282,114 @@ function App() {
   const [busy, wait] = useState(false)
   const [scratch, openScratch] = useState(false)
   const [side, sideSet] = useState<Message[]>([])
+  const scratchFreeze = useRef<{ key: string; base: { role: string; text: string }[] } | null>(null)
+  const [scratchImages, setScratchImages] = useState<{ name: string; dataUrl: string }[]>([])
+  const flaggedRef = useRef(new Set<string>())
+  type DetourState = {
+    topic: string
+    expiresAt: number
+    parentDraft: string
+    base: { role: string; text: string }[]
+    messages: Message[]
+  }
+  const [detour, setDetour] = useState<DetourState | null>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('manta-detour') ?? 'null') as DetourState | null
+    } catch {
+      return null
+    }
+  })
+  const [detourArming, setDetourArming] = useState(false)
+  const [detourTopicInput, setDetourTopicInput] = useState('')
+  const [detourInput, setDetourInput] = useState('')
+  const [detourBusy, setDetourBusy] = useState(false)
+  const detourCtrl = useRef<AbortController | null>(null)
+  const [nowTick, setNowTick] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [])
+  useEffect(() => {
+    if (detour) localStorage.setItem('manta-detour', JSON.stringify(detour))
+    else localStorage.removeItem('manta-detour')
+  }, [detour])
+  const finishDetour = async (mode: 'gotit' | 'escalate') => {
+    if (!detour) return
+    const note = '\n[Prerequisite detour queued as its own block.]'
+    if (mode === 'escalate') {
+      try {
+        const created = (await api('blocks', {
+          id: crypto.randomUUID(),
+          title: `Prerequisite: ${detour.topic}`.slice(0, 200),
+          mode: 'learn',
+          problem: `Prerequisite for "${personal.active?.title ?? 'current session'}": ${detour.topic}\nReturn to the unfinished step in the parent session afterwards.`,
+          draft: detour.messages
+            .map((m) => `${m.role === 'user' ? 'You' : 'Tutor'}: ${m.text}`)
+            .join('\n\n')
+            .slice(0, 16000),
+        })) as { id: string; revision: number }
+        await api(`blocks/${created.id}`, { action: 'pause', revision: created.revision }, 'PATCH')
+        await personal.reload()
+        type(detour.parentDraft + note)
+      } catch {
+        fail('Could not queue the prerequisite block; detour kept open.')
+        return
+      }
+    } else {
+      type(detour.parentDraft)
+    }
+    setDetour(null)
+    setDetourArming(false)
+    setDetourInput('')
+  }
+  useEffect(() => {
+    if (detour && detour.expiresAt - nowTick <= 0) void finishDetour('gotit')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detour, nowTick])
+  const sendDetour = async () => {
+    if (!detour || detourBusy || !detourInput.trim()) return
+    const input = detourInput.trim()
+    const user: Message = { role: 'user', text: input }
+    const controller = new AbortController()
+    detourCtrl.current = controller
+    setDetourBusy(true)
+    setDetourInput('')
+    setDetour((d) =>
+      d ? { ...d, messages: [...d.messages, user, { role: 'assistant', text: '' }] } : d,
+    )
+    try {
+      await stream(
+        {
+          ...choice,
+          messages: [...detour.base, ...detour.messages, user]
+            .slice(-16)
+            .map((m) => ({ role: m.role as 'user' | 'assistant', text: m.text })),
+          topic: `Detour — ${detour.topic}`,
+          scratch: true,
+        },
+        controller.signal,
+        (text, field) => {
+          if (field !== 'text') return
+          setDetour((d) =>
+            d
+              ? {
+                  ...d,
+                  messages: d.messages.map((m, i) =>
+                    i === d.messages.length - 1 ? { ...m, text: m.text + text } : m,
+                  ),
+                }
+              : d,
+          )
+        },
+      )
+    } catch {
+      setDetour((d) => (d ? { ...d, messages: d.messages.slice(0, -2) } : d))
+      setDetourInput(input)
+    } finally {
+      setDetourBusy(false)
+      detourCtrl.current = null
+    }
+  }
   const [note, noteSet] = useState('')
   const [parked, park] = useState<string[]>([])
   const [photo, view] = useState('')
@@ -430,22 +538,32 @@ function App() {
       return
     }
     const user: Message = { role: 'user', text: input.trim() }
-    const messages: Message[] = [
-      ...(demo
-        ? [{ role: 'assistant' as const, text: l.prompt }, ...current.turns]
-        : [
-            ...(personal.active?.problem
-              ? [{ role: 'assistant' as const, text: personal.active.problem }]
-              : []),
-            ...personal.messages,
-          ]),
-      ...(temp ? side : []),
-      user,
-    ]
+    const liveBase: Message[] = demo
+      ? [{ role: 'assistant' as const, text: l.prompt }, ...current.turns]
+      : [
+          ...(personal.active?.problem
+            ? [{ role: 'assistant' as const, text: personal.active.problem }]
+            : []),
+          ...personal.messages,
+        ]
+    let base = liveBase
+    if (temp) {
+      // Freeze the permitted context at first scratch use for this block;
+      // later parent turns/draft changes never leak into scratch (M7a).
+      const key = demo ? 'demo' : (personal.active?.id ?? 'none')
+      if (!scratchFreeze.current || scratchFreeze.current.key !== key)
+        scratchFreeze.current = {
+          key,
+          base: liveBase.map((m) => ({ role: m.role, text: m.text })),
+        }
+      base = scratchFreeze.current.base as Message[]
+    }
+    const messages: Message[] = [...base, ...(temp ? side : []), user]
     const controller = new AbortController()
     pending.current = controller
     fail('')
     wait(true)
+    let tempAnswer = ''
     if (temp) noteSet('')
     else if (intent === 'message') type('')
     add(user, temp)
@@ -460,6 +578,7 @@ function App() {
         },
         controller.signal,
         (text, field) => {
+          if (temp && field === 'text') tempAnswer += text
           const update = (rows: Message[]) =>
             rows.map((m, i) =>
               i === rows.length - 1 ? { ...m, [field]: (m[field] ?? '') + text } : m,
@@ -467,7 +586,31 @@ function App() {
           if (temp) sideSet(update)
           else set((b) => ({ ...b, turns: update(b.turns) }))
         },
+        undefined,
+        undefined,
+        undefined,
+        temp && scratchImages.length
+          ? {
+              'x-manta-images': JSON.stringify(
+                scratchImages.map((s) => {
+                  const comma = s.dataUrl.indexOf(',')
+                  const mime = /:(.*?);/.exec(s.dataUrl.slice(0, comma))?.[1] ?? 'image/png'
+                  return { type: 'image', data: s.dataUrl.slice(comma + 1), mimeType: mime }
+                }),
+              ),
+            }
+          : undefined,
       )
+      if (temp && tempAnswer.trim()) {
+        setScratchImages([])
+        const activeId = personal.active?.id
+        if (!demo && activeId && !flaggedRef.current.has(activeId)) {
+          flaggedRef.current.add(activeId)
+          void api(`blocks/${activeId}/assistance`, {})
+            .then(() => personal.reload())
+            .catch(() => {})
+        }
+      }
     } catch (e) {
       if (!controller.signal.aborted) fail((e as Error).message)
       if (temp) {
@@ -525,7 +668,8 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  title="Scratch chat (Ctrl+J)"
+                  title={detour ? 'Finish the detour first (no nesting)' : 'Scratch chat (Ctrl+J)'}
+                  disabled={!!detour}
                   onClick={() => openScratch(true)}
                 >
                   <MessageSquareDashed />
@@ -768,6 +912,23 @@ function App() {
                           Hint
                         </button>
                       )}
+                      {!demo && personal.active && (
+                        <button
+                          disabled={busy || !!detour}
+                          title={
+                            detour
+                              ? 'A detour is already running (no nesting)'
+                              : 'Park the current step for a 5-minute prerequisite detour'
+                          }
+                          style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
+                          onClick={() => {
+                            setDetourTopicInput('')
+                            setDetourArming(true)
+                          }}
+                        >
+                          Detour
+                        </button>
+                      )}
                       {retry && (
                         <button
                           disabled={
@@ -845,7 +1006,7 @@ function App() {
                     ? 'Today'
                     : `Practice · ${l.section}`
                   : personal.active
-                    ? `Session elapsed ${format(personal.elapsedSec)}`
+                    ? `Session elapsed ${format(personal.elapsedSec)}${personal.active?.assistanceUsed ? ' · assistance used' : ''}`
                     : 'Today'}
               </span>
               {demo ? (
@@ -1013,6 +1174,110 @@ function App() {
           </div>
         </footer>
       </div>
+      {(detourArming || detour) && (
+        <div
+          className="scratch"
+          style={{ borderLeft: '4px solid #c5b280' }}
+          aria-label="Prerequisite detour"
+        >
+          <div className="row between">
+            <strong>Detour{detour ? ` — ${detour.topic}` : ''}</strong>
+            <span className="row" style={{ gap: 6, alignItems: 'center' }}>
+              {detour && (
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 12,
+                    color: detour.expiresAt - nowTick < 60000 ? '#e05a4e' : 'var(--gold)',
+                  }}
+                >
+                  {Math.max(0, Math.floor((detour.expiresAt - nowTick) / 60000))}:
+                  {String(
+                    Math.max(0, Math.floor(((detour.expiresAt - nowTick) % 60000) / 1000)),
+                  ).padStart(2, '0')}
+                </span>
+              )}
+              {!detour && (
+                <button type="button" onClick={() => setDetourArming(false)}>
+                  ×
+                </button>
+              )}
+            </span>
+          </div>
+          {!detour ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const topic = detourTopicInput.trim() || 'Prerequisite'
+                setDetour({
+                  topic,
+                  expiresAt: Date.now() + 300_000,
+                  parentDraft: draft,
+                  base: [
+                    ...(personal.active?.problem
+                      ? [{ role: 'assistant', text: personal.active.problem }]
+                      : []),
+                    ...personal.messages
+                      .filter((m) => m.text)
+                      .map((m) => ({ role: m.role, text: m.text })),
+                  ],
+                  messages: [],
+                })
+                setDetourArming(false)
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+            >
+              <small>
+                Park the current step for 5 minutes. Your draft is checkpointed and restored after;
+                finishing a detour never grants credit.
+              </small>
+              <input
+                value={detourTopicInput}
+                onChange={(e) => setDetourTopicInput(e.target.value)}
+                placeholder="What is blocking you? (e.g. why determinants vanish)"
+                aria-label="Detour topic"
+              />
+              <button type="submit">Start 5-minute detour</button>
+            </form>
+          ) : (
+            <>
+              <div className="scratchbody">
+                <Turns messages={detour.messages} />
+              </div>
+              <form
+                className="composer"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (detourBusy) detourCtrl.current?.abort()
+                  else void sendDetour()
+                }}
+              >
+                <textarea
+                  rows={1}
+                  maxLength={16000}
+                  value={detourInput}
+                  onChange={(e) => setDetourInput(e.target.value)}
+                  placeholder="Ask about the prerequisite…"
+                  aria-label="Detour message"
+                />
+                <button type="submit">{detourBusy ? 'Stop' : 'Send'}</button>
+              </form>
+              <div className="row between">
+                <button type="button" onClick={() => void finishDetour('escalate')}>
+                  Escalate prerequisite
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void finishDetour('gotit')}
+                  style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
+                >
+                  Got it — back to task
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {scratch && (
         <div className="scratch">
           <div className="row between">
@@ -1022,23 +1287,125 @@ function App() {
             </button>
           </div>
           <small>Temporary · {l.title}</small>
+          <small style={{ display: 'block', color: 'var(--muted)' }}>
+            Context is frozen from when you opened this. Answers here count as assistance on this
+            attempt.
+          </small>
           <div className="scratchbody">
             <Turns messages={side} />
             <div ref={sideEnd} />
           </div>
+          {scratchImages.length > 0 && (
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {scratchImages.map((s, i) => (
+                <span key={i} className="row" style={{ alignItems: 'center', gap: 2 }}>
+                  <img
+                    src={s.dataUrl}
+                    alt={s.name}
+                    style={{ height: 36, borderRadius: 4, border: '1px solid var(--edge)' }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${s.name}`}
+                    onClick={() => setScratchImages((a) => a.filter((_, j) => j !== i))}
+                    style={{ padding: '1px 5px' }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           {error && <p role="alert">{error}</p>}
           {composer(true)}
-          <div className="row between">
-            <button
-              disabled={busy}
-              onClick={() => {
-                noteSet('')
-                sideSet([])
-                openScratch(false)
+          <label className="row" style={{ gap: 6, alignItems: 'center', fontSize: 12 }}>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              style={{ display: 'none' }}
+              id="scratch-upload"
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])].slice(0, 2 - scratchImages.length)
+                for (const f of files) {
+                  if (f.size > 8_000_000) continue
+                  const reader = new FileReader()
+                  reader.onload = () =>
+                    setScratchImages((a) =>
+                      a.length < 2 ? [...a, { name: f.name, dataUrl: String(reader.result) }] : a,
+                    )
+                  reader.readAsDataURL(f)
+                }
+                e.target.value = ''
               }}
+            />
+            <button
+              type="button"
+              onClick={() => document.getElementById('scratch-upload')?.click()}
+              disabled={scratchImages.length >= 2}
             >
-              Discard
+              Add image (temporary)
             </button>
+            <span style={{ color: 'var(--muted)' }}>memory only · cleared on close</span>
+          </label>
+          <div className="row between">
+            <span className="row" style={{ gap: 6 }}>
+              <button
+                disabled={busy || !side.length}
+                title="Copy the last scratch reply into the main draft (nothing is sent)"
+                onClick={() => {
+                  const last = [...side]
+                    .reverse()
+                    .find((m) => m.role === 'assistant' && m.text.trim())
+                  if (last) type(draft ? draft + '\n' + last.text : last.text)
+                }}
+              >
+                Import last reply
+              </button>
+              <button
+                disabled={busy || !side.length}
+                title="Save this scratch conversation as its own paused block"
+                onClick={async () => {
+                  try {
+                    const created = (await api('blocks', {
+                      id: crypto.randomUUID(),
+                      title: 'Scratch saved',
+                      mode: 'learn',
+                      problem: (
+                        side.find((m) => m.role === 'user')?.text ?? 'Scratch discussion'
+                      ).slice(0, 2000),
+                      draft: side
+                        .map((m) => `${m.role === 'user' ? 'You' : 'Tutor'}: ${m.text}`)
+                        .join('\n\n')
+                        .slice(0, 16000),
+                    })) as { id: string; revision: number }
+                    await api(
+                      `blocks/${created.id}`,
+                      { action: 'pause', revision: created.revision },
+                      'PATCH',
+                    )
+                    await personal.reload()
+                    fail('Scratch saved as a paused block.')
+                  } catch {
+                    fail('Could not save scratch as a block.')
+                  }
+                }}
+              >
+                Save as block
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  noteSet('')
+                  sideSet([])
+                  setScratchImages([])
+                  scratchFreeze.current = null
+                  openScratch(false)
+                }}
+              >
+                Discard
+              </button>
+            </span>
             {demo && (
               <button
                 disabled={busy || !side.length}
