@@ -288,6 +288,11 @@ export function registerRelay(
     // Gather up to 6 other edited pages from the SAME notebook (never cross notebooks),
     // bounded by the model's context budget.
     const images: ImageContent[] = [{ type: 'image', data: b64, mimeType }]
+    const notebookIds: string[] = []
+    const primary = db
+      .prepare('SELECT fileId FROM relay_receipts WHERE room=? AND deliveryId=?')
+      .get(common.room, common.deliveryId) as { fileId: string | null } | undefined
+    if (primary?.fileId) notebookIds.push(primary.fileId)
     if (common.pageKey) {
       const queued = pageQueue.get(common.pageKey)
       if (queued && queued.size > 0) {
@@ -314,6 +319,7 @@ export function registerRelay(
           try {
             const extraB64 = readFileSync(join(filesDir, entry.fileId)).toString('base64')
             images.push({ type: 'image', data: extraB64, mimeType: entry.mimeType })
+            notebookIds.push(entry.fileId)
           } catch {}
         }
         pageQueue.delete(common.pageKey)
@@ -363,6 +369,7 @@ export function registerRelay(
             : undefined,
           images,
           true,
+          notebookIds.length ? notebookIds : undefined,
         )
         if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
         if (!closing) store.finish(turnId, 'complete', answer, visuals, artifacts)

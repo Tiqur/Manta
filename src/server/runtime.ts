@@ -47,6 +47,7 @@ export async function tutor(
   // True only for images Manta itself triggered (Supernote relay captures):
   // the notebook/annotation guidance below is for those, never generic images.
   notebookImages = false,
+  notebookPageIds?: string[],
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -74,7 +75,7 @@ export async function tutor(
           ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.`
           : '') +
         (notebookImages && images?.length
-          ? "\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. (Structured annotation marks over the page are not available yet; describe locations in words.)"
+          ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}`
           : ''),
       tools: [
         ...(onVisual
@@ -128,6 +129,93 @@ export async function tutor(
                   }
                 },
               } satisfies AgentTool,
+              ...(notebookImages && toolKit?.onArtifact && notebookPageIds?.length
+                ? [
+                    {
+                      name: 'annotate',
+                      label: 'Annotate page',
+                      description:
+                        'Place annotation marks on one attached notebook page. pageId must be an attached page id from the instructions. Marks: correction (wrong step), hint (where to look), key (key idea), each with box [left,top,right,bottom] fractions of the full image and short text. Invalid marks are dropped.',
+                      parameters: {
+                        type: 'object',
+                        properties: {
+                          pageId: { type: 'string' },
+                          marks: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              properties: {
+                                kind: { type: 'string', enum: ['correction', 'hint', 'key'] },
+                                box: {
+                                  type: 'array',
+                                  items: { type: 'number' },
+                                  minItems: 4,
+                                  maxItems: 4,
+                                },
+                                text: { type: 'string' },
+                              },
+                              required: ['kind', 'box', 'text'],
+                              additionalProperties: false,
+                            },
+                          },
+                        },
+                        required: ['pageId', 'marks'],
+                        additionalProperties: false,
+                      },
+                      execute: async (_id: string, params: unknown) => {
+                        const p = params as Record<string, unknown>
+                        const pageId = typeof p.pageId === 'string' ? p.pageId : ''
+                        const raw = Array.isArray(p.marks) ? p.marks : []
+                        const valid = raw.filter((mk) => {
+                          if (!mk || typeof mk !== 'object' || Array.isArray(mk)) return false
+                          const m = mk as { kind: unknown; box: unknown; text: unknown }
+                          const box = m.box as number[]
+                          return (
+                            (m.kind === 'correction' || m.kind === 'hint' || m.kind === 'key') &&
+                            Array.isArray(box) &&
+                            box.length === 4 &&
+                            box.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+                            box[0] >= 0 &&
+                            box[2] <= 1 &&
+                            box[2] > box[0] &&
+                            box[1] >= 0 &&
+                            box[3] <= 1 &&
+                            box[3] > box[1] &&
+                            typeof m.text === 'string' &&
+                            m.text.length >= 1 &&
+                            m.text.length <= 300
+                          )
+                        }) as {
+                          kind: 'correction' | 'hint' | 'key'
+                          box: [number, number, number, number]
+                          text: string
+                        }[]
+                        const marks = valid.slice(0, 12)
+                        if (!notebookPageIds!.includes(pageId) || !marks.length)
+                          return {
+                            content: [
+                              {
+                                type: 'text' as const,
+                                text: 'Annotate rejected: unknown pageId or no valid marks.',
+                              },
+                            ],
+                            details: { error: 'invalid' },
+                            isError: true,
+                          }
+                        toolKit!.onArtifact?.({ type: 'marks', pageId, marks })
+                        return {
+                          content: [
+                            {
+                              type: 'text' as const,
+                              text: `${marks.length} annotation mark(s) shown on the student's page.`,
+                            },
+                          ],
+                          details: { marks: marks.length },
+                        }
+                      },
+                    } satisfies AgentTool,
+                  ]
+                : []),
             ]
           : []),
         ...(toolKit

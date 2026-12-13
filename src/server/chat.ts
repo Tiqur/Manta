@@ -92,7 +92,8 @@ export function registerChat(
     const vision =
       Array.isArray((model as { input?: unknown }).input) &&
       (model as { input: string[] }).input.includes('image')
-    const images = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : []
+    const armed = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : null
+    const images = armed?.images ?? []
     const chat = buildContextChat(
       model as { contextWindow?: number; maxTokens?: number },
       start,
@@ -104,6 +105,7 @@ export function registerChat(
       chat,
       { turnId: s.turnId, blockId: s.blockId, revision: start.revision },
       images.length ? images : undefined,
+      armed?.fileIds.length ? armed.fileIds : undefined,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -123,6 +125,7 @@ export function registerChat(
     chat: Chat,
     accepted?: { turnId: string; blockId: string; revision: number },
     images?: Parameters<typeof run>[7],
+    notebookPageIds?: string[],
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -174,6 +177,7 @@ export function registerChat(
           : undefined,
         images,
         images?.length ? true : undefined,
+        notebookPageIds,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
       const turn = id ? store.finish(id, 'complete', answer, visuals, artifacts) : undefined

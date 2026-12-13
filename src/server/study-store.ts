@@ -456,7 +456,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   function armedImages(
     blockId: string,
     turnId: string,
-  ): { type: 'image'; data: string; mimeType: string }[] {
+  ): {
+    images: { type: 'image'; data: string; mimeType: string }[]
+    fileIds: string[]
+  } {
     const rows = db
       .prepare(
         `SELECT room,deliveryId,fileId FROM relay_receipts
@@ -465,6 +468,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       )
       .all(blockId) as { room: string; deliveryId: string; fileId: string }[]
     const images: { type: 'image'; data: string; mimeType: string }[] = []
+    const claimedFileIds: string[] = []
     for (const row of rows) {
       let buf: Buffer
       try {
@@ -485,10 +489,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
            WHERE room=? AND deliveryId=? AND state='staged'`,
         )
         .run(turnId, clock(), row.room, row.deliveryId)
-      if (claimed.changes === 1)
+      if (claimed.changes === 1) {
         images.push({ type: 'image', data: buf.toString('base64'), mimeType })
+        claimedFileIds.push(row.fileId)
+      }
     }
-    return images
+    return { images, fileIds: claimedFileIds }
   }
   return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts }
 }

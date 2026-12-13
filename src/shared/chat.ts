@@ -14,6 +14,12 @@ export type Message = {
   artifact?: ToolArtifact
 }
 export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
+export type MarkKind = 'correction' | 'hint' | 'key'
+export type PageMark = {
+  kind: MarkKind
+  box: [number, number, number, number]
+  text: string
+}
 export type ToolArtifact =
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
@@ -24,6 +30,7 @@ export type ToolArtifact =
       to: number
       excerpts: { page: number; text: string }[]
     }
+  | { type: 'marks'; pageId: string; marks: PageMark[] }
 export function isToolArtifact(value: unknown): value is ToolArtifact {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
@@ -43,6 +50,35 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
           Number.isSafeInteger((h as SearchHit).page) &&
           str((h as SearchHit).snippet, 2000),
       )
+    )
+  if (v.type === 'marks')
+    return (
+      typeof v.pageId === 'string' &&
+      v.pageId.length >= 1 &&
+      v.pageId.length <= 128 &&
+      Array.isArray(v.marks) &&
+      v.marks.length >= 1 &&
+      v.marks.length <= 12 &&
+      v.marks.every((mk) => {
+        if (!mk || typeof mk !== 'object' || Array.isArray(mk)) return false
+        const m = mk as PageMark
+        const box = m.box
+        return (
+          (m.kind === 'correction' || m.kind === 'hint' || m.kind === 'key') &&
+          Array.isArray(box) &&
+          box.length === 4 &&
+          box.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+          box[0] >= 0 &&
+          box[2] <= 1 &&
+          box[2] > box[0] &&
+          box[1] >= 0 &&
+          box[3] <= 1 &&
+          box[3] > box[1] &&
+          typeof m.text === 'string' &&
+          m.text.length >= 1 &&
+          m.text.length <= 300
+        )
+      })
     )
   if (v.type === 'read')
     return (

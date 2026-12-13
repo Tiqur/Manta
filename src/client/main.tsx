@@ -32,6 +32,7 @@ import './style.css'
 import { Settings } from './Settings.tsx'
 import { Geometry, Visual } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
+import { Notebook } from './Notebook.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
@@ -71,9 +72,11 @@ const block = (id: number): Block => ({ id, elapsed: 0, turns: [] })
 function ArtifactView({
   artifact,
   onOpen,
+  onOpenNotebook,
 }: {
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
+  onOpenNotebook?: (pageId: string) => void
 }) {
   if (!artifact) return null
   if (artifact.type === 'search')
@@ -84,6 +87,20 @@ function ArtifactView({
           <button key={i} className="parked" onClick={() => onOpen?.(h.fileId, h.page)}>
             {h.name} p.{h.page} — {h.snippet.replaceAll(/<\/?mark>/g, '')}
           </button>
+        ))}
+      </details>
+    )
+  if (artifact.type === 'marks')
+    return (
+      <details className="reason">
+        <summary>{`Annotations on notebook page · ${artifact.marks.length} mark(s)`}</summary>
+        <button className="parked" onClick={() => onOpenNotebook?.(artifact.pageId)}>
+          Open page with marks
+        </button>
+        {artifact.marks.map((m, i) => (
+          <p key={i} style={{ margin: '4px 0' }}>
+            #{i + 1} {m.kind} — {m.text}
+          </p>
         ))}
       </details>
     )
@@ -112,6 +129,8 @@ type StagedReceipt = {
   noteName: string | null
   pageNum: number | null
   bbox: string | null
+  pageKey: string | null
+  createdAt: number
 }
 type Bbox = { left: number; top: number; right: number; bottom: number }
 function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) {
@@ -161,10 +180,12 @@ function Turns({
   messages,
   onVisualAsk,
   onOpenCitation,
+  onOpenNotebook,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
+  onOpenNotebook?: (pageId: string) => void
 }) {
   return messages.map((m, i) =>
     m.role === 'user' ? (
@@ -174,7 +195,13 @@ function Turns({
     ) : (
       <div key={i}>
         {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
-        {m.artifact && <ArtifactView artifact={m.artifact} onOpen={onOpenCitation} />}
+        {m.artifact && (
+          <ArtifactView
+            artifact={m.artifact}
+            onOpen={onOpenCitation}
+            onOpenNotebook={onOpenNotebook}
+          />
+        )}
         {m.summary ? (
           <details className="reason">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -229,13 +256,14 @@ function App() {
   const includePagesRef = useRef(true)
   const [includeArmed, setIncludeArmed] = useState(true)
   const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
+  const [allReceipts, setAllReceipts] = useState<StagedReceipt[]>([])
+  const [notebookFileId, setNotebookFileId] = useState<string | null>(null)
   const loadReceipts = () =>
     void api('relay/receipts')
-      .then((rows) =>
-        setStagedReceipts(
-          (rows as StagedReceipt[]).filter((r) => r.state === 'staged' && r.fileId),
-        ),
-      )
+      .then((rows) => {
+        setAllReceipts(rows as StagedReceipt[])
+        setStagedReceipts((rows as StagedReceipt[]).filter((r) => r.state === 'staged' && r.fileId))
+      })
       .catch(() => {})
   const openViewer = (fileId: string, page: number) => {
     setViewer({ fileId, page })
@@ -715,7 +743,11 @@ function App() {
                         Back to Today
                       </button>
                     </div>
-                    <Turns messages={personal.viewing.messages} onOpenCitation={openViewer} />
+                    <Turns
+                      messages={personal.viewing.messages}
+                      onOpenCitation={openViewer}
+                      onOpenNotebook={setNotebookFileId}
+                    />
                   </>
                 ) : (
                   <>
@@ -724,6 +756,7 @@ function App() {
                       messages={personal.messages}
                       onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
                       onOpenCitation={openViewer}
+                      onOpenNotebook={setNotebookFileId}
                     />
                     <div className="row actions">
                       {personal.active && (
@@ -934,7 +967,7 @@ function App() {
                       <button
                         type="button"
                         title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}
-                        onClick={() => r.fileId && openViewer(r.fileId, 1)}
+                        onClick={() => r.fileId && setNotebookFileId(r.fileId)}
                         style={{ padding: 0, lineHeight: 0 }}
                       >
                         {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
@@ -1019,6 +1052,67 @@ function App() {
               </button>
             )}
           </div>
+        </div>
+      )}
+      {notebookFileId && (
+        <div
+          role="dialog"
+          aria-label="Notebook page"
+          style={{
+            position: 'fixed',
+            inset: 20,
+            zIndex: 30,
+            background: 'var(--raised)',
+            border: '1px solid var(--edge)',
+            borderRadius: 10,
+            overflow: 'hidden',
+          }}
+        >
+          <Notebook
+            fileId={notebookFileId}
+            title={
+              allReceipts.find((r) => r.fileId === notebookFileId)?.noteName ?? 'Notebook page'
+            }
+            marks={(personal.viewing?.messages ?? personal.messages).flatMap((m) =>
+              m.artifact?.type === 'marks' && m.artifact.pageId === notebookFileId
+                ? m.artifact.marks
+                : [],
+            )}
+            versions={(() => {
+              const cur = allReceipts.find((r) => r.fileId === notebookFileId)
+              if (!cur?.pageKey) return undefined
+              const seen = new Set<string>()
+              return allReceipts
+                .filter((r) => r.pageKey === cur.pageKey && r.pageNum === cur.pageNum && r.fileId)
+                .filter((r) => (seen.has(r.fileId!) ? false : (seen.add(r.fileId!), true)))
+                .map((r) => ({
+                  fileId: r.fileId!,
+                  label: `p.${r.pageNum ?? '?'} · ${r.payloadType} · ${new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+                }))
+            })()}
+            onVersion={setNotebookFileId}
+            onClose={() => setNotebookFileId(null)}
+            onRectAction={(action, box) => {
+              const r = allReceipts.find((x) => x.fileId === notebookFileId)
+              const label = `notebook page ${r?.noteName ?? ''} p.${r?.pageNum ?? '?'} box [${box.map((n) => n.toFixed(2)).join(', ')}]`
+              const verb =
+                action === 'explain' ? 'Explain' : action === 'check' ? 'Check' : 'Scratch'
+              const prompt = `${verb} this selected part of my ${label}: `
+              setNotebookFileId(null)
+              if (action === 'scratch') {
+                openScratch(true)
+                noteSet(prompt)
+              } else {
+                type(draft ? draft + '\n' + prompt : prompt)
+                if (r && r.state === 'staged' && personal.active)
+                  void api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
+                    blockId: personal.active.id,
+                  })
+                    .then(loadReceipts)
+                    .catch(() => {})
+              }
+            }}
+          />
         </div>
       )}
       {panel === 'Settings' ? (

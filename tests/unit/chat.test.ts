@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test, expect } from 'vitest'
@@ -7,7 +7,12 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import type { tutorModels, tutor } from '../../src/server/runtime.ts'
-import { isVisualSpec, type Submission, type VisualSpec } from '../../src/shared/chat.ts'
+import {
+  isToolArtifact,
+  isVisualSpec,
+  type Submission,
+  type VisualSpec,
+} from '../../src/shared/chat.ts'
 
 const eigen: VisualSpec = {
   version: 1,
@@ -40,7 +45,7 @@ const initial = { id: 'b', mode: 'learn', title: 'Study', problem: 'Problem', dr
 function setup(
   run: typeof tutor,
   dir = mkdtempSync(join(tmpdir(), 'turns-')),
-  model?: { contextWindow: number; maxTokens: number },
+  model?: { contextWindow: number; maxTokens: number; input?: string[] },
 ) {
   const app = Fastify(),
     store = registerStudy(app, dir)
@@ -296,4 +301,119 @@ test('context budget keeps the problem and newest pairs for a small model', asyn
   } finally {
     await app.close()
   }
+})
+
+test('marks artifacts are bounded to valid fractions and kinds', () => {
+  const good = {
+    type: 'marks',
+    pageId: 'page-1',
+    marks: [{ kind: 'correction', box: [0.1, 0.2, 0.5, 0.4], text: 'sign error' }],
+  }
+  expect(isToolArtifact(good)).toBe(true)
+  expect(isToolArtifact({ ...good, pageId: '' })).toBe(false)
+  expect(isToolArtifact({ ...good, marks: [] })).toBe(false)
+  expect(isToolArtifact({ ...good, marks: [{ ...good.marks[0], kind: 'bogus' }] })).toBe(false)
+  expect(
+    isToolArtifact({ ...good, marks: [{ ...good.marks[0], box: [0.5, 0.2, 0.5, 0.4] }] }),
+  ).toBe(false)
+  expect(
+    isToolArtifact({ ...good, marks: [{ ...good.marks[0], box: [-0.1, 0.2, 0.5, 0.4] }] }),
+  ).toBe(false)
+  expect(
+    isToolArtifact({ ...good, marks: [{ ...good.marks[0], box: [0.1, 0.2, 1.2, 0.4] }] }),
+  ).toBe(false)
+  expect(isToolArtifact({ ...good, marks: [{ ...good.marks[0], text: 'x'.repeat(301) }] })).toBe(
+    false,
+  )
+})
+
+test('attached notebook pages ride one typed send with page ids; marks persist; toggle-off resends nothing', async () => {
+  const seen: { images?: unknown; notebook?: unknown; ids?: unknown }[] = []
+  const run: typeof tutor = async (
+    _,
+    _chat,
+    _signal,
+    emit,
+    _summary,
+    _onVisual,
+    toolKit,
+    images,
+    notebook,
+    ids,
+  ) => {
+    seen.push({ images, notebook, ids })
+    if (images?.length) {
+      toolKit!.onArtifact?.({
+        type: 'marks',
+        pageId: ids![0] as string,
+        marks: [{ kind: 'hint', box: [0.1, 0.1, 0.4, 0.3], text: 'look here' }],
+      })
+    }
+    emit('ok')
+  }
+  const a = setup(run, mkdtempSync(join(tmpdir(), 'turns-')), {
+    contextWindow: 32000,
+    maxTokens: 4096,
+    input: ['text', 'image'],
+  })
+  await a.post('blocks', initial)
+  mkdirSync(join(a.dir, 'files'), { recursive: true })
+  writeFileSync(join(a.dir, 'files', 'pagefile1'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+  const db = a.store.db
+  db.prepare("INSERT INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+  db.prepare(
+    "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('pagefile1','nb','p.3 ask','image','material','ready','h','pagefile1',1)",
+  ).run()
+  db.prepare("INSERT INTO pages(fileId,number,text) VALUES('pagefile1',1,'')").run()
+  db.prepare(
+    `INSERT INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
+     VALUES('r','d1','c1','ask','pagefile1','staged','b','Algebra.note','k1',3,0,1,1,1)`,
+  ).run()
+  let rev = 0
+  const send = async (turnId: string, attach: boolean) => {
+    if (turnId !== 'armed-1') {
+      const pr = await a.app.inject({
+        method: 'PATCH',
+        url: '/api/blocks/b',
+        payload: { action: 'edit', revision: rev, draft: ' x ' },
+      })
+      expect(pr.statusCode).toBe(200)
+      rev = pr.json().revision
+    }
+    const res = await a.app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      headers: { 'x-manta-attachments': attach ? '1' : '0' },
+      payload: { ...request, turnId, revision: rev },
+    })
+    rev += 1
+    return res
+  }
+  const r1 = await send('armed-1', true)
+  expect(r1.statusCode).toBe(200)
+  expect(seen[0].notebook).toBe(true)
+  expect(seen[0].ids).toEqual(['pagefile1'])
+  expect(seen[0].images).toHaveLength(1)
+  expect((seen[0].images as { mimeType: string }[])[0].mimeType).toBe('image/png')
+  const ws = await a.workspace()
+  const turn = ws.turns.find((t: { id: string }) => t.id === 'armed-1')
+  expect(turn.artifacts).toEqual([
+    {
+      type: 'marks',
+      pageId: 'pagefile1',
+      marks: [{ kind: 'hint', box: [0.1, 0.1, 0.4, 0.3], text: 'look here' }],
+    },
+  ])
+  const receipt = db.prepare('SELECT state,turnId FROM relay_receipts').get() as {
+    state: string
+    turnId: string
+  }
+  expect(receipt.state).toBe('submitted')
+  expect(receipt.turnId).toBe('armed-1')
+  const r2 = await send('armed-2', true)
+  expect(r2.statusCode).toBe(200)
+  expect(seen[1].images ?? []).toHaveLength(0)
+  const r3 = await send('armed-3', false)
+  expect(r3.statusCode).toBe(200)
+  expect(seen[2].images ?? []).toHaveLength(0)
 })
