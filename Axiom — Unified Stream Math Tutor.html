@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Axiom — Unified Stream Math Tutor</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-main: #21201e;
+      --bg-sidebar: #191816;
+      --bg-elevated: #2b2a27;
+      --border-subtle: #32312e;
+      --text-primary: #ecebe8;
+      --text-secondary: #9c9a95;
+      --text-muted: #6e6c68;
+      --accent: #d97757;
+      --sage: #73a982;
+      --ochre: #cfa058;
+    }
+    body {
+      background-color: var(--bg-main);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-serif-prose { font-family: 'Newsreader', Georgia, serif; }
+    .font-mono-code { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    .scrollbar-minimal::-webkit-scrollbar { width: 5px; height: 5px; }
+    .scrollbar-minimal::-webkit-scrollbar-track { background: transparent; }
+    .scrollbar-minimal::-webkit-scrollbar-thumb { background: #3a3935; border-radius: 9999px; }
+    .scrollbar-minimal::-webkit-scrollbar-thumb:hover { background: #4d4b46; }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex selection:bg-[#d97757]/30 selection:text-[#ecebe8]">
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="mobile-backdrop" class="hidden fixed inset-0 bg-black/60 z-30 md:hidden"></div>
+
+  <!-- ==================== LEFT SIDEBAR (SUBAGENT TO-DO INDEX) ==================== -->
+  <aside id="sidebar" class="fixed md:static inset-y-0 left-0 z-40 w-[264px] shrink-0 bg-[#191816] border-r border-[#2d2c29] flex flex-col transform -translate-x-full md:translate-x-0 transition-transform duration-200">
+    <!-- Brand -->
+    <div class="h-14 px-4 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <span class="text-[15px] font-serif-prose font-medium tracking-tight text-[#ecebe8]">Axiom</span>
+        <span class="text-[11px] font-mono-code text-[#6e6c68]">MATH 110</span>
+      </div>
+      <button id="btn-close-sidebar-mobile" class="md:hidden p-1 text-[#9c9a95] hover:text-[#ecebe8]" aria-label="Close sidebar">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- Main Orchestrator Entry -->
+    <div class="px-2.5 pb-3">
+      <button id="nav-orchestrator" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors text-left">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-[#d97757] shrink-0"></span>
+          <span class="truncate">Orchestrator</span>
+        </span>
+        <span id="sidebar-sr-indicator" class="text-[11px] font-mono-code text-[#cfa058]">2 due</span>
+      </button>
+    </div>
+
+    <div class="mx-4 border-t border-[#2a2926]"></div>
+
+    <!-- Status-Grouped Subagents -->
+    <div id="sidebar-subagents" class="flex-1 overflow-y-auto px-2.5 py-3 space-y-5 scrollbar-minimal"></div>
+
+    <!-- Quiet Footer -->
+    <div class="px-3 py-3 border-t border-[#2a2926] flex items-center justify-between text-[11px] text-[#7c7a75]">
+      <button id="btn-open-memory" class="hover:text-[#ecebe8] transition-colors flex items-center gap-1.5">
+        <i data-lucide="file-code-2" class="w-3.5 h-3.5"></i>
+        <span>Memory</span>
+      </button>
+      <button id="btn-open-parked" class="hover:text-[#ecebe8] transition-colors flex items-center gap-1.5">
+        <span>Parked (<span id="footer-parked-count">2</span>)</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ==================== SINGLE UNIFIED MAIN COLUMN ==================== -->
+  <div class="flex-1 flex flex-col min-w-0 bg-[#21201e] relative">
+
+    <!-- Minimal Top Header -->
+    <header class="h-14 px-4 sm:px-6 flex items-center justify-between shrink-0 border-b border-[#2b2a27]/70">
+      <div class="flex items-center gap-3 min-w-0">
+        <button id="btn-open-sidebar-mobile" class="md:hidden p-1.5 -ml-1.5 rounded-md text-[#9c9a95] hover:text-[#ecebe8] hover:bg-[#2b2a27]" aria-label="Open sidebar">
+          <i data-lucide="panel-left" class="w-4 h-4"></i>
+        </button>
+        <div id="header-breadcrumb" class="flex items-center gap-2 text-[13.5px] min-w-0"></div>
+      </div>
+
+      <div id="header-meta" class="flex items-center gap-3 text-[12px] font-mono-code text-[#8c8a85] shrink-0"></div>
+    </header>
+
+    <!-- Single Continuous Timeline (Orchestrator + Inline Subagent Blocks + Collapsed Summaries) -->
+    <main id="timeline-scroll" class="flex-1 overflow-y-auto scrollbar-minimal">
+      <div id="timeline-stream" class="max-w-[740px] mx-auto px-4 sm:px-6 py-7 space-y-6"></div>
+    </main>
+
+    <!-- Single Bottom Composer (Automatically targets Orchestrator, Open Subagent, or Active Detour) -->
+    <footer class="shrink-0 px-4 sm:px-6 pb-5 pt-2 bg-gradient-to-t from-[#21201e] via-[#21201e] to-transparent">
+      <div class="max-w-[740px] mx-auto">
+        <!-- Quiet Active Context Indicator above composer -->
+        <div id="composer-context-bar" class="flex items-center justify-between px-2 mb-1.5 text-[11px] font-mono-code text-[#8c8a85]"></div>
+
+        <form id="chat-form" class="bg-[#2b2a27] border border-[#3a3935] focus-within:border-[#52504b] rounded-2xl px-4 py-3 transition-colors shadow-lg shadow-black/20">
+          <div class="flex items-end gap-3">
+            <textarea id="chat-input" rows="1" placeholder="Message Orchestrator..."
+              class="flex-1 bg-transparent text-[14.5px] text-[#ecebe8] placeholder-[#787671] resize-none focus:outline-none max-h-36 leading-relaxed"></textarea>
+            <button type="submit" id="btn-send" class="w-8 h-8 rounded-lg bg-[#d97757] hover:bg-[#e08466] text-[#191816] flex items-center justify-center shrink-0 transition-colors" aria-label="Send">
+              <i data-lucide="arrow-up" class="w-4 h-4 stroke-[2.5]"></i>
+            </button>
+          </div>
+        </form>
+        <p id="composer-hint" class="text-[11px] text-[#686662] text-center mt-2 truncate"></p>
+      </div>
+    </footer>
+
+    <!-- Quiet Slide-Over Drawer (Memory / Parked Tangents) -->
+    <div id="drawer-overlay" class="hidden fixed inset-0 z-50 bg-black/50 flex justify-end">
+      <div class="w-full max-w-md bg-[#191816] border-l border-[#2f2e2b] h-full flex flex-col shadow-2xl">
+        <div class="h-14 px-5 border-b border-[#2a2926] flex items-center justify-between">
+          <h2 id="drawer-title" class="text-sm font-medium text-[#ecebe8]">Memory Files</h2>
+          <button id="btn-close-drawer" class="p-1 text-[#9c9a95] hover:text-[#ecebe8]">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div id="drawer-tabs" class="px-5 pt-3 flex gap-4 border-b border-[#2a2926] text-xs"></div>
+        <div id="drawer-content" class="flex-1 overflow-y-auto p-5 scrollbar-minimal"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== STATE ====================
+    // Timeline items:
+    //   { kind: 'orch_msg', role: 'user'|'assistant', text }
+    //   { kind: 'subagent_block', blockId, subagentId, state: 'open'|'collapsed', expandedPreview: false, summaryLine, elapsedSec, messages: [...], detour: null | { state: 'open'|'collapsed', topic, elapsedSec, summaryLine, messages: [...] } }
+    const state = {
+      activeBlockId: null, // null = talking to Orchestrator; otherwise the open subagent_block id
+      drawerMode: null,
+      activeMemFile: 'mastery',
+      warmupActive: false,
+      timerHandle: null,
+
+      subagents: [
+        {
+          id: 'la-ch4-eigen',
+          title: 'Eigenvalues & Eigenvectors',
+          chapter: 'Ch. 4',
+          status: 'in_progress',
+          timeBudgetMin: 25,
+          elapsedSec: 180,
+          criteria: [
+            { label: 'Geometric meaning of Av = λv', done: true },
+            { label: 'Compute eigenvalues via det(A − λI) = 0', done: false },
+            { label: 'Solve 2 practice problems unassisted', done: false }
+          ],
+          weakSpots: ['Sign slips on 3×3 characteristic polynomial', 'Rusty on null space basis'],
+          checkpoint: 'Step 3 of Practice Problem 2'
+        },
+        {
+          id: 'la-ch3-det',
+          title: 'Determinants & Cofactors',
+          chapter: 'Ch. 3',
+          status: 'review_due',
+          timeBudgetMin: 15,
+          elapsedSec: 0,
+          criteria: [
+            { label: 'Track row-swap sign flips', done: true },
+            { label: 'Compute 3×3 determinant cleanly', done: true }
+          ],
+          weakSpots: ['Sign pattern (+ − +) on 3×3 expansion'],
+          checkpoint: 'Due for SR check (bumped from detour)'
+        },
+        {
+          id: 'la-ch2-null',
+          title: 'Null Space & Rank-Nullity',
+          chapter: 'Ch. 2',
+          status: 'review_due',
+          timeBudgetMin: 15,
+          elapsedSec: 0,
+          criteria: [
+            { label: 'Separate pivot vs. free variables', done: true },
+            { label: 'Write parametric basis vectors', done: true }
+          ],
+          weakSpots: ['Setting one free variable to 1 and others to 0'],
+          checkpoint: 'Due for 3-day SR check'
+        },
+        {
+          id: 'la-ch4-ortho',
+          title: 'Orthogonal Projections',
+          chapter: 'Ch. 4',
+          status: 'todo',
+          timeBudgetMin: 30,
+          elapsedSec: 0,
+          criteria: [
+            { label: 'Derive projection onto a line', done: false },
+            { label: 'Run Gram-Schmidt on 3 vectors', done: false }
+          ],
+          weakSpots: ['Not started · Midterm 2 priority'],
+          checkpoint: 'Not started'
+        },
+        {
+          id: 'la-ch5-spec',
+          title: 'Spectral Theorem',
+          chapter: 'Ch. 5',
+          status: 'todo',
+          timeBudgetMin: 30,
+          elapsedSec: 0,
+          criteria: [
+            { label: 'State Spectral Theorem guarantees', done: false },
+            { label: 'Orthogonally diagonalize 2×2 symmetric matrix', done: false }
+          ],
+          weakSpots: ['Depends on Eigenvalues & Orthogonality'],
+          checkpoint: 'Not started'
+        },
+        {
+          id: 'la-ch1-rref',
+          title: 'Gaussian Elimination',
+          chapter: 'Ch. 1',
+          status: 'mastered',
+          timeBudgetMin: 20,
+          elapsedSec: 1200,
+          criteria: [
+            { label: 'Reduce 3×4 system to RREF cleanly', done: true },
+            { label: 'Diagnose 0, 1, or ∞ solutions', done: true }
+          ],
+          weakSpots: ['None logged'],
+          checkpoint: 'Mastered · Next SR in 14d'
+        }
+      ],
+
+      srQueue: [
+        {
+          cardId: 'la-ch3-det',
+          title: 'Determinants & Cofactors',
+          due: 'Today',
+          intervalDays: 1,
+          ease: 2.1,
+          reason: 'Detour triggered during Eigenvalues',
+          prompt: 'If A is a 3×3 matrix and you multiply every entry by −2, what is det(−2A) in terms of det(A)?',
+          answer: '(−2)³ det(A) = −8 det(A)'
+        },
+        {
+          cardId: 'la-ch2-null',
+          title: 'Null Space & Rank-Nullity',
+          due: 'Today',
+          intervalDays: 3,
+          ease: 2.3,
+          reason: 'Scheduled 3-day review',
+          prompt: 'A 3×5 matrix has 2 pivots. What is dim(Nul A)?',
+          answer: '5 − 2 = 3'
+        }
+      ],
+
+      parkedTangents: [
+        { id: 't-1', text: 'How do numerical libraries compute eigenvalues for 1000×1000 matrices without characteristic polynomials?', from: 'Eigenvalues' },
+        { id: 't-2', text: 'Why does the determinant equal the signed volume scaling factor?', from: 'Determinants' }
+      ],
+
+      summaries: [
+        '## 2026-12-10 · Gaussian Elimination (20/20m)\n- Completed 2/2 exit criteria. Marked Mastered (next SR: 14d). Raw transcript archived.'
+      ],
+
+      // Unified main timeline: starts with one collapsed past session + Orchestrator greeting
+      timeline: [
+        {
+          kind: 'subagent_block',
+          blockId: 'blk-past-rref',
+          subagentId: 'la-ch1-rref',
+          state: 'collapsed',
+          outcome: 'mastered',
+          expandedPreview: false,
+          elapsedSec: 1200,
+          summaryLine: 'Completed 2/2 criteria · Marked Mastered · Next SR in 14d (transcript archived, only summary in Orchestrator context)',
+          messages: [
+            { role: 'assistant', text: 'Verified RREF reduction on a 3×4 augmented matrix and pivot/free-variable diagnosis.' },
+            { role: 'user', text: 'Makes sense, I\'m done with RREF.' }
+          ],
+          detour: null
+        },
+        {
+          kind: 'orch_msg',
+          role: 'assistant',
+          text: 'Midterm 2 is in **6 days** (Chapters 4–5). You have **2 spaced-repetition reviews due** (Determinants & Null Space) and **Eigenvalues & Eigenvectors** paused at Step 3.\n\nJust talk to me here—tell me your time budget, say *"start warmup"*, or ask a math question and I\'ll open an isolated subagent block right inside this stream.'
+        }
+      ]
+    };
+
+    // ==================== HELPERS ====================
+    function fmtTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderMd(text) {
+      return escapeHtml(text)
+        .replace(/\*\*(.*?)\*\*/g, '<strong class="font-medium text-[#ecebe8]">$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em class="text-[#9c9a95]">$1</em>')
+        .replace(/`([^`]+)`/g, '<code class="font-mono-code text-[12.5px] bg-[#2c2b28] px-1.5 py-0.5 rounded text-[#e4c3b4]">$1</code>')
+        .replace(/\n/g, '<br>');
+    }
+
+    function dotColor(status) {
+      if (status === 'in_progress') return 'bg-[#d97757]';
+      if (status === 'review_due') return 'bg-[#cfa058]';
+      if (status === 'mastered') return 'bg-[#73a982]';
+      return 'bg-[#575551]';
+    }
+
+    function getActiveBlock() {
+      if (!state.activeBlockId) return null;
+      return state.timeline.find(t => t.kind === 'subagent_block' && t.blockId === state.activeBlockId) || null;
+    }
+
+    // ==================== TIMER ====================
+    function ensureTimer() {
+      if (state.timerHandle) return;
+      state.timerHandle = setInterval(() => {
+        const blk = getActiveBlock();
+        if (!blk || blk.state !== 'open') return;
+        if (blk.detour && blk.detour.state === 'open') {
+          blk.detour.elapsedSec++;
+        } else {
+          blk.elapsedSec++;
+          const sa = state.subagents.find(s => s.id === blk.subagentId);
+          if (sa) sa.elapsedSec = blk.elapsedSec;
+        }
+        updateLiveTimers();
+      }, 1000);
+    }
+
+    function updateLiveTimers() {
+      const blk = getActiveBlock();
+      if (!blk) return;
+      const sa = state.subagents.find(s => s.id === blk.subagentId);
+      const subTimerEl = document.getElementById(`timer-${blk.blockId}`);
+      if (subTimerEl && sa) {
+        subTimerEl.textContent = `${fmtTime(blk.elapsedSec)} / ${sa.timeBudgetMin}m`;
+      }
+      if (blk.detour && blk.detour.state === 'open') {
+        const detTimerEl = document.getElementById(`detour-timer-${blk.blockId}`);
+        if (detTimerEl) detTimerEl.textContent = `${fmtTime(blk.detour.elapsedSec)} / 5m`;
+      }
+      renderHeader();
+    }
+
+    // ==================== RENDER SIDEBAR ====================
+    function renderSidebar() {
+      const blk = getActiveBlock();
+      const orchBtn = document.getElementById('nav-orchestrator');
+      const isOrch = !blk;
+      orchBtn.className = `w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors text-left ${
+        isOrch ? 'bg-[#2b2a27] text-[#ecebe8]' : 'text-[#b5b3ae] hover:bg-[#23221f] hover:text-[#ecebe8]'
+      }`;
+
+      const dueCount = state.srQueue.filter(i => i.due === 'Today').length;
+      document.getElementById('sidebar-sr-indicator').textContent = dueCount > 0 ? `${dueCount} due` : '';
+
+      const groups = [
+        { key: 'in_progress', label: 'In Progress' },
+        { key: 'review_due', label: 'Review Due' },
+        { key: 'todo', label: 'To Do' },
+        { key: 'mastered', label: 'Mastered' }
+      ];
+
+      document.getElementById('sidebar-subagents').innerHTML = groups.map(g => {
+        const items = state.subagents.filter(s => s.status === g.key);
+        if (!items.length) return '';
+        return `
+          <div>
+            <div class="px-2.5 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#6e6c68]">${g.label}</div>
+            <div class="space-y-0.5">
+              ${items.map(s => {
+                const isActive = blk && blk.subagentId === s.id;
+                const done = s.criteria.filter(c => c.done).length;
+                return `
+                  <button data-open-subagent="${s.id}" class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors text-left ${
+                    isActive ? 'bg-[#2b2a27] text-[#ecebe8] font-medium' : 'text-[#a8a6a1] hover:bg-[#23221f] hover:text-[#ecebe8]'
+                  }">
+                    <span class="flex items-center gap-2.5 min-w-0">
+                      <span class="w-1.5 h-1.5 rounded-full ${dotColor(s.status)} shrink-0"></span>
+                      <span class="truncate">${escapeHtml(s.title)}</span>
+                    </span>
+                    <span class="text-[11px] font-mono-code text-[#686662] shrink-0">${done}/${s.criteria.length}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('footer-parked-count').textContent = state.parkedTangents.length;
+    }
+
+    // ==================== RENDER HEADER & COMPOSER ====================
+    function renderHeader() {
+      const bc = document.getElementById('header-breadcrumb');
+      const meta = document.getElementById('header-meta');
+      const blk = getActiveBlock();
+
+      if (!blk) {
+        bc.innerHTML = `<span class="font-medium text-[#ecebe8]">Orchestrator</span>`;
+        meta.innerHTML = `<span>Midterm 2 · 6d</span><span class="text-[#4a4844]">|</span><span class="text-[#73a982]">2.1k tok</span>`;
+      } else {
+        const sa = state.subagents.find(s => s.id === blk.subagentId);
+        const done = sa.criteria.filter(c => c.done).length;
+        if (blk.detour && blk.detour.state === 'open') {
+          bc.innerHTML = `
+            <span class="text-[#8c8a85] truncate">Orchestrator</span>
+            <span class="text-[#52504c]">/</span>
+            <span class="text-[#8c8a85] truncate">${escapeHtml(sa.title)}</span>
+            <span class="text-[#52504c]">/</span>
+            <span class="font-medium text-[#cfa058] truncate">Detour: ${escapeHtml(blk.detour.topic)}</span>
+          `;
+          meta.innerHTML = `<span class="text-[#cfa058]">Detour ${fmtTime(blk.detour.elapsedSec)} / 5m</span>`;
+        } else {
+          bc.innerHTML = `
+            <span class="text-[#8c8a85]">Orchestrator</span>
+            <span class="text-[#52504c]">/</span>
+            <span class="font-medium text-[#d97757] truncate">${escapeHtml(sa.title)}</span>
+          `;
+          meta.innerHTML = `<span>${done}/${sa.criteria.length} done</span><span class="text-[#4a4844]">|</span><span>${fmtTime(blk.elapsedSec)} / ${sa.timeBudgetMin}m</span>`;
+        }
+      }
+    }
+
+    function renderComposer() {
+      const bar = document.getElementById('composer-context-bar');
+      const form = document.getElementById('chat-form');
+      const input = document.getElementById('chat-input');
+      const hint = document.getElementById('composer-hint');
+      const blk = getActiveBlock();
+
+      if (!blk) {
+        bar.innerHTML = `
+          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-[#d97757]"></span>Talking to Orchestrator (lean state window)</span>
+        `;
+        form.className = 'bg-[#2b2a27] border border-[#3a3935] focus-within:border-[#52504b] rounded-2xl px-4 py-3 transition-colors shadow-lg shadow-black/20';
+        input.placeholder = 'Message Orchestrator...';
+        hint.textContent = 'Try: "I have 45 min", "start warmup", "help me with eigenvalues", or "add diagonalization".';
+      } else {
+        const sa = state.subagents.find(s => s.id === blk.subagentId);
+        if (blk.detour && blk.detour.state === 'open') {
+          bar.innerHTML = `
+            <span class="flex items-center gap-1.5 text-[#cfa058]"><span class="w-1.5 h-1.5 rounded-full bg-[#cfa058]"></span>Detour: ${escapeHtml(blk.detour.topic)} (Depth 1/1 · parent timer paused)</span>
+            <button type="button" id="btn-composer-pop" class="text-[#ecebe8] hover:text-[#d97757] underline underline-offset-2">Return to parent</button>
+          `;
+          form.className = 'bg-[#2b2a27] border border-[#6e5630] focus-within:border-[#cfa058] rounded-2xl px-4 py-3 transition-colors shadow-lg shadow-black/20';
+          input.placeholder = `Quick refresher on ${blk.detour.topic}...`;
+          hint.textContent = 'Say "got it" to collapse detour & resume parent, or "I really don\'t know this" to add to sidebar.';
+          document.getElementById('btn-composer-pop').addEventListener('click', popDetour);
+        } else {
+          bar.innerHTML = `
+            <span class="flex items-center gap-1.5 text-[#e6b39c]"><span class="w-1.5 h-1.5 rounded-full bg-[#d97757]"></span>Inside subagent: ${escapeHtml(sa.title)} (isolated context)</span>
+            <span class="flex items-center gap-3">
+              <button type="button" id="btn-composer-pause" class="text-[#9c9a95] hover:text-[#ecebe8]">Pause</button>
+              <button type="button" id="btn-composer-finish" class="text-[#73a982] hover:text-[#ecebe8]">Finish &amp; sync</button>
+            </span>
+          `;
+          form.className = 'bg-[#2b2a27] border border-[#6b4436] focus-within:border-[#d97757] rounded-2xl px-4 py-3 transition-colors shadow-lg shadow-black/20';
+          input.placeholder = `Work through ${sa.title}...`;
+          hint.textContent = 'Try: "I got λ = 3, 1", "I forgot determinants", "visualize this", "park this: PageRank", or "I\'m done".';
+          document.getElementById('btn-composer-pause').addEventListener('click', () => collapseActiveBlock(false));
+          document.getElementById('btn-composer-finish').addEventListener('click', () => collapseActiveBlock(true));
+        }
+      }
+    }
+
+    // ==================== RENDER UNIFIED TIMELINE ====================
+    function renderMessageRow(m, vizKey) {
+      if (m.role === 'user') {
+        return `
+          <div class="flex justify-end">
+            <div class="max-w-[82%] bg-[#2d2c29] text-[#ecebe8] px-4 py-2.5 rounded-2xl rounded-br-sm text-[14.5px] leading-relaxed border border-[#383733]">
+              ${renderMd(m.text)}
+            </div>
+          </div>
+        `;
+      }
+      const vizHtml = m.withViz ? `
+        <div class="mt-3.5 p-3.5 rounded-xl bg-[#191816] border border-[#2f2e2b]">
+          <div class="flex items-center justify-between gap-2 mb-2.5 text-xs">
+            <span class="font-mono-code text-[#9c9a95]">Av vs. λv · A = [[2,1],[1,2]]</span>
+            <div class="flex items-center gap-2">
+              <span class="text-[#7c7a75]">θ</span>
+              <input type="range" min="0" max="360" value="45" data-viz-slider="${vizKey}" class="w-24 accent-[#d97757]" />
+              <span data-viz-deg="${vizKey}" class="font-mono-code text-[#ecebe8] w-8 text-right">45°</span>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row items-center gap-3.5">
+            <canvas data-viz-canvas="${vizKey}" width="280" height="155" class="rounded-lg bg-[#141312] border border-[#2a2926] max-w-full"></canvas>
+            <div class="text-xs text-[#9c9a95] space-y-1.5 flex-1">
+              <p><span class="inline-block w-2 h-2 rounded-full bg-[#ecebe8] mr-1.5"></span><strong class="text-[#ecebe8]">v</strong> input</p>
+              <p><span class="inline-block w-2 h-2 rounded-full bg-[#d97757] mr-1.5"></span><strong class="text-[#ecebe8]">Av</strong> transformed</p>
+              <p data-viz-status="${vizKey}" class="font-mono-code text-[11px] text-[#73a982] pt-1">Eigenvector aligned (λ = 3)</p>
+            </div>
+          </div>
+        </div>
+      ` : '';
+
+      return `
+        <div class="flex items-start gap-3">
+          <div class="w-5 h-5 rounded bg-[#2b2a27] border border-[#3a3935] flex items-center justify-center text-[10px] font-serif-prose text-[#d97757] shrink-0 mt-1">∑</div>
+          <div class="flex-1 min-w-0 text-[14.5px] leading-[1.7] text-[#dfdeda]">
+            ${renderMd(m.text)}
+            ${vizHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTimeline() {
+      const stream = document.getElementById('timeline-stream');
+      stream.innerHTML = state.timeline.map((item, tIdx) => {
+        if (item.kind === 'orch_msg') {
+          return renderMessageRow(item, `orch-${tIdx}`);
+        }
+
+        // SUBAGENT BLOCK (Collapsed Summary Card OR Open Focused Session inside the main stream)
+        const sa = state.subagents.find(s => s.id === item.subagentId);
+        const done = sa ? sa.criteria.filter(c => c.done).length : 0;
+        const total = sa ? sa.criteria.length : 0;
+
+        if (item.state === 'collapsed') {
+          const isMastered = item.outcome === 'mastered';
+          const statusIcon = isMastered ? 'text-[#73a982]' : 'text-[#cfa058]';
+          const statusGlyph = isMastered ? '✓' : '⏸';
+          return `
+            <div class="rounded-xl bg-[#1b1a18] border border-[#2d2c29] overflow-hidden">
+              <button data-toggle-preview="${item.blockId}" class="w-full px-4 py-3 flex items-start justify-between gap-3 text-left hover:bg-[#22211e] transition-colors">
+                <div class="min-w-0 space-y-1">
+                  <div class="flex items-center gap-2 text-[13px]">
+                    <span class="${statusIcon} font-mono-code">${statusGlyph}</span>
+                    <span class="font-medium text-[#ecebe8] truncate">${escapeHtml(sa.title)}</span>
+                    <span class="text-[11px] font-mono-code text-[#7c7a75]">· ${Math.max(1, Math.round(item.elapsedSec / 60))}m · ${done}/${total}</span>
+                  </div>
+                  <p class="text-[12px] text-[#8c8a85] leading-relaxed">${escapeHtml(item.summaryLine)}</p>
+                </div>
+                <span class="text-[11px] font-mono-code text-[#6e6c68] shrink-0 mt-0.5">${item.expandedPreview ? 'Hide' : 'Log'}</span>
+              </button>
+              ${item.expandedPreview ? `
+                <div class="px-4 py-3.5 border-t border-[#2a2926] bg-[#181715] space-y-3 opacity-85">
+                  <div class="text-[10.5px] font-mono-code uppercase tracking-wider text-[#6e6c68]">Archived subagent transcript (not loaded into Orchestrator)</div>
+                  ${item.messages.map((m, mIdx) => renderMessageRow(m, `prev-${tIdx}-${mIdx}`)).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }
+
+        // OPEN SUBAGENT BLOCK (Focused rail inside the single stream!)
+        let detourHtml = '';
+        if (item.detour) {
+          if (item.detour.state === 'collapsed') {
+            detourHtml = `
+              <div class="px-3.5 py-2 rounded-lg bg-[#1c1a17] border border-[#352f24] text-[12px] font-mono-code text-[#cfa058] flex items-center justify-between gap-2">
+                <span class="truncate">↳ Detour: ${escapeHtml(item.detour.topic)} (${Math.max(1, Math.round(item.detour.elapsedSec / 60))}m) · ${escapeHtml(item.detour.summaryLine)}</span>
+              </div>
+            `;
+          } else {
+            detourHtml = `
+              <div class="mt-2 pl-4 border-l-2 border-[#cfa058] bg-[#1d1b18] rounded-r-xl p-4 space-y-4 border-y border-r border-[#383022]">
+                <div class="flex items-center justify-between gap-2 text-xs pb-2 border-b border-[#2e2920]">
+                  <span class="font-medium text-[#cfa058]">Detour: ${escapeHtml(item.detour.topic)} <span class="font-mono-code text-[11px] text-[#8c8a85] font-normal">· Depth 1/1 · parent paused</span></span>
+                  <span id="detour-timer-${item.blockId}" class="font-mono-code text-[11px] text-[#cfa058]">${fmtTime(item.detour.elapsedSec)} / 5m</span>
+                </div>
+                <div class="space-y-4">
+                  ${item.detour.messages.map((m, dIdx) => renderMessageRow(m, `det-${tIdx}-${dIdx}`)).join('')}
+                </div>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="pl-4 sm:pl-5 border-l-2 border-[#d97757] bg-[#1c1b19] rounded-r-2xl p-4 sm:p-5 border-y border-r border-[#332c28] space-y-5">
+            <!-- Quiet Subagent Header -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#2c2a27]">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#d97757] shrink-0"></span>
+                <span class="text-[13.5px] font-medium text-[#ecebe8] truncate">${escapeHtml(sa.title)}</span>
+                <span class="text-[11px] font-mono-code text-[#7c7a75]">${sa.chapter} · ${done}/${total}</span>
+              </div>
+              <div class="flex items-center gap-3 text-[11.5px] font-mono-code text-[#8c8a85]">
+                <span id="timer-${item.blockId}">${fmtTime(item.elapsedSec)} / ${sa.timeBudgetMin}m</span>
+              </div>
+            </div>
+
+            <!-- Isolated Subagent Messages -->
+            <div class="space-y-5">
+              ${item.messages.map((m, mIdx) => renderMessageRow(m, `sub-${tIdx}-${mIdx}`)).join('')}
+            </div>
+
+            <!-- Optional Nested Depth-1 Detour -->
+            ${detourHtml}
+          </div>
+        `;
+      }).join('');
+
+      // Wire inline math visualizers
+      stream.querySelectorAll('[data-viz-canvas]').forEach(canvas => {
+        const key = canvas.dataset.vizCanvas;
+        const slider = stream.querySelector(`[data-viz-slider="${key}"]`);
+        drawEigenViz(canvas, Number(slider.value), key);
+        slider.addEventListener('input', e => {
+          const deg = Number(e.target.value);
+          stream.querySelector(`[data-viz-deg="${key}"]`).textContent = `${deg}°`;
+          drawEigenViz(canvas, deg, key);
+        });
+      });
+
+      const scrollEl = document.getElementById('timeline-scroll');
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+
+    function drawEigenViz(canvas, deg, key) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      const cx = w / 2, cy = h / 2, scale = 28;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#23221f'; ctx.lineWidth = 1;
+      for (let x = cx % scale; x < w; x += scale) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+      for (let y = cy % scale; y < h; y += scale) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      ctx.strokeStyle = '#3a3935';
+      ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+
+      const rad = (deg * Math.PI) / 180;
+      const vx = Math.cos(rad), vy = Math.sin(rad);
+      const avx = (2 * vx + vy) * 0.65, avy = (vx + 2 * vy) * 0.65;
+
+      function arrow(x, y, color) {
+        const tx = cx + x * scale, ty = cy - y * scale;
+        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke();
+        const ang = Math.atan2(ty - cy, tx - cx);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - 7 * Math.cos(ang - 0.35), ty - 7 * Math.sin(ang - 0.35));
+        ctx.lineTo(tx - 7 * Math.cos(ang + 0.35), ty - 7 * Math.sin(ang + 0.35));
+        ctx.closePath();
+        ctx.fill();
+      }
+      arrow(avx, avy, '#d97757');
+      arrow(vx, vy, '#ecebe8');
+
+      const mod90 = Math.abs(((deg - 45) % 90 + 90) % 90);
+      const isEigen = mod90 <= 4 || mod90 >= 86;
+      const st = document.querySelector(`[data-viz-status="${key}"]`);
+      if (st) {
+        if (isEigen) {
+          const isL3 = Math.abs(((deg - 45) % 180 + 180) % 180) <= 5 || Math.abs(((deg - 45) % 180 + 180) % 180) >= 175;
+          st.textContent = `Eigenvector aligned (λ = ${isL3 ? '3' : '1'})`;
+          st.className = 'font-mono-code text-[11px] text-[#73a982] pt-1';
+        } else {
+          st.textContent = 'Rotate θ until Av aligns with v';
+          st.className = 'font-mono-code text-[11px] text-[#8c8a85] pt-1';
+        }
+      }
+    }
+
+    // ==================== INLINE SUBAGENT LIFECYCLE ====================
+    function openSubagentInStream(subagentId, initialUserPrompt) {
+      const current = getActiveBlock();
+      if (current && current.subagentId === subagentId) return;
+      if (current) collapseActiveBlock(false, true);
+
+      const sa = state.subagents.find(s => s.id === subagentId);
+      if (!sa) return;
+      if (sa.status === 'todo') sa.status = 'in_progress';
+
+      const blockId = 'blk-' + Date.now();
+      const openingMsg = sa.id === 'la-ch4-eigen'
+        ? `Picking up **Eigenvalues & Eigenvectors** at Step 3 (${sa.timeBudgetMin}m time box · isolated context). For A = [[2, 1], [1, 2]], what characteristic polynomial do you get from (2 − λ)² − 1 = 0?`
+        : `Opened **${sa.title}** (${sa.timeBudgetMin}m time box · scoped context only). ${sa.checkpoint}. Ready for step 1?`;
+
+      const msgs = [];
+      if (initialUserPrompt) msgs.push({ role: 'user', text: initialUserPrompt });
+      msgs.push({ role: 'assistant', text: openingMsg });
+
+      state.timeline.push({
+        kind: 'subagent_block',
+        blockId,
+        subagentId: sa.id,
+        state: 'open',
+        outcome: 'paused',
+        expandedPreview: false,
+        elapsedSec: sa.elapsedSec,
+        summaryLine: '',
+        messages: msgs,
+        detour: null
+      });
+
+      state.activeBlockId = blockId;
+      ensureTimer();
+      renderAll();
+    }
+
+    function collapseActiveBlock(markFinished, silentOrchReply) {
+      const blk = getActiveBlock();
+      if (!blk) return;
+      const sa = state.subagents.find(s => s.id === blk.subagentId);
+
+      if (blk.detour && blk.detour.state === 'open') {
+        blk.detour.state = 'collapsed';
+        blk.detour.summaryLine = 'paused with parent';
+      }
+
+      if (markFinished) {
+        sa.criteria.forEach(c => c.done = true);
+        sa.status = 'mastered';
+        sa.checkpoint = 'Mastered · Next SR in 2d';
+        blk.outcome = 'mastered';
+        blk.summaryLine = `Completed ${sa.criteria.length}/${sa.criteria.length} criteria · Synced summary to memory · First SR check in 2d`;
+        state.summaries.unshift(`## 2026-12-12 · ${sa.title} (${Math.max(1, Math.round(blk.elapsedSec / 60))}/${sa.timeBudgetMin}m)\n- All criteria completed. Transcript archived; summary synced to Orchestrator.`);
+        if (!state.srQueue.find(i => i.cardId === sa.id)) {
+          state.srQueue.push({
+            cardId: sa.id,
+            title: sa.title,
+            due: 'In 2d',
+            intervalDays: 2,
+            ease: 2.5,
+            reason: 'Auto-added on session completion',
+            prompt: `Explain the core step for ${sa.title}.`,
+            answer: 'Verified in session.'
+          });
+        }
+      } else {
+        const done = sa.criteria.filter(c => c.done).length;
+        blk.outcome = 'paused';
+        blk.summaryLine = `Paused at ${done}/${sa.criteria.length} criteria · Checkpoint saved to memory (click Log to view)`;
+      }
+
+      blk.state = 'collapsed';
+      state.activeBlockId = null;
+
+      if (!silentOrchReply) {
+        state.timeline.push({
+          kind: 'orch_msg',
+          role: 'assistant',
+          text: markFinished
+            ? `Synced **${sa.title}** to memory and scheduled your first spaced-repetition check in **2 days**. My context stayed lean—only that 1-line summary was ingested. Want to rest or tackle **Orthogonal Projections** next?`
+            : `Paused **${sa.title}** and saved your checkpoint. You're back with the Orchestrator—what would you like to do next?`
+        });
+      }
+      renderAll();
+    }
+
+    function popDetour() {
+      const blk = getActiveBlock();
+      if (!blk || !blk.detour || blk.detour.state !== 'open') return;
+      const topic = blk.detour.topic;
+      const sa = state.subagents.find(s => s.id === blk.subagentId);
+
+      blk.detour.state = 'collapsed';
+      blk.detour.summaryLine = 'popped back · bumped to Tomorrow in SR';
+
+      const existingSR = state.srQueue.find(i => i.title.toLowerCase().includes(topic.toLowerCase()));
+      if (existingSR) {
+        existingSR.intervalDays = 1;
+        existingSR.due = 'Tomorrow';
+        existingSR.reason = `Reset after detour during ${sa.title}`;
+      } else {
+        state.srQueue.unshift({
+          cardId: 'detour-' + Date.now(),
+          title: topic,
+          due: 'Tomorrow',
+          intervalDays: 1,
+          ease: 2.0,
+          reason: `Auto-added from detour during ${sa.title}`,
+          prompt: `Quick check on ${topic}.`,
+          answer: 'det(A − λI) = 0'
+        });
+      }
+
+      blk.messages.push({
+        role: 'assistant',
+        text: `Back in **${sa.title}** (timer resumed · **${topic}** bumped to Tomorrow in SR). Ready to finish factoring (2 − λ)² − 1 = 0?`
+      });
+      renderAll();
+    }
+
+    function escalateDetour() {
+      const blk = getActiveBlock();
+      if (!blk || !blk.detour) return;
+      const topic = blk.detour.topic;
+      const parentSa = state.subagents.find(s => s.id === blk.subagentId);
+
+      let target = state.subagents.find(s => s.title.toLowerCase().includes(topic.toLowerCase()));
+      if (!target) {
+        target = {
+          id: 'prereq-' + Date.now(),
+          title: `${topic} (Prerequisite)`,
+          chapter: 'Prereq',
+          status: 'in_progress',
+          timeBudgetMin: 20,
+          elapsedSec: 0,
+          criteria: [
+            { label: `Core definition of ${topic}`, done: false },
+            { label: `2 foundational problems unassisted`, done: false }
+          ],
+          weakSpots: [`Escalated from ${parentSa.title}`],
+          checkpoint: `Blocks: ${parentSa.title}`
+        };
+        state.subagents.unshift(target);
+      } else {
+        target.status = 'in_progress';
+      }
+
+      collapseActiveBlock(false, true);
+      state.timeline.push({
+        kind: 'orch_msg',
+        role: 'assistant',
+        text: `Depth-1 guardrail: paused **${parentSa.title}** and opened **${target.title}** cleanly as its own session so we don't nest detours.`
+      });
+      openSubagentInStream(target.id);
+    }
+
+    // ==================== MESSAGE ROUTING ====================
+    function handleSend(raw) {
+      const text = raw.trim();
+      if (!text) return;
+      const lower = text.toLowerCase();
+      const blk = getActiveBlock();
+
+      // A. TALKING TO ORCHESTRATOR
+      if (!blk) {
+        state.timeline.push({ kind: 'orch_msg', role: 'user', text });
+
+        if (state.warmupActive) {
+          const due = state.srQueue.filter(i => i.due === 'Today');
+          const cur = due[0];
+          if (cur) {
+            const good = lower.includes('-8') || lower.includes('3') || lower.includes('8') || lower.includes('got it');
+            if (good) {
+              cur.intervalDays = Math.max(2, Math.round(cur.intervalDays * cur.ease));
+              cur.due = `In ${cur.intervalDays}d`;
+              const sa = state.subagents.find(s => s.id === cur.cardId);
+              if (sa && sa.status === 'review_due') sa.status = 'mastered';
+            } else {
+              cur.intervalDays = 1;
+              cur.due = 'Tomorrow';
+            }
+            const next = state.srQueue.filter(i => i.due === 'Today');
+            if (next.length) {
+              state.timeline.push({
+                kind: 'orch_msg',
+                role: 'assistant',
+                text: `${good ? 'Clean.' : 'Resetting that to tomorrow.'} Reference: \`${cur.answer}\` → updated \`sr_queue.json\` (**${cur.due}**).\n\n**Next (${next[0].title}):** ${next[0].prompt}`
+              });
+            } else {
+              state.warmupActive = false;
+              state.timeline.push({
+                kind: 'orch_msg',
+                role: 'assistant',
+                text: `Clean. Reference: \`${cur.answer}\` → **${cur.due}**. Warmup complete—want to jump into **Eigenvalues & Eigenvectors** now?`
+              });
+            }
+            renderAll();
+            return;
+          }
+        }
+
+        if (lower.includes('warmup') || lower.includes('review')) {
+          const due = state.srQueue.filter(i => i.due === 'Today');
+          if (!due.length) {
+            state.timeline.push({ kind: 'orch_msg', role: 'assistant', text: 'All spaced-repetition reviews are done for today. Ready to open **Eigenvalues**?' });
+          } else {
+            state.warmupActive = true;
+            state.timeline.push({
+              kind: 'orch_msg',
+              role: 'assistant',
+              text: `Starting **10-min Daily Warmup** (${due.length} due).\n\n**1. ${due[0].title}** *(${due[0].reason})*:\n${due[0].prompt}`
+            });
+          }
+        } else if (lower.includes('eigen') || lower.includes('solve') || lower.includes('help me with')) {
+          // Auto-route deep math into an inline subagent block!
+          state.timeline.push({
+            kind: 'orch_msg',
+            role: 'assistant',
+            text: 'Opening **Eigenvalues & Eigenvectors** inline so the derivation stays isolated from my main context.'
+          });
+          openSubagentInStream('la-ch4-eigen');
+          return;
+        } else if (lower.includes('add ') || lower.includes('diagonalization')) {
+          const topic = lower.includes('diagonalization') ? 'Diagonalization (A = PDP⁻¹)' : text.replace(/^add\s+/i, '').trim();
+          state.subagents.push({
+            id: 'sa-' + Date.now(),
+            title: topic,
+            chapter: 'Ch. 4',
+            status: 'todo',
+            timeBudgetMin: 25,
+            elapsedSec: 0,
+            criteria: [
+              { label: `Core condition for ${topic}`, done: false },
+              { label: `2 practice problems unassisted`, done: false }
+            ],
+            weakSpots: ['Added via Orchestrator'],
+            checkpoint: 'Not started'
+          });
+          state.timeline.push({
+            kind: 'orch_msg',
+            role: 'assistant',
+            text: `Added **${topic}** to your sidebar under *To Do* (lazy-spawned—no context allocated until you open it).`
+          });
+        } else if (lower.match(/\b(30|45|60)\b/) || lower.includes('min')) {
+          const mins = lower.includes('30') ? 30 : lower.includes('60') ? 60 : 45;
+          state.timeline.push({
+            kind: 'orch_msg',
+            role: 'assistant',
+            text: `**${mins}-minute plan** for Midterm 2:\n1. **10m:** Inline SR warmup (Determinants + Null Space)\n2. **${mins - 10}m:** Finish **Eigenvalues & Eigenvectors** (Step 3)\n\nSay *"start warmup"* or *"help me with eigenvalues"* to drop right in.`
+          });
+        } else {
+          state.timeline.push({
+            kind: 'orch_msg',
+            role: 'assistant',
+            text: 'Got it—logged in memory. Say *"start warmup"*, *"I have 45 min"*, or ask about any topic and I\'ll open a focused subagent block inline.'
+          });
+        }
+        renderAll();
+        return;
+      }
+
+      // B. INSIDE OPEN DETOUR (DEPTH 1)
+      if (blk.detour && blk.detour.state === 'open') {
+        blk.detour.messages.push({ role: 'user', text });
+        if (lower.includes('got it') || lower.includes('remember') || lower.includes('back') || lower.includes('makes sense')) {
+          popDetour();
+          return;
+        }
+        if (lower.includes("don't know") || lower.includes('dont know') || lower.includes('lost') || lower.includes('full')) {
+          escalateDetour();
+          return;
+        }
+        blk.detour.messages.push({
+          role: 'assistant',
+          text: 'Right—det(M) = 0 means M squishes space, guaranteeing a nonzero solution to Mx = 0. Say **"got it"** to collapse this detour and resume your problem, or **"I really don\'t know this"** to add it to your sidebar.'
+        });
+        renderAll();
+        return;
+      }
+
+      // C. INSIDE OPEN SUBAGENT BLOCK
+      const sa = state.subagents.find(s => s.id === blk.subagentId);
+      blk.messages.push({ role: 'user', text });
+
+      if (lower.includes('forgot') || lower.includes('rusty') || lower.includes('detour')) {
+        const topic = lower.includes('null') ? 'Null Space Basis' : 'Determinants';
+        blk.detour = {
+          state: 'open',
+          topic,
+          elapsedSec: 0,
+          summaryLine: '',
+          messages: [
+            {
+              role: 'assistant',
+              text: `Paused **${sa.title}** timer. Scoped 5-min refresher on **${topic}**:\n\nFor 2×2 [[a, b], [c, d]], det = **ad − bc**. Setting det(A − λI) = 0 finds the exact λ that makes (A − λI) singular so a nonzero eigenvector exists.\n\nDoes that click? Say *"got it"* to pop back, or *"I really don't know this"* to add ${topic} as a full sidebar topic.`
+            }
+          ]
+        };
+        renderAll();
+        return;
+      }
+
+      if (lower.includes('park') || lower.includes('tangent') || lower.includes('pagerank')) {
+        const cleanQ = text.replace(/^(park this:?|tangent:?)\s*/i, '');
+        state.parkedTangents.unshift({ id: 't-' + Date.now(), text: cleanQ, from: sa.title });
+        blk.messages.push({
+          role: 'assistant',
+          text: `1-liner: PageRank is the dominant eigenvector (λ = 1) of the web's transition matrix. **Saved to Parked** so we stay inside your ${sa.timeBudgetMin}m budget. Back to factoring?`
+        });
+        renderAll();
+        return;
+      }
+
+      if (lower.includes('visual') || lower.includes('graph') || lower.includes('plot') || lower.includes('geometr')) {
+        blk.messages.push({
+          role: 'assistant',
+          text: 'Here\'s A = [[2, 1], [1, 2]] acting on unit vector **v**. Drag θ until **Av** aligns with **v**—those are your eigenvectors:',
+          withViz: true
+        });
+        renderAll();
+        return;
+      }
+
+      if (lower.includes('done') || lower.includes('finish') || lower.includes('close') || lower.includes('sync')) {
+        collapseActiveBlock(true, false);
+        return;
+      }
+
+      if (lower.includes('3') && lower.includes('1')) {
+        if (sa.criteria[1]) sa.criteria[1].done = true;
+        blk.messages.push({
+          role: 'assistant',
+          text: 'Spot on: (2 − λ)² − 1 = λ² − 4λ + 3 = (λ − 3)(λ − 1) = 0 → **λ = 3** and **λ = 1**. Checked off criterion #2.\n\nPlug λ = 3 into (A − 3I)x = 0 next—or say *"I\'m done"* to collapse & sync this session to memory.'
+        });
+        renderAll();
+        return;
+      }
+
+      blk.messages.push({
+        role: 'assistant',
+        text: 'Good move—expand (2 − λ)² first, subtract 1, and factor. *(Try saying "I got λ = 3, 1", "visualize this", "I forgot determinants", or "I\'m done".)*'
+      });
+      renderAll();
+    }
+
+    // ==================== QUIET DRAWER ====================
+    function renderDrawer() {
+      const title = document.getElementById('drawer-title');
+      const tabs = document.getElementById('drawer-tabs');
+      const content = document.getElementById('drawer-content');
+
+      if (state.drawerMode === 'memory') {
+        title.textContent = 'Memory Files (Live)';
+        tabs.classList.remove('hidden');
+        const files = [
+          { key: 'mastery', label: 'mastery_state.json' },
+          { key: 'sr', label: 'sr_queue.json' },
+          { key: 'summaries', label: 'summaries.md' }
+        ];
+        tabs.innerHTML = files.map(f => `
+          <button data-mem-file="${f.key}" class="pb-2.5 font-mono-code transition-colors ${
+            state.activeMemFile === f.key ? 'text-[#ecebe8] border-b-2 border-[#d97757]' : 'text-[#7c7a75] hover:text-[#b5b3ae]'
+          }">${f.label}</button>
+        `).join('');
+
+        let txt = '';
+        if (state.activeMemFile === 'mastery') {
+          txt = JSON.stringify({
+            subagents: state.subagents.map(s => ({
+              id: s.id, title: s.title, status: s.status,
+              criteria: `${s.criteria.filter(c => c.done).length}/${s.criteria.length}`,
+              checkpoint: s.checkpoint
+            }))
+          }, null, 2);
+        } else if (state.activeMemFile === 'sr') {
+          txt = JSON.stringify({ scheduler: 'SM-2', queue: state.srQueue }, null, 2);
+        } else {
+          txt = state.summaries.join('\n\n---\n\n');
+        }
+        content.innerHTML = `<pre class="font-mono-code text-[11.5px] leading-relaxed text-[#cfcdc8] whitespace-pre-wrap">${escapeHtml(txt)}</pre>`;
+      } else if (state.drawerMode === 'parked') {
+        title.textContent = 'Tangent Parking Lot';
+        tabs.classList.add('hidden');
+        content.innerHTML = state.parkedTangents.length
+          ? `<div class="space-y-3">${state.parkedTangents.map(t => `
+              <div class="p-3 rounded-lg bg-[#23221f] border border-[#2f2e2b] flex items-start justify-between gap-3">
+                <div>
+                  <p class="text-[13px] text-[#ecebe8] leading-snug">${escapeHtml(t.text)}</p>
+                  <span class="text-[11px] font-mono-code text-[#7c7a75] mt-1 block">From: ${escapeHtml(t.from)}</span>
+                </div>
+                <button data-del-park="${t.id}" class="text-[#7c7a75] hover:text-[#ecebe8] p-0.5"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+              </div>
+            `).join('')}</div>`
+          : `<p class="text-xs text-[#7c7a75]">No parked tangents.</p>`;
+      }
+      lucide.createIcons();
+    }
+
+    function renderAll() {
+      renderSidebar();
+      renderHeader();
+      renderTimeline();
+      renderComposer();
+      if (state.drawerMode) renderDrawer();
+      lucide.createIcons();
+    }
+
+    // ==================== EVENTS ====================
+    document.getElementById('nav-orchestrator').addEventListener('click', () => {
+      if (getActiveBlock()) collapseActiveBlock(false, false);
+      closeMobileSidebar();
+    });
+
+    document.addEventListener('click', e => {
+      const openSa = e.target.closest('[data-open-subagent]');
+      if (openSa) {
+        openSubagentInStream(openSa.dataset.openSubagent);
+        closeMobileSidebar();
+      }
+      const togglePrev = e.target.closest('[data-toggle-preview]');
+      if (togglePrev) {
+        const blk = state.timeline.find(t => t.kind === 'subagent_block' && t.blockId === togglePrev.dataset.togglePreview);
+        if (blk) {
+          blk.expandedPreview = !blk.expandedPreview;
+          renderTimeline();
+        }
+      }
+      const memTab = e.target.closest('[data-mem-file]');
+      if (memTab) {
+        state.activeMemFile = memTab.dataset.memFile;
+        renderDrawer();
+      }
+      const delPark = e.target.closest('[data-del-park]');
+      if (delPark) {
+        state.parkedTangents = state.parkedTangents.filter(t => t.id !== delPark.dataset.delPark);
+        renderAll();
+      }
+    });
+
+    document.getElementById('btn-open-memory').addEventListener('click', () => {
+      state.drawerMode = 'memory';
+      document.getElementById('drawer-overlay').classList.remove('hidden');
+      renderDrawer();
+    });
+    document.getElementById('btn-open-parked').addEventListener('click', () => {
+      state.drawerMode = 'parked';
+      document.getElementById('drawer-overlay').classList.remove('hidden');
+      renderDrawer();
+    });
+    document.getElementById('btn-close-drawer').addEventListener('click', () => {
+      state.drawerMode = null;
+      document.getElementById('drawer-overlay').classList.add('hidden');
+    });
+    document.getElementById('drawer-overlay').addEventListener('click', e => {
+      if (e.target.id === 'drawer-overlay') {
+        state.drawerMode = null;
+        document.getElementById('drawer-overlay').classList.add('hidden');
+      }
+    });
+
+    function closeMobileSidebar() {
+      document.getElementById('sidebar').classList.add('-translate-x-full');
+      document.getElementById('mobile-backdrop').classList.add('hidden');
+    }
+    document.getElementById('btn-open-sidebar-mobile').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.remove('-translate-x-full');
+      document.getElementById('mobile-backdrop').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-sidebar-mobile').addEventListener('click', closeMobileSidebar);
+    document.getElementById('mobile-backdrop').addEventListener('click', closeMobileSidebar);
+
+    const chatInput = document.getElementById('chat-input');
+    chatInput.addEventListener('input', () => {
+      chatInput.style.height = 'auto';
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 144) + 'px';
+    });
+    chatInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleSend(chatInput.value);
+        chatInput.value = '';
+        chatInput.style.height = 'auto';
+      }
+    });
+    document.getElementById('chat-form').addEventListener('submit', e => {
+      e.preventDefault();
+      handleSend(chatInput.value);
+      chatInput.value = '';
+      chatInput.style.height = 'auto';
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

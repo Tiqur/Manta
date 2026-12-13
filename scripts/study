@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+if ! command -v node >/dev/null; then exec nix develop -c bash scripts/study "$@"; fi
+if [ ! -d node_modules ]; then npm ci; fi
+if [ "$#" -eq 0 ]; then set -- run dev; fi
+exec npm "$@"
