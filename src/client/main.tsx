@@ -21,8 +21,6 @@ import {
   NotebookPen,
   Plus,
   Library,
-  Moon,
-  Sun,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import math from 'remark-math'
@@ -33,7 +31,7 @@ import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
 import { Geometry, Visual } from './Geometry.tsx'
-import { CoursesPanel, DocumentViewer } from './Courses.tsx'
+import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
@@ -118,6 +116,7 @@ type StagedReceipt = {
 type Bbox = { left: number; top: number; right: number; bottom: number }
 function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const dark = useDarkPages()
   useEffect(() => {
     let revoke = ''
     void fetch(`/api/files/${fileId}/original`, { headers: { 'x-manta': '1' } })
@@ -136,12 +135,13 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
         c.width = Math.max(1, Math.round(sw))
         c.height = Math.max(1, Math.round(sh))
         c.getContext('2d')?.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height)
+        if (dark) tintDarkCanvas(c)
       })
       .catch(() => {})
     return () => {
       if (revoke) URL.revokeObjectURL(revoke)
     }
-  }, [fileId, bbox?.left, bbox?.top, bbox?.right, bbox?.bottom])
+  }, [fileId, bbox?.left, bbox?.top, bbox?.right, bbox?.bottom, dark])
   return (
     <canvas
       ref={canvas}
@@ -228,13 +228,6 @@ function App() {
   const [relayStatus, setRelayStatus] = useState<{ enabled: boolean; phase: string }>()
   const includePagesRef = useRef(true)
   const [includeArmed, setIncludeArmed] = useState(true)
-  const [theme, setTheme] = useState(() =>
-    localStorage.getItem('manta-theme') === 'light' ? 'light' : 'dark',
-  )
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('manta-theme', theme)
-  }, [theme])
   const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
   const loadReceipts = () =>
     void api('relay/receipts')
@@ -643,14 +636,6 @@ function App() {
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
-                title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              >
-                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-              </button>
-              <button
-                type="button"
                 title="Notebook relay connection — open Settings"
                 onClick={() => show('Settings')}
                 style={{
@@ -886,20 +871,21 @@ function App() {
                 style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
                 aria-label="Staged notebook pages"
               >
-                {personal.active &&
-                  stagedReceipts.some((r) => r.targetBlockId === personal.active!.id) && (
-                    <button
-                      type="button"
-                      title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
-                      onClick={() => {
-                        includePagesRef.current = !includePagesRef.current
-                        setIncludeArmed(includePagesRef.current)
-                      }}
-                      style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
-                    >
-                      Pages: {includeArmed ? 'on' : 'off'}
-                    </button>
-                  )}
+                {personal.active && (
+                  <button
+                    type="button"
+                    title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
+                    onClick={() => {
+                      includePagesRef.current = !includePagesRef.current
+                      setIncludeArmed(includePagesRef.current)
+                    }}
+                    style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
+                  >
+                    Pages: {includeArmed ? 'on' : 'off'} (
+                    {stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id).length}{' '}
+                    attached)
+                  </button>
+                )}
                 {stagedReceipts.map((r) => {
                   let box: Bbox | null = null
                   try {

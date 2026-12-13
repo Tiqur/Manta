@@ -209,6 +209,63 @@ export function CoursesPanel({
   )
 }
 
+export function tintDarkCanvas(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext('2d')
+  if (!ctx || !canvas.width || !canvas.height) return
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    const ink =
+      (1 - (d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722) / 255) * (d[i + 3] / 255)
+    d[i] = 33 + 202 * ink
+    d[i + 1] = 39 + 202 * ink
+    d[i + 2] = 57 + 193 * ink
+    d[i + 3] = 255
+  }
+  ctx.putImageData(img, 0, 0)
+}
+export function useDarkPages(): boolean {
+  const [dark, setDark] = useState(() => localStorage.getItem('manta-dark-pages') !== '0')
+  useEffect(() => {
+    const read = () => setDark(localStorage.getItem('manta-dark-pages') !== '0')
+    window.addEventListener('manta-dark-pages', read)
+    window.addEventListener('storage', read)
+    return () => {
+      window.removeEventListener('manta-dark-pages', read)
+      window.removeEventListener('storage', read)
+    }
+  }, [])
+  return dark
+}
+function PageImage({ url, alt }: { url: string; alt: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const dark = useDarkPages()
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      const c = canvas.current
+      if (cancelled || !c) return
+      c.width = img.naturalWidth
+      c.height = img.naturalHeight
+      c.getContext('2d')?.drawImage(img, 0, 0)
+      if (dark) tintDarkCanvas(c)
+    })().catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [url, dark])
+  return (
+    <canvas
+      ref={canvas}
+      className="page"
+      aria-label={alt}
+      style={{ width: '100%', height: 'auto' }}
+    />
+  )
+}
 function PdfPages({
   fileId,
   initialPage,
@@ -221,6 +278,7 @@ function PdfPages({
   const canvas = useRef<HTMLCanvasElement>(null)
   const [page, setPage] = useState(initialPage)
   const [pages, setPages] = useState(0)
+  const darkPages = useDarkPages()
   const [doc, setDoc] = useState<Awaited<ReturnType<typeof loadPdf>> | undefined>(undefined)
   async function loadPdf() {
     const res = await fetch(`/api/files/${fileId}/original`, { headers: { 'x-manta': '1' } })
@@ -257,12 +315,13 @@ function PdfPages({
         canvas.current.width = viewport.width
         canvas.current.height = viewport.height
         await p.render({ canvas: canvas.current, canvasContext: ctx, viewport }).promise
+        if (darkPages && canvas.current) tintDarkCanvas(canvas.current)
       })
       .catch(() => fail('Could not render that page.'))
     return () => {
       cancelled = true
     }
-  }, [doc, page])
+  }, [doc, page, darkPages])
   return (
     <>
       <div className="row between">
@@ -326,7 +385,7 @@ export function DocumentViewer({
   if (!meta) return <p>Loading…</p>
   if (meta.kind === 'pdf') return <PdfPages fileId={fileId} initialPage={initialPage} fail={fail} />
   if (meta.kind === 'image')
-    return imgUrl ? <img className="page" alt={meta.name} src={imgUrl} /> : <p>Loading…</p>
+    return imgUrl ? <PageImage url={imgUrl} alt={meta.name} /> : <p>Loading…</p>
   const numbers = meta.pageNumbers ?? []
   return (
     <>

@@ -19,20 +19,6 @@
   background: var(--main);
   -webkit-font-smoothing: antialiased;
 }
-[data-theme='light'] {
-  color-scheme: light;
-  --main: #f4f4f1;
-  --side: #ececea;
-  --raised: #ffffff;
-  --text: #1b1b1b;
-  --sub: #454545;
-  --muted: #707070;
-  --line: #dcdcdc;
-  --edge: #c2c2c2;
-  --accent: #1b1b1b;
-  --green: #2e7d55;
-  --gold: #8a6d2f;
-}
 * {
   scrollbar-width: thin;
   scrollbar-color: #434343 transparent;

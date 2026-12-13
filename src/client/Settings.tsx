@@ -17,6 +17,7 @@ export function Settings({
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
+  const [darkPages, setDarkPages] = useState(() => localStorage.getItem('manta-dark-pages') !== '0')
   useEffect(() => {
     void api('relay/status')
       .then(setRelay)
@@ -186,6 +187,21 @@ export function Settings({
           restart.
         </p>
       )}
+      <label
+        className="row"
+        style={{ alignItems: 'center', gap: 8, marginTop: 8, cursor: 'pointer' }}
+      >
+        <input
+          type="checkbox"
+          checked={darkPages}
+          onChange={(e) => {
+            setDarkPages(e.target.checked)
+            localStorage.setItem('manta-dark-pages', e.target.checked ? '1' : '0')
+            window.dispatchEvent(new Event('manta-dark-pages'))
+          }}
+        />
+        Dark notebook pages (attachments and document viewer)
+      </label>
       <h3>Study data</h3>
       <div className="row">
         <button
