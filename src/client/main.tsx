@@ -102,6 +102,37 @@ function ArtifactView({
     </details>
   )
 }
+type StagedReceipt = {
+  room: string
+  deliveryId: string
+  payloadType: string
+  fileId: string | null
+  state: string
+  targetBlockId: string | null
+  noteName: string | null
+  pageNum: number | null
+}
+function ReceiptThumb({ fileId }: { fileId: string }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    let revoke = ''
+    void fetch(`/api/files/${fileId}/original`, { headers: { 'x-manta': '1' } })
+      .then(async (r) => {
+        if (!r.ok) throw Error()
+        revoke = URL.createObjectURL(await r.blob())
+        setUrl(revoke)
+      })
+      .catch(() => {})
+    return () => {
+      if (revoke) URL.revokeObjectURL(revoke)
+    }
+  }, [fileId])
+  return url ? (
+    <img src={url} alt="" style={{ height: 36, borderRadius: 4 }} />
+  ) : (
+    <span style={{ height: 36, width: 28, background: '#2a2a2a', borderRadius: 4 }} />
+  )
+}
 function Turns({
   messages,
   onVisualAsk,
@@ -171,6 +202,15 @@ function App() {
   >(null)
   const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
   const [relayStatus, setRelayStatus] = useState<{ enabled: boolean; phase: string }>()
+  const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
+  const loadReceipts = () =>
+    void api('relay/receipts')
+      .then((rows) =>
+        setStagedReceipts(
+          (rows as StagedReceipt[]).filter((r) => r.state === 'staged' && r.fileId),
+        ),
+      )
+      .catch(() => {})
   const openViewer = (fileId: string, page: number) => {
     setViewer({ fileId, page })
     show('Document')
@@ -219,7 +259,11 @@ function App() {
         .then((s) => setRelayStatus(s as { enabled: boolean; phase: string }))
         .catch(() => {})
     load()
-    const timer = setInterval(load, 5000)
+    loadReceipts()
+    const timer = setInterval(() => {
+      load()
+      loadReceipts()
+    }, 5000)
     window.addEventListener('focus', load)
     return () => {
       clearInterval(timer)
@@ -793,6 +837,53 @@ function App() {
                   Use saved version
                 </button>
               </p>
+            )}
+            {!demo && stagedReceipts.length > 0 && (
+              <div
+                className="row"
+                style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
+                aria-label="Staged notebook pages"
+              >
+                {stagedReceipts.map((r) => (
+                  <span
+                    key={r.room + r.deliveryId}
+                    className="row"
+                    style={{ alignItems: 'center', gap: 6 }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => r.fileId && openViewer(r.fileId, 1)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                      {r.fileId && <ReceiptThumb fileId={r.fileId} />}
+                      {r.noteName ?? 'Notebook'} p.{r.pageNum ?? '?'} · {r.payloadType}
+                    </button>
+                    {personal.active ? (
+                      r.targetBlockId === personal.active.id ? (
+                        <small>attached here</small>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
+                                blockId: personal.active!.id,
+                              })
+                              loadReceipts()
+                            } catch {
+                              fail('Could not attach that page.')
+                            }
+                          }}
+                        >
+                          Attach here
+                        </button>
+                      )
+                    ) : (
+                      <small>no active session</small>
+                    )}
+                  </span>
+                ))}
+              </div>
             )}
             {composer()}
           </div>
