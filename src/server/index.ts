@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { providers } from '../shared/chat.ts'
 import { registerChat } from './chat.ts'
 import { registerLibrary } from './library.ts'
+import { registerRelay } from './relay.ts'
 import { credentialStore } from './storage.ts'
 import { tutor, tutorModels } from './runtime.ts'
 
@@ -29,6 +30,18 @@ app.addHook('onRequest', async (req, res) => {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
+  registerRelay(
+    app,
+    dir,
+    store,
+    process.env.MANTA_RELAY === '1' && process.env.MANTA_RELAY_URL && process.env.MANTA_RELAY_TOKEN
+      ? {
+          url: process.env.MANTA_RELAY_URL,
+          token: process.env.MANTA_RELAY_TOKEN,
+          room: process.env.MANTA_RELAY_ROOM || 'default',
+        }
+      : undefined,
+  )
   registerChat(app, store, models, tutor, lib)
 }
 app.register(serveStatic, { root: resolve('dist') })

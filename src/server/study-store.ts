@@ -12,6 +12,13 @@ import {
   type VisualSpec,
 } from '../shared/chat.ts'
 
+const RELAY_SQL = `CREATE TABLE IF NOT EXISTS relay_receipts(
+      room TEXT NOT NULL,deliveryId TEXT NOT NULL,captureId TEXT,payloadType TEXT NOT NULL,
+      fileId TEXT REFERENCES files(id),state TEXT NOT NULL CHECK(state IN ('received','staged','submitted','failed')),
+      targetBlockId TEXT REFERENCES blocks(id),noteName TEXT,pageKey TEXT,pageNum INTEGER,
+      queuedMs INTEGER,attempt INTEGER,createdAt INTEGER NOT NULL,updatedAt INTEGER NOT NULL,
+      PRIMARY KEY(room,deliveryId)) STRICT;
+      CREATE INDEX relay_state ON relay_receipts(state,createdAt)`
 const LIBRARY_SQL = `CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,title TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,courseId TEXT NOT NULL REFERENCES courses(id),
   name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('pdf','text','image')),
@@ -63,7 +70,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1 || version === 2 || version === 3) {
+    if (version === 1 || version === 2 || version === 3 || version === 4) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
       )
@@ -74,6 +81,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         )
         makeFts(db)
       }
+      if (version < 4) db.exec(`${RELAY_SQL}; PRAGMA user_version=4`)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -90,7 +98,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       CREATE TABLE parked(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),question TEXT NOT NULL,
       createdAt INTEGER NOT NULL,restoredAt INTEGER,restoredBlockId TEXT REFERENCES blocks(id)) STRICT;
       PRAGMA user_version=1; ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2;
-      ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3;`)
+      ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3;
+      ${RELAY_SQL}; PRAGMA user_version=4;`)
     makeFts(db)
   })
   function makeFts(handle: typeof db) {
@@ -105,7 +114,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   const fts = !!db
     .prepare("SELECT sql FROM sqlite_master WHERE name='pages_fts'")
     .get()
-    ?.sql?.toString().includes('fts5')
+    ?.sql?.toString()
+    .includes('fts5')
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt FROM blocks WHERE id=?',
   )

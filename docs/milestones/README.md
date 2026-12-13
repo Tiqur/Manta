@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M5, Supernote relay receiver.** M4 is wired: library uploads, FTS5 search, PDF/text/image viewer, verified `search_files`/`read_pages` with persisted citation artifacts, per-model context budgeting, and Settings export/import (offline-tested; live model tool-calling unverified). ~~M3e~~/~~M3f~~ remain skipped. Earlier: the tutor's `visualize` tool emits a versioned eigen spec, validated server-side, streamed live and persisted only with the completed turn. Dragging/Reset/Ask-about-values cost no model calls; Stop discards the visual. Live tool-calling depends on the selected model's support and is unverified; offline fixtures cover the full path.
+**Next: M5c, auto-submit eligibility + M5d simulations.** M5a/b receiver (stage-only) is wired: claim-guarded polling of the existing relay, receipt ledger with capture/delivery dedupe, stage-then-ACK, malformed quarantine, manual association, Settings status/disconnect. Explicitly enabled via MANTA_RELAY=1 + MANTA_RELAY_URL/TOKEN/ROOM. Auto-submit and live device verification remain.
 
 For M3c aim for **40+ implementation / 52+ independent review**. See [coding model guidance](#coding-model-guidance) for all remaining milestones. These recommendations apply to development, not the in-app tutor.
 
@@ -12,7 +12,7 @@ For M3c aim for **40+ implementation / 52+ independent review**. See [coding mod
 | [M3 persistence](workspace.md) | M3c wired | `tests/unit/study.test.ts`: heartbeat shared cursor, 15s cap, pause/resume/startup clearing (fake clock). `tests/e2e/personal.spec.ts`: autosave → reload → switch → park → finish → view, two-tab conflict, Scratch marker absent, demo leaves personal tables unchanged. |
 | [M3d–f interactive math](interactive-math.md) | M3d wired | `tests/unit/chat.test.ts`: spec validation, persist-on-complete, replay without re-dispatch. `tests/e2e/personal.spec.ts`: rotate to 45° (`Av ∥ v`), Reset, values attach, Stop leaves no orphan. ~~M3e~~/~~M3f~~ skipped. |
 | [M4 library](workspace.md) | M4 wired | `tests/unit/library.test.ts`: dedupe, PDF extraction, corrupt retry, solutions secrecy, range clamp, delete, export/import. `tests/unit/chat.test.ts`: artifacts persist with turn, context budget keeps problem + newest pairs. Browser: upload -> citation -> viewer. |
-| [M5–6 handwriting](notebook.md) | Planned | Local image preview exists. Relay, model image inputs and overlays pending. |
+| [M5–6 handwriting](notebook.md) | M5 receiver stage-only | `tests/unit/relay.test.ts` vs stub worker: owned-room conflict (no claim), dedupe/re-ACK, malformed quarantine, restart redelivery, associate, stop. M5c auto-submit pending. |
 | [M7 side work](notebook.md) | Preview only | Scratch inherits recent turns, minimizes, discards or imports. Snapshot isolation, saved selection and detours pending. |
 | [M8–10 evidence](../learning.md) | Planned | Observations → one review policy → course coverage. |
 | [M11–13 outcomes](../learning.md) | Planned | Daily choice → exams → progress. |

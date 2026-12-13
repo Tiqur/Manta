@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type Status } from './api.ts'
 import { providers, type Choice, type Provider } from '../shared/chat.ts'
 
@@ -16,6 +16,12 @@ export function Settings({
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
+  const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
+  useEffect(() => {
+    void api('relay/status')
+      .then(setRelay)
+      .catch(() => setRelay({ enabled: false, phase: 'unavailable', room: null }))
+  }, [])
   const { catalog, login } = status
   function pick(provider: Provider) {
     choose({ ...choice, provider, model: catalog[provider].models[0] })
@@ -135,6 +141,35 @@ export function Settings({
         Uses your selected provider for typed messages once configured. Account limits apply.
         Credentials stay on this computer.
       </p>
+      <h3>Notebook relay</h3>
+      {relay?.enabled ? (
+        <div className="row between">
+          <span>
+            Receiver: {relay.phase}
+            {relay.room ? ` · room ${relay.room}` : ''}
+            {relay.phase === 'conflict'
+              ? ' — another receiver owns this room; disconnect it there, or change MANTA_RELAY_ROOM and restart'
+              : ''}
+          </span>
+          <button
+            onClick={async () => {
+              try {
+                await api('relay/stop', {})
+                setRelay({ ...relay, phase: 'stopped' })
+              } catch {
+                setError('Could not stop the relay receiver.')
+              }
+            }}
+          >
+            Disconnect
+          </button>
+        </div>
+      ) : (
+        <p>
+          Off. Set MANTA_RELAY=1 with MANTA_RELAY_URL, MANTA_RELAY_TOKEN and MANTA_RELAY_ROOM, then
+          restart.
+        </p>
+      )}
       <h3>Study data</h3>
       <div className="row">
         <button
