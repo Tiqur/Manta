@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M3e, interactive graphs.** M3d is wired: the tutor's `visualize` tool emits a versioned eigen spec, validated server-side, streamed live and persisted only with the completed turn. Dragging/Reset/Ask-about-values cost no model calls; Stop discards the visual. Live tool-calling depends on the selected model's support and is unverified; offline fixtures cover the full path.
+**Next: M4, personal course library and retrieval tools.** M3d is wired; ~~M3e~~ and ~~M3f~~ are skipped for now: the tutor's `visualize` tool emits a versioned eigen spec, validated server-side, streamed live and persisted only with the completed turn. Dragging/Reset/Ask-about-values cost no model calls; Stop discards the visual. Live tool-calling depends on the selected model's support and is unverified; offline fixtures cover the full path.
 
 For M3c aim for **40+ implementation / 52+ independent review**. See [coding model guidance](#coding-model-guidance) for all remaining milestones. These recommendations apply to development, not the in-app tutor.
 
@@ -10,7 +10,7 @@ For M3c aim for **40+ implementation / 52+ independent review**. See [coding mod
 | [M1 stream](workspace.md) | UI preview | Manta monochrome pass, model controls in Settings modal. Navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review ongoing. |
 | [M2 tutor](workspace.md) | Wired | Pi subscription sign-in and router key path. Login initiation/cancel and mocked SSE tested; both live account completions unverified. |
 | [M3 persistence](workspace.md) | M3c wired | `tests/unit/study.test.ts`: heartbeat shared cursor, 15s cap, pause/resume/startup clearing (fake clock). `tests/e2e/personal.spec.ts`: autosave → reload → switch → park → finish → view, two-tab conflict, Scratch marker absent, demo leaves personal tables unchanged. |
-| [M3d–f interactive math](interactive-math.md) | M3d wired | `tests/unit/chat.test.ts`: spec validation, persist-on-complete, replay without re-dispatch. `tests/e2e/personal.spec.ts`: rotate to 45° (`Av ∥ v`), Reset, values attach, Stop leaves no orphan. M3e/M3f planned. |
+| [M3d–f interactive math](interactive-math.md) | M3d wired | `tests/unit/chat.test.ts`: spec validation, persist-on-complete, replay without re-dispatch. `tests/e2e/personal.spec.ts`: rotate to 45° (`Av ∥ v`), Reset, values attach, Stop leaves no orphan. ~~M3e~~/~~M3f~~ skipped. |
 | [M4 library](workspace.md) | Planned | Managed files, citations and course retrieval tools. |
 | [M5–6 handwriting](notebook.md) | Planned | Local image preview exists. Relay, model image inputs and overlays pending. |
 | [M7 side work](notebook.md) | Preview only | Scratch inherits recent turns, minimizes, discards or imports. Snapshot isolation, saved selection and detours pending. |
@@ -34,8 +34,8 @@ Use these targets for whole milestones. Individual L/M/H labels in the linked sp
 |---|---:|---:|
 | M3c · Client recovery | 40+ | 52+ |
 | M3d · Interactive tool infrastructure | 40+ | 55+ |
-| M3e · Graphs | 35+ | 45+ |
-| M3f · Mathematical verification | 40+ | 55+ |
+| ~~M3e~~ · Graphs (skipped) | 35+ | 45+ |
+| ~~M3f~~ · Mathematical verification (skipped) | 40+ | 55+ |
 | M4 · Library and retrieval | 40+ | 52+ |
 | M5 · Relay | 43+ | 55+ |
 | M6 · Notebook | 40+ | 52+ |

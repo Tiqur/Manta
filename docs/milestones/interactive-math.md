@@ -10,13 +10,13 @@ After M3c, let the tutor choose when a picture, experiment or calculation helps 
 - Keep the original specification with the completed turn in display order. Keep the learner's current controls separate so Reset restores the original. Follow-up questions can explicitly attach the selected values. Dragging, resetting and reopening cost no model calls.
 - **Check:** use an offline tool fixture. Rotate to 45° for `[[2,1],[1,2]]` and verify `Av = 3v`. Reload and reset. Replay the turn without duplicating the visual. Stop mid-response and verify no orphaned visual appears. Scratch stays temporary; strict exams disable tutor tools.
 
-## M3e · Interactive graphs
+## ~~M3e~~ · Interactive graphs (skipped for now)
 
 **M:** Add a `plot` tool for functions, points, lines and named slider parameters. Start with [JSXGraph](https://jsxgraph.org/); compare [Mafs](https://mafs.dev/) only if the first example exposes a gap. Ship one renderer. Use a bounded math expression grammar and evaluate locally. Never execute a model string as JavaScript.
 
 **Check:** plot `f(x) = x²`, fix `x = 1`, and move a second point to `1 + h`. Update the secant and slope together. At `h = 0`, distinguish the undefined quotient from its limit. Verify `1/x` has no line across zero. Include keyboard controls, a readable value summary, reset and a phone-width layout.
 
-## M3f · Editable equations and calculation checks
+## ~~M3f~~ · Editable equations and calculation checks (skipped for now)
 
 **M:** Add an optional [MathLive](https://mathlive.io/) equation field that inserts editable LaTeX into the existing draft. Keep plain text and KaTeX display. Use [Compute Engine](https://cortexjs.io/compute-engine/) for bounded `compute` and `verify_expression` calls. Show the expression, assumptions, exact or approximate result and any uncertainty in a compact disclosure.
 
