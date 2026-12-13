@@ -151,18 +151,34 @@ export function Settings({
               ? ' — another receiver owns this room; disconnect it there, or change MANTA_RELAY_ROOM and restart'
               : ''}
           </span>
-          <button
-            onClick={async () => {
-              try {
-                await api('relay/stop', {})
-                setRelay({ ...relay, phase: 'stopped' })
-              } catch {
-                setError('Could not stop the relay receiver.')
-              }
-            }}
-          >
-            Disconnect
-          </button>
+          {relay.phase === 'polling' ? (
+            <button
+              onClick={async () => {
+                try {
+                  await api('relay/stop', {})
+                  setRelay({ ...relay, phase: 'stopped' })
+                } catch {
+                  setError('Could not stop the relay receiver.')
+                }
+              }}
+            >
+              Disconnect
+            </button>
+          ) : (
+            <button
+              onClick={async () => {
+                try {
+                  await api('relay/start', {})
+                  await new Promise((r) => setTimeout(r, 1200))
+                  setRelay((await api('relay/status')) as typeof relay)
+                } catch {
+                  setError('Could not start the relay receiver.')
+                }
+              }}
+            >
+              Connect
+            </button>
+          )}
         </div>
       ) : (
         <p>
