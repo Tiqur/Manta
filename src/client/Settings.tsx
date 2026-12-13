@@ -148,7 +148,7 @@ export function Settings({
             Receiver: {relay.phase}
             {relay.room ? ` · room ${relay.room}` : ''}
             {relay.phase === 'conflict'
-              ? ' — another receiver owns this room; disconnect it there, or change MANTA_RELAY_ROOM and restart'
+              ? ' — another receiver owns this room; Connect takes over the room (it can claim it back on its next interaction)'
               : ''}
           </span>
           {relay.phase === 'polling' ? (
@@ -168,7 +168,7 @@ export function Settings({
             <button
               onClick={async () => {
                 try {
-                  await api('relay/start', {})
+                  await api('relay/start', { force: true })
                   await new Promise((r) => setTimeout(r, 1200))
                   setRelay((await api('relay/status')) as typeof relay)
                 } catch {

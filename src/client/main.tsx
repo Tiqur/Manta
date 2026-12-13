@@ -211,6 +211,20 @@ function App() {
   useEffect(() => {
     void refresh()
   }, [])
+  // Interaction reclaims the relay room, like the userscript on focus.
+  useEffect(() => {
+    if (demo) return
+    const poke = () => void api('relay/start', {}).catch(() => {})
+    const visible = () => {
+      if (!document.hidden) poke()
+    }
+    window.addEventListener('focus', poke)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      window.removeEventListener('focus', poke)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [])
   useEffect(() => {
     localStorage.setItem('choice', JSON.stringify(choice))
   }, [choice])

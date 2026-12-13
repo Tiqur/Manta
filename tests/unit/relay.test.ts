@@ -96,8 +96,7 @@ function fakeModels(
   catalog: Record<string, { connected: boolean; models: FakeModel[] }>,
 ): ReturnType<typeof tutorModels> {
   return {
-    getModel: (provider: string, id: string) =>
-      catalog[provider]?.models.find((m) => m.id === id),
+    getModel: (provider: string, id: string) => catalog[provider]?.models.find((m) => m.id === id),
     getModels: (provider: string) => catalog[provider]?.models ?? [],
     checkAuth: async (provider: string) => Boolean(catalog[provider]?.connected),
   } as unknown as ReturnType<typeof tutorModels>
@@ -147,6 +146,13 @@ test('receiver never steals an owned room', async ({ onTestFinished }) => {
     return status.phase === 'conflict'
   }, 'conflict phase')
   expect(stub.claims).toBe(0)
+  // Explicit Connect force-claims, like the userscript does on interaction.
+  await app.inject({ method: 'POST', url: '/api/relay/start', payload: {} })
+  await waitFor(async () => {
+    const status = await app.inject('/api/relay/status').then((r) => r.json())
+    return status.phase === 'polling'
+  }, 'polling after force claim')
+  expect(stub.claims).toBeGreaterThan(0)
 })
 
 test('stages deliveries once, quarantines malformed, survives restart redelivery', async ({
@@ -241,14 +247,12 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
     emit('Checked your step.')
   }
   const chatCtrl = registerChat(app, store, models, run, lib)
-  registerRelay(
-    app,
-    dir,
-    store,
-    { url: stubUrl, room: 'testroom', token: 'test-token' },
-    fetch,
-    { models, run, lib, track: chatCtrl.track },
-  )
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+    models,
+    run,
+    lib,
+    track: chatCtrl.track,
+  })
   onTestFinished(async () => {
     await app.close()
     await stub.app.close()
@@ -305,7 +309,9 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
     turnId: ws.turns[0].id,
   })
   // No base64 stored in turns table.
-  const rawTurn = store.db.prepare('SELECT userText,tutorText FROM turns WHERE id=?').get(ws.turns[0].id) as {
+  const rawTurn = store.db
+    .prepare('SELECT userText,tutorText FROM turns WHERE id=?')
+    .get(ws.turns[0].id) as {
     userText: string
     tutorText: string
   }
@@ -353,13 +359,9 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
   let dispatches = 0
   const models = {
     getModel: (_p: string, id: string) =>
-      id === 'v1'
-        ? { id: 'v1', input: visionEnabled ? ['text', 'image'] : ['text'] }
-        : undefined,
+      id === 'v1' ? { id: 'v1', input: visionEnabled ? ['text', 'image'] : ['text'] } : undefined,
     getModels: (p: string) =>
-      p === 'openrouter'
-        ? [{ id: 'v1', input: visionEnabled ? ['text', 'image'] : ['text'] }]
-        : [],
+      p === 'openrouter' ? [{ id: 'v1', input: visionEnabled ? ['text', 'image'] : ['text'] }] : [],
     checkAuth: async (p: string) => p === 'openrouter',
   } as unknown as ReturnType<typeof tutorModels>
   const run: typeof tutor = async (_m, _c, _s, emit) => {
@@ -374,14 +376,11 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
     }
     emit('ok')
   }
-  registerRelay(
-    app,
-    dir,
-    store,
-    { url: stubUrl, room: 'testroom', token: 'test-token' },
-    fetch,
-    { models, run, lib },
-  )
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+    models,
+    run,
+    lib,
+  })
   onTestFinished(async () => {
     hold.resolve()
     await app.close()
@@ -406,7 +405,9 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
   // 2. Non-vision model => stage only, targetBlockId recorded.
   stub.queue('delivery-novision', ask('capture-novision'))
   await waitFor(async () => (await receipts()).length === 2, 'novision receipt')
-  expect((await receipts()).find((r: { deliveryId: string }) => r.deliveryId === 'delivery-novision')).toMatchObject({
+  expect(
+    (await receipts()).find((r: { deliveryId: string }) => r.deliveryId === 'delivery-novision'),
+  ).toMatchObject({
     state: 'staged',
     targetBlockId: 'blk1',
   })
@@ -431,7 +432,9 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
     return ws.turns.length === 1 && ws.turns[0].status === 'interrupted'
   }, 'failed dispatch turn interrupted')
   await waitFor(async () => {
-    const r = (await receipts()).find((x: { deliveryId: string }) => x.deliveryId === 'delivery-fail0001')
+    const r = (await receipts()).find(
+      (x: { deliveryId: string }) => x.deliveryId === 'delivery-fail0001',
+    )
     return r?.state === 'staged'
   }, 'failed receipt reverted to staged')
   expect(dispatches).toBe(1)
@@ -486,14 +489,12 @@ test('M5c: model selection uses block recent turn, else MANTA_RELAY_MODEL overri
     emit('ok')
   }
   registerChat(app, store, models, run, lib)
-  registerRelay(
-    app,
-    dir,
-    store,
-    { url: stubUrl, room: 'testroom', token: 'test-token' },
-    fetch,
-    { models, run, lib, modelOverride: 'openrouter/anthropic/claude-v' },
-  )
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+    models,
+    run,
+    lib,
+    modelOverride: 'openrouter/anthropic/claude-v',
+  })
   onTestFinished(async () => {
     await app.close()
     await stub.app.close()
@@ -553,14 +554,11 @@ test('M5d: lost ACK + task switch + duplicate captureId + crash between submit a
     const app = Fastify()
     const store = registerStudy(app, dir)
     const lib = registerLibrary(app, dir, store)
-    registerRelay(
-      app,
-      dir,
-      store,
-      { url: stubUrl, room: 'testroom', token: 'test-token' },
-      fetch,
-      { models, run, lib },
-    )
+    registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+      models,
+      run,
+      lib,
+    })
     return { app, store }
   }
   let current = makeApp()
@@ -652,14 +650,11 @@ test('M5d: invalid crop, two tabs/contexts, context overflow, page queue & attac
     })
     emit('ok')
   }
-  registerRelay(
-    app,
-    dir,
-    store,
-    { url: stubUrl, room: 'testroom', token: 'test-token' },
-    fetch,
-    { models, run, lib },
-  )
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+    models,
+    run,
+    lib,
+  })
   onTestFinished(async () => {
     await app.close()
     await stub.app.close()

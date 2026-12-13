@@ -114,16 +114,12 @@ export function registerRelay(
 
   const state = {
     phase: (config ? 'checking' : 'disabled') as
-      | 'disabled'
-      | 'checking'
-      | 'polling'
-      | 'conflict'
-      | 'error'
-      | 'stopped',
+      'disabled' | 'checking' | 'polling' | 'conflict' | 'error' | 'stopped',
     lastError: undefined as string | undefined,
     lastDeliveryAt: undefined as number | undefined,
   }
   let running = false
+  let userStopped = false
   let closing = false
   let aborter: AbortController | undefined
   const inFlight = new Set<AbortController>()
@@ -488,25 +484,30 @@ export function registerRelay(
     const res = await relayFetch(`/claim?${roomParam()}&${receiverParam()}`, { method: 'POST' })
     return res.status === 204
   }
-  async function start() {
+  async function start(force = false) {
     if (!config || running) return
     running = true
     state.phase = 'checking'
     try {
-      const events = await relayFetch(`/events?${roomParam()}`)
-      if (events.status === 401) {
-        state.phase = 'error'
-        state.lastError = 'unauthorized'
-        running = false
-        return
-      }
-      if (events.ok) {
-        const body = (await events.json()) as { receiver?: string | null }
-        if (body.receiver && body.receiver !== RECEIVER_ID.slice(0, 8)) {
-          state.phase = 'conflict'
-          state.lastError = 'room owned by another receiver'
+      // Startup never steals an owned room. An explicit Connect (force) claims
+      // immediately, like the userscript does on interaction: the worker kicks
+      // the previous listener, which can reclaim the same way later.
+      if (!force) {
+        const events = await relayFetch(`/events?${roomParam()}`)
+        if (events.status === 401) {
+          state.phase = 'error'
+          state.lastError = 'unauthorized'
           running = false
           return
+        }
+        if (events.ok) {
+          const body = (await events.json()) as { receiver?: string | null }
+          if (body.receiver && body.receiver !== RECEIVER_ID.slice(0, 8)) {
+            state.phase = 'conflict'
+            state.lastError = 'room owned by another receiver'
+            running = false
+            return
+          }
         }
       }
       if (!(await claim())) {
@@ -567,6 +568,7 @@ export function registerRelay(
     }
   }
   async function stop() {
+    userStopped = true
     running = false
     aborter?.abort()
     if (config && state.phase !== 'disabled') {
@@ -623,9 +625,14 @@ export function registerRelay(
     await stop()
     return { ok: true }
   })
-  app.post('/api/relay/start', async () => {
+  app.post('/api/relay/start', async (req) => {
     if (!config) fail(400, 'Relay receiver is not configured')
-    void start()
+    // Interaction pokes (no force flag) reclaim the room like the userscript on
+    // focus, unless the user explicitly disconnected in Settings. The Connect
+    // button sends force:true and always reclaims.
+    const force = (req.body as { force?: unknown })?.force === true
+    if (force) userStopped = false
+    if (!userStopped) void start(true)
     return { ok: true }
   })
   if (config) void start()
