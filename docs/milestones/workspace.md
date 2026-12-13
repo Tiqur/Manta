@@ -15,7 +15,7 @@ L = low, M = medium, H = strong. Use H at the decision boundary, hand the bounde
 ## M2 · Real text tutor and provider verification
 
 - **M2a M**: `src/server/index.ts`, `storage.ts`, `runtime.ts`, `src/shared/chat.ts`, `src/client/{api.ts,Settings.tsx}` implement catalog, ChatGPT OAuth, OpenRouter key, model/effort and abortable SSE. Exercise each account with a user-authorized one-turn smoke. Status means configured only. Verify normal reply, stop, invalid model/key and account disconnect; distinguish mocked from provider results.
-- **M2b M implementation, H review**: test actual Pi stream adapter with local fake provider frames, failure after first delta, cancellation, and one refresh under concurrent requests. A failed request restores draft without duplication. Keep model-specific capabilities in provider metadata. Trim long context by size while preserving active problem. A model change must not mix credentials or silently change cost tier. Tool execution belongs with the first real tool (M4).
+- **M2b M implementation, H review**: test actual Pi stream adapter with local fake provider frames, failure after first delta, cancellation, and one refresh under concurrent requests. A failed request restores draft without duplication. Keep model-specific capabilities in provider metadata. Trim long context by size while preserving active problem. A model change must not mix credentials or silently change cost tier. Tool execution starts with [interactive math](interactive-math.md) in M3d.
 
 ## M3 · Persistence and recovery (next architectural slice)
 
@@ -57,7 +57,7 @@ Load personal state before enabling edits. Debounce draft writes (~300 ms), flus
 
 **Acceptance:** temporary directory; start a block → draft → switch → restart → resume with exact acknowledged draft and ordering. Two tabs edit the same revision: one conflict and no silent overwrite. Cancel after a delta, reload, retry once; assert dispatch count and stable turns. Kill between pending and final, replay the same ID; no second call. Scratch with distinctive marker: inspect study rows and logs after reload, no marker. A demo run leaves personal tables unchanged. No provider needed for these checks.
 
-## M4 · Personal course library and first tools
+## M4 · Personal course library and retrieval tools
 
 - **M4a M**: add `src/server/library.ts` and a course drawer. Minimal `courses(id,title)`, `files(id,courseId,name,kind,hash,storageKey,createdAt)`, `pages(fileId,number,text)` with unique page identity. Limit imports to PDF, plain text and supported images. Validate size/type, stream originals to a managed `files/` path under opaque IDs, then index. Never resolve a filename from the LLM as a system path. Keep failed extractions readable and retryable. Back up DB and originals together. Verify duplicate name, duplicate content and a scan with no text.
 - **M4b M**: page text search via SQLite FTS5 when supported, PDF.js viewer, 1-based page references, original page fallback for notation. Select a course, attach a document, click a citation and return to the exact draft. Keep instructor solutions identified and out of cold attempts. Allow deletion with explicit handling of existing references.
