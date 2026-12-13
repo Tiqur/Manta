@@ -1,0 +1,21 @@
+# Working on AstraStudy
+
+Personal app for one applied math student. Success = solving new problems independently after a delay. Keep one study stream, quick help and very little administration. Deliver a working vertical slice before adding infrastructure. The owner wants a running URL early, concrete proof, small commits and no repeated questions about settled decisions.
+
+## Start here
+
+1. Read [README](README.md), `git status -sb`, then the [milestone index](docs/milestones/README.md). Follow the requested task; the index is a route, not permission to build every milestone. Read only the relevant work package and linked contracts.
+2. Current user direction takes precedence. For planned behavior use the active milestone and [decisions](docs/architecture.md). For what actually runs check code and tests. `STUDY-PLAN.md` contains the educational rationale. The original `Axiom — Unified Stream Math Tutor.html` is a visual reference with simulated behavior. `math-study-tutor-architecture.md` is historical. Don't copy its scoring, keyword routing, or five-file state model.
+3. Use `./scripts/study` (loopback port 4317); commands and isolated tests in [testing](docs/testing.md). Browser code in `src/client`, Fastify and Pi in `src/server`, wire types in `src/shared`. Keep secrets server-side. Never read real auth stores for tests, claim the user's relay room, send paid prompts, modify the neighboring repos, or push commits unless specifically requested.
+
+## Work normally; get fresh eyes for risky decisions
+
+- Own the task. For routine changes, implement and test directly. Never ask the owner to select agent roles.
+- Only for a new design that risks losing work, sending private data, double billing or corrupting grades: write the decision in the milestone, then ask one fresh read-only subagent: “Read this section and its referenced code. What concrete case breaks it? Give the failure and a test.” Skip if already reviewed or unavailable. Handle findings yourself. No extra reports or approval rounds.
+- Check acceptance cases, update milestone status when it changes, commit task files locally and report real vs simulated results. Preserve user edits.
+
+## Invariants
+
+- Finish saves; it never grants mastery. Help matters at the step it supplied. Missing work is unknown. A graph edge alone grants no credit. Only one review algorithm.
+- No scratch transcript in durable history unless explicitly saved. A strict exam has no tutoring escape through another surface. Don't send notebook images from a preview action.
+- Keep originals and revisions. Save work before model processing; retries must not multiply credit or cost. No background agent for a problem plain code can solve.
