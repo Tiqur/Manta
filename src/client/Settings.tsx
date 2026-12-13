@@ -133,8 +133,48 @@ export function Settings({
       </label>
       <p>
         Uses your selected provider for typed messages once configured. Account limits apply.
-        Credentials stay on this computer. Chat history in this preview lasts until reload.
+        Credentials stay on this computer.
       </p>
+      <h3>Study data</h3>
+      <div className="row">
+        <button
+          onClick={async () => {
+            try {
+              const res = await fetch('/api/export', { headers: { 'x-manta': '1' } })
+              if (!res.ok) throw Error()
+              const blob = await res.blob()
+              const url = URL.createObjectURL(blob)
+              const a = document.createElement('a')
+              a.href = url
+              a.download = 'manta-study-export.json'
+              a.click()
+              URL.revokeObjectURL(url)
+            } catch {
+              setError('Export failed. Try again.')
+            }
+          }}
+        >
+          Export study data
+        </button>
+        <label className="file">
+          Import study data
+          <input
+            type="file"
+            accept="application/json,.json"
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              if (!file) return
+              try {
+                const parsed = JSON.parse(await file.text())
+                await api('import', parsed)
+                location.reload()
+              } catch {
+                setError('Import failed. Choose a Manta export file.')
+              }
+            }}
+          />
+        </label>
+      </div>
     </div>
   )
 }

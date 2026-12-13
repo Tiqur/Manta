@@ -390,7 +390,7 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
           show((rows) => {
             let idx = -1
             rows.forEach((m, i) => {
-              if (m.role === 'assistant' && !m.visual) idx = i
+              if (m.role === 'assistant' && !m.visual && !m.artifact) idx = i
             })
             if (idx < 0)
               return [
@@ -426,6 +426,7 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
           if (cancelled) void cancel()
         },
         (spec) => show((rows) => [...rows, { role: 'assistant', text: '', visual: spec }]),
+        (artifact) => show((rows) => [...rows, { role: 'assistant', text: '', artifact }]),
       )
       if (!result) throw Error('Stream interrupted.')
       submittingRef.current = false
@@ -460,6 +461,11 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
       },
       ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
+      ...(t.artifacts ?? []).map<Message>((artifact) => ({
+        role: 'assistant',
+        text: '',
+        artifact,
+      })),
     ])
   const lastTurn = state?.turns.at(-1)
   return {

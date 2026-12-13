@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { test, expect } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
+import { registerLibrary } from '../../src/server/library.ts'
 import type { tutorModels, tutor } from '../../src/server/runtime.ts'
 import { isVisualSpec, type Submission, type VisualSpec } from '../../src/shared/chat.ts'
 
@@ -36,17 +37,24 @@ const request: Submission = {
   intent: 'message',
 }
 const initial = { id: 'b', mode: 'learn', title: 'Study', problem: 'Problem', draft: request.text }
-function setup(run: typeof tutor, dir = mkdtempSync(join(tmpdir(), 'turns-'))) {
+function setup(
+  run: typeof tutor,
+  dir = mkdtempSync(join(tmpdir(), 'turns-')),
+  model?: { contextWindow: number; maxTokens: number },
+) {
   const app = Fastify(),
     store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
   registerChat(
     app,
     store,
     {
-      getModel: (_: string, id: string) => id === 'test',
+      getModel: (_: string, id: string) =>
+        model ? (id === 'test' ? model : undefined) : id === 'test',
       checkAuth: async () => true,
     } as unknown as ReturnType<typeof tutorModels>,
     run,
+    lib,
   )
   const post = (url: string, payload: object) =>
     app.inject({ method: 'POST', url: '/api/' + url, payload })
@@ -55,6 +63,7 @@ function setup(run: typeof tutor, dir = mkdtempSync(join(tmpdir(), 'turns-'))) {
     post,
     dir,
     store,
+    lib,
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
@@ -207,6 +216,84 @@ test.each(['stopped', 'interrupted'])('real HTTP stream: %s after delta', async 
     expect(calls).toBe(1)
   } finally {
     app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('tool artifacts persist with the completed turn', async () => {
+  const run: typeof tutor = async (_m, chat, _signal, emit, _s, _onVisual, toolKit) => {
+    const found = toolKit!.searchFiles({ query: 'diagonalization' })
+    toolKit!.onArtifact?.({ type: 'search', query: 'diagonalization', hits: found.hits })
+    emit('found it')
+  }
+  const { app, post, workspace } = setup(run)
+  try {
+    await post('courses', { id: 'c1', title: 'Linear Algebra' })
+    const up = await app.inject({
+      method: 'POST',
+      url: '/api/courses/c1/files?name=notes.txt',
+      headers: { 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('Diagonalization and eigenvectors'),
+    })
+    expect(up.statusCode).toBe(200)
+    await post('blocks', initial)
+    const res = await post('chat', { ...request, text: 'course q', intent: 'hint' })
+    expect(res.body).toContain('"tool"')
+    const turns = (await workspace()).turns
+    expect(turns[0].artifacts).toHaveLength(1)
+    expect(turns[0].artifacts[0]).toMatchObject({ type: 'search', query: 'diagonalization' })
+    expect(turns[0].artifacts[0].hits[0]).toMatchObject({ name: 'notes.txt', page: 1 })
+  } finally {
+    await app.close()
+  }
+})
+
+test('context budget keeps the problem and newest pairs for a small model', async () => {
+  const seen: string[][] = []
+  const run: typeof tutor = async (_m, chat, _signal, emit) => {
+    seen.push(chat.messages.map((m) => m.text))
+    emit('ok')
+  }
+  const { app, post, store, workspace } = setup(run, undefined, {
+    contextWindow: 2000,
+    maxTokens: 500,
+  })
+  try {
+    await post('blocks', { ...initial, draft: 'seed0' })
+    let revision = 0
+    for (let i = 0; i < 4; i++) {
+      const started = store.begin({
+        ...request,
+        turnId: 's' + i,
+        revision,
+        text: 'seed' + i,
+        intent: 'message',
+      })
+      revision = (started as { revision: number }).revision
+      store.finish('s' + i, 'complete', 'ans' + i + 'y'.repeat(2000))
+      if (i < 3) {
+        await app.inject({
+          method: 'PATCH',
+          url: '/api/blocks/b',
+          payload: { revision, action: 'edit', draft: 'seed' + (i + 1) },
+        })
+        revision++
+      }
+    }
+    const current = (await workspace()).active.revision as number
+    await post('chat', {
+      ...request,
+      turnId: 'final',
+      revision: current,
+      intent: 'hint',
+      text: 'finalq',
+    })
+    const prompt = seen.at(-1)!
+    expect(prompt[0]).toBe('Problem')
+    expect(prompt.join('\n')).toContain('ans3')
+    expect(prompt.join('\n')).not.toContain('ans0')
+    expect(prompt.at(-1)).toBe('finalq')
+  } finally {
     await app.close()
   }
 })

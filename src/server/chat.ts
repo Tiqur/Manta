@@ -2,12 +2,17 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { isSubmission, isChat, isVisualSpec, type Chat, type VisualSpec } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 import type { tutor, tutorModels } from './runtime.ts'
+import type { registerLibrary } from './library.ts'
+import type { ToolArtifact } from '../shared/chat.ts'
+
+type Library = ReturnType<typeof registerLibrary>
 
 export function registerChat(
   app: FastifyInstance,
   store: ReturnType<typeof registerStudy>,
   models: ReturnType<typeof tutorModels>,
   run: typeof tutor,
+  lib?: Library,
 ) {
   const running = new Map<string, AbortController>()
   type Params = { Params: { id: string } }
@@ -22,11 +27,23 @@ export function registerChat(
     if (!isSubmission(s)) return res.code(400).send()
     const existing = store.replay(s)
     if (existing) return existing
-    if (!models.getModel(s.provider, s.model)) return res.code(400).send()
+    const model = models.getModel(s.provider, s.model)
+    if (!model) return res.code(400).send()
     if (!(await models.checkAuth(s.provider))) return res.code(401).send()
     if (res.raw.destroyed) return
     const start = store.begin(s)
     if (start.existing) return start.existing
+    const estimate = (t: string) => Math.ceil(t.length / 4)
+    const contextWindow = (model as { contextWindow?: number }).contextWindow ?? 32000
+    const reserve = Math.min((model as { maxTokens?: number }).maxTokens ?? 4096, 8192)
+    let budget = Math.max(contextWindow - reserve - 800 - estimate(s.text), 400)
+    const kept: typeof start.history = []
+    for (const pair of [...start.history].reverse()) {
+      const cost = estimate(String(pair.userText)) + estimate(String(pair.tutorText ?? ''))
+      if (cost > budget && kept.length) break
+      kept.unshift(pair)
+      budget -= cost
+    }
     const chat: Chat = {
       provider: s.provider,
       model: s.model,
@@ -35,7 +52,7 @@ export function registerChat(
       scratch: false,
       messages: [
         ...(start.problem ? [{ role: 'assistant' as const, text: start.problem }] : []),
-        ...start.history.flatMap((t) => [
+        ...kept.flatMap((t) => [
           { role: 'user' as const, text: String(t.userText) },
           { role: 'assistant' as const, text: String(t.tutorText) },
         ]),
@@ -75,6 +92,7 @@ export function registerChat(
     }
     let answer = ''
     const visuals: VisualSpec[] = []
+    const artifacts: ToolArtifact[] = []
     try {
       res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       if (accepted) send({ accepted: true, ...accepted })
@@ -95,9 +113,22 @@ export function registerChat(
               }
             }
           : undefined,
+        id && lib
+          ? {
+              searchFiles: lib.searchFiles,
+              readPages: lib.readPages,
+              coursesNote: lib.courseNote(),
+              onArtifact: (artifact: ToolArtifact) => {
+                if (artifacts.length < 8) {
+                  artifacts.push(artifact)
+                  send({ tool: artifact })
+                }
+              },
+            }
+          : undefined,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
-      const turn = id ? store.finish(id, 'complete', answer, visuals) : undefined
+      const turn = id ? store.finish(id, 'complete', answer, visuals, artifacts) : undefined
       send({ done: true, turn })
     } catch {
       if (id) send({ done: true, turn: store.finish(id, 'interrupted') })

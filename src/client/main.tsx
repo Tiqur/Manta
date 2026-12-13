@@ -20,6 +20,7 @@ import {
   RotateCcw,
   NotebookPen,
   Plus,
+  Library,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import math from 'remark-math'
@@ -30,6 +31,7 @@ import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
 import { Geometry, Visual } from './Geometry.tsx'
+import { CoursesPanel, DocumentViewer } from './Courses.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
@@ -66,12 +68,48 @@ type Block = {
   note?: string
 }
 const block = (id: number): Block => ({ id, elapsed: 0, turns: [] })
+function ArtifactView({
+  artifact,
+  onOpen,
+}: {
+  artifact: Message['artifact']
+  onOpen?: (fileId: string, page: number) => void
+}) {
+  if (!artifact) return null
+  if (artifact.type === 'search')
+    return (
+      <details className="reason">
+        <summary>{`Searched “${artifact.query}” · ${artifact.hits.length} result(s)`}</summary>
+        {artifact.hits.map((h, i) => (
+          <button key={i} className="parked" onClick={() => onOpen?.(h.fileId, h.page)}>
+            {h.name} p.{h.page} — {h.snippet.replaceAll(/<\/?mark>/g, '')}
+          </button>
+        ))}
+      </details>
+    )
+  return (
+    <details className="reason">
+      <summary>{`Read ${artifact.name} pp.${artifact.from}–${artifact.to}`}</summary>
+      <button className="parked" onClick={() => onOpen?.(artifact.fileId, artifact.from)}>
+        Open document
+      </button>
+      {artifact.excerpts.map((e) => (
+        <div key={e.page}>
+          <strong>p.{e.page}</strong>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{e.text}</p>
+        </div>
+      ))}
+    </details>
+  )
+}
 function Turns({
   messages,
   onVisualAsk,
+  onOpenCitation,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
+  onOpenCitation?: (fileId: string, page: number) => void
 }) {
   return messages.map((m, i) =>
     m.role === 'user' ? (
@@ -81,6 +119,7 @@ function Turns({
     ) : (
       <div key={i}>
         {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
+        {m.artifact && <ArtifactView artifact={m.artifact} onOpen={onOpenCitation} />}
         {m.summary ? (
           <details className="reason">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -90,7 +129,8 @@ function Turns({
           </details>
         ) : (
           !m.text &&
-          !m.visual && (
+          !m.visual &&
+          !m.artifact && (
             <span className="thinking" role="status">
               Thinking
             </span>
@@ -127,8 +167,13 @@ function App() {
   const [mobile, setMobile] = useState(false)
   const [hidden, hide] = useState(false)
   const [panel, show] = useState<
-    'Settings' | 'Notebook' | 'Parked questions' | 'Linear Algebra' | null
+    'Settings' | 'Notebook' | 'Parked questions' | 'Linear Algebra' | 'Courses' | 'Document' | null
   >(null)
+  const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
+  const openViewer = (fileId: string, page: number) => {
+    setViewer({ fileId, page })
+    show('Document')
+  }
   const settings = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (panel === 'Settings') settings.current?.showModal()
@@ -395,6 +440,10 @@ function App() {
                 <Plus />
                 New session
               </button>
+              <button disabled={busy} onClick={() => show('Courses')}>
+                <Library />
+                Courses
+              </button>
               {personal.blocks.map((b) => (
                 <button
                   key={b.id}
@@ -527,7 +576,7 @@ function App() {
                         Back to Today
                       </button>
                     </div>
-                    <Turns messages={personal.viewing.messages} />
+                    <Turns messages={personal.viewing.messages} onOpenCitation={openViewer} />
                   </>
                 ) : (
                   <>
@@ -535,6 +584,7 @@ function App() {
                     <Turns
                       messages={personal.messages}
                       onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
+                      onOpenCitation={openViewer}
                     />
                     <div className="row actions">
                       {personal.active && (
@@ -775,6 +825,18 @@ function App() {
                   ))}
                 </>
               )}
+              {panel === 'Courses' && <CoursesPanel fail={fail} openViewer={openViewer} />}
+              {panel === 'Document' &&
+                (viewer ? (
+                  <DocumentViewer
+                    key={viewer.fileId + ':' + viewer.page}
+                    fileId={viewer.fileId}
+                    page={viewer.page}
+                    fail={fail}
+                  />
+                ) : (
+                  <p>No document selected.</p>
+                ))}
               {panel === 'Notebook' && (
                 <>
                   <p>

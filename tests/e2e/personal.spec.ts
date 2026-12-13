@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
+import { registerLibrary } from '../../src/server/library.ts'
 import type { tutorModels } from '../../src/server/runtime.ts'
 
 async function setup() {
@@ -16,13 +17,16 @@ async function setup() {
     login: 'idle',
   }))
   const prompts: string[][] = []
+  const dir = mkdtempSync(join(tmpdir(), 'personal-'))
+  const store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
   registerChat(
     app,
-    registerStudy(app, mkdtempSync(join(tmpdir(), 'personal-'))),
+    store,
     { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
       typeof tutorModels
     >,
-    async (_, chat, signal, emit, _summary, onVisual) => {
+    async (_, chat, signal, emit, _summary, onVisual, toolKit) => {
       if (chat.scratch) {
         emit('side answer')
         return
@@ -54,11 +58,18 @@ async function setup() {
         emit('A direction where Av stays parallel is special.')
         return
       }
+      if (last.includes('search my notes')) {
+        const found = toolKit!.searchFiles({ query: 'diagonalization' })
+        toolKit!.onArtifact?.({ type: 'search', query: 'diagonalization', hits: found.hits })
+        emit('I found it in your notes.')
+        return
+      }
       if (prompts.length === 1 && chat.messages.at(-1)?.text === 'question') {
         emit('partial answer')
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
       } else emit('saved answer')
     },
+    lib,
   )
   return { app, prompts, url: await app.listen({ host: '127.0.0.1', port: 0 }) }
 }
@@ -212,6 +223,41 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
     ])
     expect(turns[1]).toMatchObject({ status: 'stopped', tutorText: null })
     expect(turns[1].visuals).toBeUndefined()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('library: upload in Courses, tutor citation opens the document viewer', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByRole('button', { name: 'Courses' }).click()
+    await page.getByLabel('Course title').fill('Linear Algebra')
+    await page.getByRole('button', { name: 'Add course' }).click()
+    await page
+      .locator('label.file', { hasText: 'Add material' })
+      .locator('input[type=file]')
+      .setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(
+          'Diagonalization and eigenvectors\nA matrix is diagonalizable when it has a basis of eigenvectors.',
+        ),
+      })
+    await expect(page.getByText('notes.txt')).toBeVisible()
+    await page.keyboard.press('Escape')
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('search my notes for diagonalization')
+    await draft.press('Enter')
+    await expect(page.getByText(/Searched “diagonalization”/)).toBeVisible()
+    await page.getByText(/Searched “diagonalization”/).click()
+    await page.getByRole('button', { name: /notes\.txt p\.1/ }).click()
+    await expect(page.getByText(/Diagonalization and eigenvectors/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.getByText(/Searched “diagonalization”/)).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

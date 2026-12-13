@@ -21,6 +21,7 @@
     "fastify": "5.12.9",
     "katex": "0.19.1",
     "lucide-react": "1.91.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",

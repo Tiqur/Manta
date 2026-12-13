@@ -3,7 +3,24 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { parseVisuals, type Submission, type Turn, type VisualSpec } from '../shared/chat.ts'
+import {
+  parseArtifacts,
+  parseVisuals,
+  type Submission,
+  type ToolArtifact,
+  type Turn,
+  type VisualSpec,
+} from '../shared/chat.ts'
+
+const LIBRARY_SQL = `CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,title TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,courseId TEXT NOT NULL REFERENCES courses(id),
+  name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('pdf','text','image')),
+  role TEXT NOT NULL DEFAULT 'material' CHECK(role IN ('material','solutions')),
+  status TEXT NOT NULL CHECK(status IN ('ready','failed')),hash TEXT NOT NULL,storageKey TEXT NOT NULL,
+  createdAt INTEGER NOT NULL) STRICT;
+  CREATE INDEX files_course ON files(courseId,createdAt);
+  CREATE TABLE IF NOT EXISTS pages(fileId TEXT NOT NULL REFERENCES files(id),number INTEGER NOT NULL,
+  text TEXT NOT NULL,PRIMARY KEY(fileId,number)) STRICT`
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -46,11 +63,17 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1 || version === 2) {
+    if (version === 1 || version === 2 || version === 3) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
       )
       if (version === 1) db.exec('ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2')
+      if (version < 3) {
+        db.exec(
+          `ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3`,
+        )
+        makeFts(db)
+      }
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -66,16 +89,36 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       createdAt INTEGER NOT NULL,UNIQUE(blockId,ordinal)) STRICT;
       CREATE TABLE parked(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),question TEXT NOT NULL,
       createdAt INTEGER NOT NULL,restoredAt INTEGER,restoredBlockId TEXT REFERENCES blocks(id)) STRICT;
-      PRAGMA user_version=1; ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2;`)
+      PRAGMA user_version=1; ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2;
+      ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3;`)
+    makeFts(db)
   })
+  function makeFts(handle: typeof db) {
+    try {
+      handle.exec(
+        'CREATE VIRTUAL TABLE pages_fts USING fts5(text,fileId UNINDEXED,number UNINDEXED)',
+      )
+    } catch {
+      handle.exec('CREATE TABLE IF NOT EXISTS pages_fts(text TEXT,fileId TEXT,number INTEGER)')
+    }
+  }
+  const fts = !!db
+    .prepare("SELECT sql FROM sqlite_master WHERE name='pages_fts'")
+    .get()
+    ?.sql?.toString().includes('fts5')
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
   function turnOut(row: Record<string, unknown>): Turn {
-    const { visuals, ...rest } = row as Turn & { visuals?: unknown }
-    const parsed = parseVisuals(visuals)
-    return parsed ? { ...rest, visuals: parsed } : rest
+    const { visuals, artifacts, ...rest } = row as Turn & { visuals?: unknown; artifacts?: unknown }
+    const parsedVisuals = parseVisuals(visuals)
+    const parsedArtifacts = parseArtifacts(artifacts)
+    return {
+      ...rest,
+      ...(parsedVisuals ? { visuals: parsedVisuals } : {}),
+      ...(parsedArtifacts ? { artifacts: parsedArtifacts } : {}),
+    }
   }
   function block(key: string) {
     return lookup.get(key) ?? fail(404, 'Unknown block')
@@ -274,7 +317,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       )
       const history = db
         .prepare(
-          "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 7",
+          "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
         )
         .all(s.blockId)
         .reverse()
@@ -291,12 +334,19 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     status: 'complete' | 'stopped' | 'interrupted',
     answer: string | null = null,
     visuals?: VisualSpec[],
+    artifacts?: ToolArtifact[],
   ) {
     return atomic(() => {
-      if (visuals?.length)
+      if (visuals?.length || artifacts?.length)
         db.prepare(
-          "UPDATE turns SET status=?,tutorText=?,visuals=? WHERE id=? AND status='pending'",
-        ).run(status, answer, JSON.stringify(visuals.slice(0, 4)), id(key))
+          "UPDATE turns SET status=?,tutorText=?,visuals=?,artifacts=? WHERE id=? AND status='pending'",
+        ).run(
+          status,
+          answer,
+          visuals?.length ? JSON.stringify(visuals.slice(0, 4)) : null,
+          artifacts?.length ? JSON.stringify(artifacts.slice(0, 8)) : null,
+          id(key),
+        )
       else
         db.prepare("UPDATE turns SET status=?,tutorText=? WHERE id=? AND status='pending'").run(
           status,
@@ -306,5 +356,5 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return get(key)
     })
   }
-  return { get, replay, begin, finish }
+  return { get, replay, begin, finish, db, fts }
 }

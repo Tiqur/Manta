@@ -11,6 +11,66 @@ export type Message = {
   text: string
   summary?: string
   visual?: VisualSpec
+  artifact?: ToolArtifact
+}
+export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
+export type ToolArtifact =
+  | { type: 'search'; query: string; hits: SearchHit[] }
+  | {
+      type: 'read'
+      fileId: string
+      name: string
+      from: number
+      to: number
+      excerpts: { page: number; text: string }[]
+    }
+export function isToolArtifact(value: unknown): value is ToolArtifact {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
+  const id = (x: unknown) => str(x, 128)
+  if (v.type === 'search')
+    return (
+      str(v.query, 500) &&
+      Array.isArray(v.hits) &&
+      v.hits.length <= 20 &&
+      v.hits.every(
+        (h) =>
+          h &&
+          typeof h === 'object' &&
+          id((h as SearchHit).fileId) &&
+          str((h as SearchHit).name, 300) &&
+          Number.isSafeInteger((h as SearchHit).page) &&
+          str((h as SearchHit).snippet, 2000),
+      )
+    )
+  if (v.type === 'read')
+    return (
+      id(v.fileId) &&
+      str(v.name, 300) &&
+      Number.isSafeInteger(v.from) &&
+      Number.isSafeInteger(v.to) &&
+      Array.isArray(v.excerpts) &&
+      v.excerpts.length <= 5 &&
+      v.excerpts.every(
+        (e) =>
+          e &&
+          typeof e === 'object' &&
+          Number.isSafeInteger((e as { page: number }).page) &&
+          str((e as { text: string }).text, 4000),
+      )
+    )
+  return false
+}
+export function parseArtifacts(value: unknown): ToolArtifact[] | undefined {
+  if (typeof value !== 'string') return undefined
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!Array.isArray(parsed) || parsed.length > 8) return undefined
+    return parsed.every(isToolArtifact) ? (parsed as ToolArtifact[]) : undefined
+  } catch {
+    return undefined
+  }
 }
 export type EigenVisual = {
   version: 1
@@ -64,6 +124,7 @@ export type Turn = {
   intent: Submission['intent']
   status: 'pending' | 'complete' | 'stopped' | 'interrupted'
   visuals?: VisualSpec[]
+  artifacts?: ToolArtifact[]
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission

@@ -4,6 +4,7 @@ import serveStatic from '@fastify/static'
 import { resolve } from 'node:path'
 import { providers } from '../shared/chat.ts'
 import { registerChat } from './chat.ts'
+import { registerLibrary } from './library.ts'
 import { credentialStore } from './storage.ts'
 import { tutor, tutorModels } from './runtime.ts'
 
@@ -24,7 +25,12 @@ app.addHook('onRequest', async (req, res) => {
     if (req.headers['x-manta'] !== '1') return res.code(403).send()
   }
 })
-registerChat(app, registerStudy(app, process.env.MANTA_DATA || 'data'), models, tutor)
+{
+  const dir = process.env.MANTA_DATA || 'data'
+  const store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
+  registerChat(app, store, models, tutor, lib)
+}
 app.register(serveStatic, { root: resolve('dist') })
 let login: AbortController | undefined
 let loginError = false

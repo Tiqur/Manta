@@ -1,0 +1,521 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { FastifyInstance } from 'fastify'
+import type { SearchHit } from '../shared/chat.ts'
+import type { registerStudy } from './study-store.ts'
+
+type Store = ReturnType<typeof registerStudy>
+type FileRow = {
+  id: string
+  courseId: string
+  name: string
+  kind: 'pdf' | 'text' | 'image'
+  role: 'material' | 'solutions'
+  status: 'ready' | 'failed'
+  hash: string
+  storageKey: string
+  createdAt: number
+}
+const MAX_BYTES = 32_000_000
+
+function fail(statusCode: number, message: string): never {
+  throw Object.assign(new Error(message), { statusCode })
+}
+function body(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Expected object')
+  return value as Record<string, unknown>
+}
+function text(value: unknown, max = 16000) {
+  if (
+    typeof value !== 'string' ||
+    value.length > max ||
+    value.includes('\0') ||
+    !value.isWellFormed()
+  )
+    fail(400, 'Invalid text')
+  return value
+}
+function id(value: unknown) {
+  const key = text(value, 128)
+  if (!/^[\w-]+$/.test(key)) fail(400, 'Invalid ID')
+  return key
+}
+function detectKind(buf: Buffer): FileRow['kind'] | null {
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf'
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+    return 'image'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image'
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    return 'text'
+  } catch {
+    return null
+  }
+}
+function chunkText(raw: string): string[] {
+  const parts = raw.split('\f').flatMap((part) => {
+    const out: string[] = []
+    for (let i = 0; i < part.length; i += 6000) out.push(part.slice(i, i + 6000))
+    return out
+  })
+  return parts.length ? parts : ['']
+}
+async function extract(
+  kind: FileRow['kind'],
+  buf: Buffer,
+): Promise<{ pages: string[]; status: 'ready' | 'failed' }> {
+  try {
+    if (kind === 'image') return { pages: [''], status: 'ready' }
+    if (kind === 'text')
+      return {
+        pages: chunkText(new TextDecoder('utf-8', { fatal: true }).decode(buf)),
+        status: 'ready',
+      }
+    const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as {
+      getDocument: (opts: { data: Uint8Array; standardFontDataUrl?: string }) => {
+        promise: Promise<{
+          numPages: number
+          getPage: (n: number) => Promise<{
+            getTextContent: () => Promise<{ items: { str: string; hasEOL?: boolean }[] }>
+          }>
+        }>
+      }
+    }
+    let standardFontDataUrl: string | undefined
+    try {
+      standardFontDataUrl = new URL(
+        '../../node_modules/pdfjs-dist/standard_fonts/',
+        import.meta.url,
+      ).href
+    } catch {}
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), standardFontDataUrl }).promise
+    const pages: string[] = []
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n)
+      const tc = await page.getTextContent()
+      pages.push(tc.items.map((i) => (i.hasEOL ? i.str + '\n' : i.str)).join(' '))
+    }
+    return { pages: pages.length ? pages : [''], status: 'ready' }
+  } catch {
+    return { pages: [], status: 'failed' }
+  }
+}
+
+export function registerLibrary(app: FastifyInstance, dir: string, store: Store) {
+  const db = store.db
+  const filesDir = join(dir, 'files')
+  mkdirSync(filesDir, { recursive: true, mode: 0o700 })
+  function atomic<T>(fn: () => T) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  function fileRow(key: string) {
+    return db.prepare('SELECT * FROM files WHERE id=?').get(key) as FileRow | undefined
+  }
+  function getFile(key: string) {
+    return fileRow(key) ?? fail(404, 'Unknown file')
+  }
+  function indexPages(fileId: string, pages: string[]) {
+    db.prepare('DELETE FROM pages_fts WHERE fileId=?').run(fileId)
+    const insert = db.prepare('INSERT INTO pages_fts(text,fileId,number) VALUES(?,?,?)')
+    pages.forEach((pageText, i) => {
+      if (pageText.trim()) insert.run(pageText, fileId, i + 1)
+    })
+  }
+  function replacePages(fileId: string, pages: string[]) {
+    db.prepare('DELETE FROM pages WHERE fileId=?').run(fileId)
+    const insert = db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)')
+    pages.forEach((pageText, i) => insert.run(fileId, i + 1, pageText))
+    indexPages(fileId, pages)
+  }
+  function termsOf(query: string) {
+    return query
+      .split(/[^\p{L}\p{N}_]+/u)
+      .filter((t) => t.length > 0)
+      .slice(0, 16)
+  }
+  function searchDb(courseId: string | null, query: string, limit = 10): SearchHit[] {
+    const terms = termsOf(query)
+    if (!terms.length) return []
+    const cap = Math.min(Math.max(limit, 1), 20)
+    if (store.fts) {
+      const match = terms.map((t) => `"${t.replaceAll('"', '')}"`).join(' AND ')
+      return db
+        .prepare(
+          `SELECT p.fileId AS fileId,f.name AS name,p.number AS page,
+           snippet(pages_fts,0,'<mark>','</mark>','…',16) AS snippet
+           FROM pages_fts p JOIN files f ON f.id=p.fileId
+           WHERE pages_fts MATCH ? AND f.role='material' AND (? IS NULL OR f.courseId=?)
+           ORDER BY bm25(pages_fts) LIMIT ?`,
+        )
+        .all(match, courseId, courseId, cap) as SearchHit[]
+    }
+    const like = `%${terms[0]}%`
+    return db
+      .prepare(
+        `SELECT p.fileId AS fileId,f.name AS name,p.number AS page,substr(p.text,1,240) AS snippet
+         FROM pages p JOIN files f ON f.id=p.fileId
+         WHERE p.text LIKE ? ESCAPE '\\' AND f.role='material' AND (? IS NULL OR f.courseId=?)
+         ORDER BY p.number LIMIT ?`,
+      )
+      .all(
+        like.replaceAll('%', '\\%').replaceAll('_', '\\_'),
+        courseId,
+        courseId,
+        cap,
+      ) as SearchHit[]
+  }
+  function searchFiles(args: { courseId?: string; query: string; limit?: number }) {
+    if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500)
+      return { error: 'invalid-query', hits: [] as SearchHit[] }
+    if (args.courseId) {
+      const course = db.prepare('SELECT id FROM courses WHERE id=?').get(args.courseId)
+      if (!course) return { error: 'unknown-course', hits: [] as SearchHit[] }
+    }
+    return { hits: searchDb(args.courseId ?? null, args.query, args.limit) }
+  }
+  function readPages(args: { fileId: string; from: number; to: number }) {
+    const row = typeof args.fileId === 'string' ? fileRow(args.fileId) : undefined
+    if (!row) return { error: 'unknown-file', excerpts: [] as { page: number; text: string }[] }
+    if (row.role === 'solutions')
+      return { error: 'solutions-not-available', excerpts: [] as { page: number; text: string }[] }
+    const numbers = db
+      .prepare('SELECT number FROM pages WHERE fileId=? ORDER BY number')
+      .all(row.id) as { number: number }[]
+    if (!numbers.length) return { name: row.name, excerpts: [] as { page: number; text: string }[] }
+    const from = Math.max(1, Math.floor(args.from) || 1)
+    const last = numbers.at(-1)!.number
+    const to = Math.min(last, Math.max(from, Math.floor(args.to) || from), from + 4)
+    const excerpts = db
+      .prepare(
+        'SELECT number,text FROM pages WHERE fileId=? AND number BETWEEN ? AND ? ORDER BY number',
+      )
+      .all(row.id, from, to) as { number: number; text: string }[]
+    return {
+      name: row.name,
+      from,
+      to,
+      excerpts: excerpts.map((e) => ({ page: e.number, text: e.text.slice(0, 2000) })),
+    }
+  }
+  function courseNote() {
+    const courses = db.prepare('SELECT id,title FROM courses ORDER BY title').all() as {
+      id: string
+      title: string
+    }[]
+    return courses.length
+      ? `Courses available to search_files (pass courseId or omit for all): ${courses.map((c) => `${c.id} (${c.title})`).join(', ')}.`
+      : 'No course files have been uploaded yet.'
+  }
+
+  app.addContentTypeParser(
+    'application/octet-stream',
+    { parseAs: 'buffer', bodyLimit: MAX_BYTES },
+    (_req, body, done) => done(null, body),
+  )
+
+  app.get('/api/courses', async () =>
+    db
+      .prepare(
+        'SELECT c.id,c.title,(SELECT COUNT(*) FROM files f WHERE f.courseId=c.id) AS fileCount FROM courses c ORDER BY c.title',
+      )
+      .all(),
+  )
+  app.post('/api/courses', async (req) => {
+    const b = body(req.body)
+    const key = b.id === undefined ? randomUUID() : id(b.id)
+    const title = text(b.title, 200)
+    if (!title.trim()) fail(400, 'Invalid title')
+    const existing = db.prepare('SELECT * FROM courses WHERE id=?').get(key)
+    if (existing) {
+      if (existing.title !== title) fail(409, 'ID already used')
+      return existing
+    }
+    db.prepare('INSERT INTO courses(id,title) VALUES(?,?)').run(key, title)
+    return db.prepare('SELECT * FROM courses WHERE id=?').get(key)
+  })
+  app.get<{ Params: { id: string } }>('/api/courses/:id/files', async (req) => {
+    const course = db.prepare('SELECT id FROM courses WHERE id=?').get(id(req.params.id))
+    if (!course) fail(404, 'Unknown course')
+    return db
+      .prepare(
+        `SELECT f.*, (SELECT COUNT(*) FROM pages p WHERE p.fileId=f.id) AS pageCount
+         FROM files f WHERE f.courseId=? ORDER BY f.createdAt DESC`,
+      )
+      .all(req.params.id)
+  })
+  app.post<{ Params: { id: string }; Querystring: { name?: string; role?: string } }>(
+    '/api/courses/:id/files',
+    { bodyLimit: MAX_BYTES },
+    async (req) => {
+      const courseId = id(req.params.id)
+      if (!db.prepare('SELECT id FROM courses WHERE id=?').get(courseId))
+        fail(404, 'Unknown course')
+      const buf = req.body as Buffer
+      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_BYTES) fail(400, 'Invalid file')
+      const kind = detectKind(buf)
+      if (!kind) fail(400, 'Unsupported file type')
+      const role = req.query.role === 'solutions' ? 'solutions' : 'material'
+      const name = (req.query.name ?? 'file').replaceAll(/[/\\]/g, ' ').slice(0, 300) || 'file'
+      const hash = createHash('sha256').update(buf).digest('hex')
+      const dup = db
+        .prepare('SELECT * FROM files WHERE courseId=? AND hash=?')
+        .get(courseId, hash) as FileRow | undefined
+      if (dup) return { ...dup, duplicate: true }
+      const key = randomUUID()
+      const extracted = await extract(kind, buf)
+      writeFileSync(join(filesDir, key), buf, { mode: 0o600 })
+      const row: FileRow = {
+        id: key,
+        courseId,
+        name,
+        kind,
+        role,
+        status: extracted.status,
+        hash,
+        storageKey: key,
+        createdAt: Date.now(),
+      }
+      atomic(() => {
+        db.prepare(
+          'INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES(?,?,?,?,?,?,?,?,?)',
+        ).run(
+          row.id,
+          row.courseId,
+          row.name,
+          row.kind,
+          row.role,
+          row.status,
+          row.hash,
+          row.storageKey,
+          row.createdAt,
+        )
+        replacePages(row.id, extracted.pages)
+      })
+      return { ...row, pageCount: extracted.pages.length }
+    },
+  )
+  app.get<{ Params: { id: string } }>('/api/files/:id', async (req) => {
+    const row = getFile(id(req.params.id))
+    const pageNumbers = db
+      .prepare('SELECT number FROM pages WHERE fileId=? ORDER BY number')
+      .all(row.id) as { number: number }[]
+    return { ...row, pageNumbers: pageNumbers.map((p) => p.number) }
+  })
+  app.get<{ Params: { id: string } }>('/api/files/:id/original', async (req, res) => {
+    const row = getFile(id(req.params.id))
+    const path = join(filesDir, row.storageKey)
+    if (!existsSync(path)) fail(404, 'Original missing')
+    const mime =
+      row.kind === 'pdf'
+        ? 'application/pdf'
+        : row.kind === 'image'
+          ? 'image/png'
+          : 'text/plain; charset=utf-8'
+    res.header('Content-Type', mime)
+    return res.send(readFileSync(path))
+  })
+  app.get<{ Params: { id: string; n: string } }>('/api/files/:id/pages/:n', async (req) => {
+    const row = getFile(id(req.params.id))
+    const n = Number(req.params.n)
+    if (!Number.isSafeInteger(n)) fail(400, 'Invalid page')
+    const page = db
+      .prepare('SELECT number,text FROM pages WHERE fileId=? AND number=?')
+      .get(row.id, n)
+    return page ?? fail(404, 'Unknown page')
+  })
+  app.get<{ Querystring: { q?: string; courseId?: string } }>('/api/search', async (req) => {
+    const q = req.query.q ?? ''
+    if (q.length > 500) fail(400, 'Query too long')
+    return { hits: searchDb(req.query.courseId ? id(req.query.courseId) : null, q) }
+  })
+  app.post<{ Params: { id: string } }>('/api/files/:id/retry', async (req) => {
+    const row = getFile(id(req.params.id))
+    const path = join(filesDir, row.storageKey)
+    if (!existsSync(path)) fail(404, 'Original missing')
+    const extracted = await extract(row.kind, readFileSync(path))
+    atomic(() => {
+      db.prepare('UPDATE files SET status=? WHERE id=?').run(extracted.status, row.id)
+      replacePages(row.id, extracted.pages)
+    })
+    return { ...fileRow(row.id), pageCount: extracted.pages.length }
+  })
+  app.delete<{ Params: { id: string } }>('/api/files/:id', async (req) => {
+    const row = getFile(id(req.params.id))
+    atomic(() => {
+      db.prepare('DELETE FROM pages WHERE fileId=?').run(row.id)
+      db.prepare('DELETE FROM pages_fts WHERE fileId=?').run(row.id)
+      db.prepare('DELETE FROM files WHERE id=?').run(row.id)
+    })
+    try {
+      unlinkSync(join(filesDir, row.storageKey))
+    } catch {}
+    return { ok: true }
+  })
+  app.get('/api/export', async () => {
+    const files = (db.prepare('SELECT * FROM files ORDER BY createdAt').all() as FileRow[]).map(
+      (f) => {
+        const path = join(filesDir, f.storageKey)
+        return { ...f, dataBase64: existsSync(path) ? readFileSync(path).toString('base64') : '' }
+      },
+    )
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      courses: db.prepare('SELECT * FROM courses').all(),
+      files,
+      pages: db.prepare('SELECT * FROM pages ORDER BY fileId,number').all(),
+      blocks: db.prepare('SELECT * FROM blocks').all(),
+      turns: db.prepare('SELECT * FROM turns ORDER BY blockId,ordinal').all(),
+      parked: db.prepare('SELECT * FROM parked').all(),
+    }
+  })
+  app.post('/api/import', { bodyLimit: 64_000_000 }, async (req) => {
+    const b = body(req.body)
+    if (b.version !== 1) fail(400, 'Unsupported export version')
+    const arr = (key: string, max: number) => {
+      const v = b[key]
+      if (!Array.isArray(v) || v.length > max) fail(400, `Invalid ${key}`)
+      return v as Record<string, unknown>[]
+    }
+    const courses = arr('courses', 200),
+      files = arr('files', 1000),
+      pages = arr('pages', 200000),
+      blocks = arr('blocks', 10000),
+      turns = arr('turns', 100000),
+      parked = arr('parked', 10000)
+    for (const c of courses) {
+      id(c.id)
+      text(c.title, 200)
+    }
+    for (const f of files) {
+      id(f.id)
+      id(f.courseId)
+      text(f.name, 300)
+      if (!['pdf', 'text', 'image'].includes(f.kind as string)) fail(400, 'Invalid file kind')
+      if (!['material', 'solutions'].includes(f.role as string)) fail(400, 'Invalid file role')
+      if (!['ready', 'failed'].includes(f.status as string)) fail(400, 'Invalid file status')
+      text(f.hash, 128)
+      if (typeof f.dataBase64 !== 'string' || f.dataBase64.length > 48_000_000)
+        fail(400, 'Invalid file data')
+      if (!Number.isSafeInteger(f.createdAt)) fail(400, 'Invalid file time')
+    }
+    for (const t of turns) {
+      id(t.id)
+      id(t.blockId)
+      if (!['pending', 'complete', 'stopped', 'interrupted'].includes(t.status as string))
+        fail(400, 'Invalid turn status')
+    }
+    const counts = { courses: 0, files: 0, blocks: 0, turns: 0, parked: 0 }
+    atomic(() => {
+      const insCourse = db.prepare('INSERT OR IGNORE INTO courses(id,title) VALUES(?,?)')
+      for (const c of courses)
+        counts.courses += Number(insCourse.run(c.id as string, c.title as string).changes)
+      const insFile = db.prepare(
+        'INSERT OR IGNORE INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES(?,?,?,?,?,?,?,?,?)',
+      )
+      for (const f of files) {
+        const storageKey = id(f.id)
+        counts.files += Number(
+          insFile.run(
+            f.id as string,
+            f.courseId as string,
+            f.name as string,
+            f.kind as string,
+            f.role as string,
+            f.status as string,
+            f.hash as string,
+            storageKey,
+            f.createdAt as number,
+          ).changes,
+        )
+        const path = join(filesDir, storageKey)
+        if (!existsSync(path) && f.dataBase64)
+          writeFileSync(path, Buffer.from(f.dataBase64 as string, 'base64'), { mode: 0o600 })
+      }
+      const insPage = db.prepare('INSERT OR IGNORE INTO pages(fileId,number,text) VALUES(?,?,?)')
+      const pageTexts = new Map<string, string[]>()
+      for (const p of pages) {
+        if (!fileRow(id(p.fileId)) || !Number.isSafeInteger(p.number)) continue
+        insPage.run(p.fileId as string, p.number as number, String(p.text ?? ''))
+        const list = pageTexts.get(p.fileId as string) ?? []
+        list[p.number as number] = String(p.text ?? '')
+        pageTexts.set(p.fileId as string, list)
+      }
+      for (const [fileId, list] of pageTexts)
+        indexPages(
+          fileId,
+          list.map((t) => t ?? ''),
+        )
+      const insBlock = db.prepare(
+        `INSERT OR IGNORE INTO blocks(id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      for (const bl of blocks) {
+        id(bl.id)
+        counts.blocks += Number(
+          insBlock.run(
+            bl.id as string,
+            bl.title as string,
+            bl.mode as string,
+            bl.problem as string,
+            bl.status as string,
+            bl.draft as string,
+            (bl.elapsedMs as number) ?? 0,
+            (bl.activeSince as number) ?? null,
+            (bl.revision as number) ?? 0,
+            (bl.updatedAt as number) ?? 0,
+            (bl.creationHash as string) ?? '',
+          ).changes,
+        )
+      }
+      const insTurn = db.prepare(
+        `INSERT OR IGNORE INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt,visuals,artifacts)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      )
+      for (const t of turns)
+        counts.turns += Number(
+          insTurn.run(
+            t.id as string,
+            t.blockId as string,
+            t.ordinal as number,
+            t.userText as string,
+            (t.tutorText as string) ?? null,
+            t.intent as string,
+            t.status === 'pending' ? 'interrupted' : (t.status as string),
+            t.createdAt as number,
+            (t.visuals as string) ?? null,
+            (t.artifacts as string) ?? null,
+          ).changes,
+        )
+      const insParked = db.prepare(
+        'INSERT OR IGNORE INTO parked(id,blockId,question,createdAt,restoredAt,restoredBlockId) VALUES(?,?,?,?,?,?)',
+      )
+      for (const p of parked) {
+        id(p.id)
+        id(p.blockId)
+        counts.parked += Number(
+          insParked.run(
+            p.id as string,
+            p.blockId as string,
+            p.question as string,
+            p.createdAt as number,
+            (p.restoredAt as number) ?? null,
+            (p.restoredBlockId as string) ?? null,
+          ).changes,
+        )
+      }
+    })
+    return { ok: true, counts }
+  })
+
+  return { searchFiles, readPages, courseNote, searchDb }
+}

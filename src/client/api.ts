@@ -1,4 +1,4 @@
-import type { Chat, Catalog, Submission, Turn, VisualSpec } from '../shared/chat.ts'
+import type { Chat, Catalog, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
 
 export async function api(path: string, body?: object, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api/' + path, {
@@ -28,6 +28,7 @@ export async function stream(
   append: (text: string, field: 'text' | 'summary') => void,
   accepted?: (revision: number) => void,
   onVisual?: (spec: VisualSpec) => void,
+  onTool?: (artifact: ToolArtifact) => void,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
@@ -55,6 +56,7 @@ export async function stream(
       if (event.error) throw Error(event.error)
       if (event.accepted) accepted?.(event.revision)
       if (event.visual) onVisual?.(event.visual)
+      if (event.tool) onTool?.(event.tool)
       if (event.done) return event.turn
       if (event.text) append(event.text, 'text')
       if (event.summary) append(event.summary, 'summary')
