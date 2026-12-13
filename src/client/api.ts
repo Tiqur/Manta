@@ -1,4 +1,4 @@
-import type { Chat, Catalog, Submission, Turn } from '../shared/chat.ts'
+import type { Chat, Catalog, Submission, Turn, VisualSpec } from '../shared/chat.ts'
 
 export async function api(path: string, body?: object, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api/' + path, {
@@ -27,6 +27,7 @@ export async function stream(
   signal: AbortSignal,
   append: (text: string, field: 'text' | 'summary') => void,
   accepted?: (revision: number) => void,
+  onVisual?: (spec: VisualSpec) => void,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
@@ -53,6 +54,7 @@ export async function stream(
       const event = JSON.parse(part.slice(6))
       if (event.error) throw Error(event.error)
       if (event.accepted) accepted?.(event.revision)
+      if (event.visual) onVisual?.(event.visual)
       if (event.done) return event.turn
       if (event.text) append(event.text, 'text')
       if (event.summary) append(event.summary, 'summary')

@@ -22,12 +22,38 @@ async function setup() {
     { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
       typeof tutorModels
     >,
-    async (_, chat, signal, emit) => {
+    async (_, chat, signal, emit, _summary, onVisual) => {
       if (chat.scratch) {
         emit('side answer')
         return
       }
       prompts.push(chat.messages.map((m) => m.text))
+      const last = chat.messages.at(-1)?.text ?? ''
+      if (last.includes('stop-visual')) {
+        emit('working')
+        onVisual?.({
+          version: 1,
+          kind: 'eigen',
+          matrix: [2, 1, 1, 2],
+          angleDeg: 18,
+          question: 'Find a direction where the arrows line up.',
+        })
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+        return
+      }
+      if (last.includes('eigenvector')) {
+        emit('Rotate v and watch Av. ')
+        onVisual?.({ bogus: true } as never)
+        onVisual?.({
+          version: 1,
+          kind: 'eigen',
+          matrix: [2, 1, 1, 2],
+          angleDeg: 18,
+          question: 'Find a direction where the arrows line up.',
+        })
+        emit('A direction where Av stays parallel is special.')
+        return
+      }
       if (prompts.length === 1 && chat.messages.at(-1)?.text === 'question') {
         emit('partial answer')
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
@@ -139,6 +165,53 @@ test('recovery: autosave, switch, park, finish, view and two-tab conflict', asyn
     await expect(page.getByText('saved answer')).toBeVisible()
     const afterDemo = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(afterDemo)).not.toContain('demo only question')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('visualize: eigen visual persists, resets, attaches values; Stop leaves no orphan', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const draft = page.getByLabel('Message tutor')
+    const slider = page.getByLabel('Vector angle')
+    await draft.fill('What makes a vector an eigenvector?')
+    await draft.press('Enter')
+    await expect(slider).toBeVisible()
+    await expect(page.getByText('Find a direction where the arrows line up.')).toBeVisible()
+    await expect(page.getByText(/special/)).toBeVisible()
+    await slider.fill('45')
+    await expect(page.getByText(/Av ∥ v/)).toBeVisible()
+    await page.getByRole('button', { name: 'Ask about these values' }).click()
+    await expect(draft).toHaveValue(/\[visual: θ=45°/)
+    await page.getByRole('button', { name: 'Reset' }).click()
+    await expect(page.getByText('θ = 18°')).toBeVisible()
+    await page.reload()
+    await expect(slider).toBeVisible()
+    await expect(page.getByText('θ = 18°')).toBeVisible()
+
+    await draft.fill('eigenvector stop-visual')
+    await draft.press('Enter')
+    await expect(slider).toBeVisible()
+    await page.getByRole('button', { name: 'Stop' }).click()
+    await expect(page.getByText('Turn stopped.')).toBeVisible()
+    await expect(slider).toHaveCount(1)
+    const turns = (await app.inject('/api/workspace')).json().turns
+    expect(turns[0].visuals).toEqual([
+      {
+        version: 1,
+        kind: 'eigen',
+        matrix: [2, 1, 1, 2],
+        angleDeg: 18,
+        question: 'Find a direction where the arrows line up.',
+      },
+    ])
+    expect(turns[1]).toMatchObject({ status: 'stopped', tutorText: null })
+    expect(turns[1].visuals).toBeUndefined()
   } finally {
     app.server.closeAllConnections()
     await app.close()

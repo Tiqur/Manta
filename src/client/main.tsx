@@ -29,7 +29,7 @@ import '@fontsource-variable/jetbrains-mono'
 import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
-import { Geometry } from './Geometry.tsx'
+import { Geometry, Visual } from './Geometry.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
@@ -66,7 +66,13 @@ type Block = {
   note?: string
 }
 const block = (id: number): Block => ({ id, elapsed: 0, turns: [] })
-function Turns({ messages }: { messages: Message[] }) {
+function Turns({
+  messages,
+  onVisualAsk,
+}: {
+  messages: Message[]
+  onVisualAsk?: (summary: string) => void
+}) {
   return messages.map((m, i) =>
     m.role === 'user' ? (
       <div key={i} className="user">
@@ -74,6 +80,7 @@ function Turns({ messages }: { messages: Message[] }) {
       </div>
     ) : (
       <div key={i}>
+        {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
         {m.summary ? (
           <details className="reason">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -82,7 +89,8 @@ function Turns({ messages }: { messages: Message[] }) {
             <Prose text={m.summary} />
           </details>
         ) : (
-          !m.text && (
+          !m.text &&
+          !m.visual && (
             <span className="thinking" role="status">
               Thinking
             </span>
@@ -524,7 +532,10 @@ function App() {
                 ) : (
                   <>
                     {personal.active?.problem && <Prose text={personal.active.problem} />}
-                    <Turns messages={personal.messages} />
+                    <Turns
+                      messages={personal.messages}
+                      onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
+                    />
                     <div className="row actions">
                       {personal.active && (
                         <button

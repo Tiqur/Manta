@@ -387,11 +387,22 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
         request,
         controller.signal,
         (delta, field) =>
-          show((rows) =>
-            rows.map((m) =>
-              m.role === 'assistant' ? { ...m, [field]: (m[field] ?? '') + delta } : m,
-            ),
-          ),
+          show((rows) => {
+            let idx = -1
+            rows.forEach((m, i) => {
+              if (m.role === 'assistant' && !m.visual) idx = i
+            })
+            if (idx < 0)
+              return [
+                ...rows,
+                {
+                  role: 'assistant' as const,
+                  text: field === 'text' ? delta : '',
+                  ...(field === 'summary' ? { summary: delta } : {}),
+                },
+              ]
+            return rows.map((m, i) => (i === idx ? { ...m, [field]: (m[field] ?? '') + delta } : m))
+          }),
         (revision) => {
           if (intent === 'message') {
             type('')
@@ -414,6 +425,7 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
           stop(() => cancel)
           if (cancelled) void cancel()
         },
+        (spec) => show((rows) => [...rows, { role: 'assistant', text: '', visual: spec }]),
       )
       if (!result) throw Error('Stream interrupted.')
       submittingRef.current = false
@@ -447,6 +459,7 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
       },
+      ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
     ])
   const lastTurn = state?.turns.at(-1)
   return {

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import { isSubmission, isChat, type Chat } from '../shared/chat.ts'
+import { isSubmission, isChat, isVisualSpec, type Chat, type VisualSpec } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 import type { tutor, tutorModels } from './runtime.ts'
 
@@ -74,6 +74,7 @@ export function registerChat(
       if (!res.raw.destroyed) res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
     }
     let answer = ''
+    const visuals: VisualSpec[] = []
     try {
       res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       if (accepted) send({ accepted: true, ...accepted })
@@ -86,9 +87,17 @@ export function registerChat(
           send({ text })
         },
         (summary) => send({ summary }),
+        id
+          ? (spec) => {
+              if (isVisualSpec(spec) && visuals.length < 4) {
+                visuals.push(spec)
+                send({ visual: spec })
+              }
+            }
+          : undefined,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
-      const turn = id ? store.finish(id, 'complete', answer) : undefined
+      const turn = id ? store.finish(id, 'complete', answer, visuals) : undefined
       send({ done: true, turn })
     } catch {
       if (id) send({ done: true, turn: store.finish(id, 'interrupted') })

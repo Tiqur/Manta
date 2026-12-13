@@ -6,7 +6,24 @@ import { test, expect } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import type { tutorModels, tutor } from '../../src/server/runtime.ts'
-import type { Submission } from '../../src/shared/chat.ts'
+import { isVisualSpec, type Submission, type VisualSpec } from '../../src/shared/chat.ts'
+
+const eigen: VisualSpec = {
+  version: 1,
+  kind: 'eigen',
+  matrix: [2, 1, 1, 2],
+  angleDeg: 18,
+  question: 'Find a direction where the arrows line up.',
+}
+test('visual specs are versioned and bounded', () => {
+  expect(isVisualSpec(eigen)).toBe(true)
+  expect(isVisualSpec({ ...eigen, version: 2 })).toBe(false)
+  expect(isVisualSpec({ ...eigen, matrix: [1, 2, 3] })).toBe(false)
+  expect(isVisualSpec({ ...eigen, matrix: [1, 2, Number.NaN, 4] })).toBe(false)
+  expect(isVisualSpec({ ...eigen, angleDeg: 1000 })).toBe(false)
+  expect(isVisualSpec({ ...eigen, extra: 1 })).toBe(false)
+  expect(isVisualSpec({ ...eigen, question: 'x'.repeat(501) })).toBe(false)
+})
 
 const request: Submission = {
   provider: 'openrouter',
@@ -93,6 +110,62 @@ test('commit, stale replay, hint privacy, provider failure, restart and retry co
   expect(state.turns.map((t: { id: string }) => t.id)).toEqual(['one', 'two', 'crash', 'retry'])
   expect(prompts).toEqual([['Problem', ' x '], ...Array(2).fill(['Problem', ' x ', 'ab', 'cue'])])
   await b.app.close()
+})
+
+test('visuals persist only with the completed turn; invalid specs are dropped', async () => {
+  let calls = 0
+  const run: typeof tutor = async (_m, chat, signal, emit, _s, onVisual) => {
+    calls++
+    onVisual?.({ bogus: true } as never)
+    onVisual?.(eigen)
+    emit('look')
+    if (chat.messages.at(-1)?.text === 'hang') {
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+      return
+    }
+    emit(' done')
+  }
+  const { app, post, workspace } = setup(run)
+  try {
+    await post('blocks', initial)
+    const response = await post('chat', request)
+    expect(response.body).toContain('"visual"')
+    expect((await post('chat', request)).json()).toMatchObject({
+      status: 'complete',
+      visuals: [eigen],
+    })
+    expect(calls).toBe(1)
+    expect((await workspace()).turns[0].visuals).toEqual([eigen])
+    const url = await app.listen({ port: 0, host: '127.0.0.1' })
+    const controller = new AbortController()
+    const res = await fetch(url + '/api/chat', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...request,
+        turnId: 'two',
+        revision: 1,
+        intent: 'hint',
+        text: 'hang',
+      }),
+    })
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let data = ''
+    while (!data.includes('"visual"')) {
+      const next = await reader.read()
+      if (next.done) throw Error(data)
+      data += next.value
+    }
+    expect((await post('turns/two/stop', {})).json()).toMatchObject({ status: 'stopped' })
+    controller.abort()
+    const turns = (await workspace()).turns
+    expect(turns[1]).toMatchObject({ status: 'stopped', tutorText: null })
+    expect(turns[1].visuals).toBeUndefined()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
 })
 
 test.each(['stopped', 'interrupted'])('real HTTP stream: %s after delta', async (status) => {

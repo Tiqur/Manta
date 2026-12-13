@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import type { Submission, Turn } from '../shared/chat.ts'
+import { parseVisuals, type Submission, type Turn, type VisualSpec } from '../shared/chat.ts'
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -46,10 +46,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1) {
+    if (version === 1 || version === 2) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
       )
+      if (version === 1) db.exec('ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2')
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -65,12 +66,17 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       createdAt INTEGER NOT NULL,UNIQUE(blockId,ordinal)) STRICT;
       CREATE TABLE parked(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),question TEXT NOT NULL,
       createdAt INTEGER NOT NULL,restoredAt INTEGER,restoredBlockId TEXT REFERENCES blocks(id)) STRICT;
-      PRAGMA user_version=1;`)
+      PRAGMA user_version=1; ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2;`)
   })
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
+  function turnOut(row: Record<string, unknown>): Turn {
+    const { visuals, ...rest } = row as Turn & { visuals?: unknown }
+    const parsed = parseVisuals(visuals)
+    return parsed ? { ...rest, visuals: parsed } : rest
+  }
   function block(key: string) {
     return lookup.get(key) ?? fail(404, 'Unknown block')
   }
@@ -85,7 +91,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       blocks,
       activeId: activeId ?? null,
       active: activeId ? block(activeId) : null,
-      turns: activeId ? turns.all(activeId) : [],
+      turns: activeId ? turns.all(activeId).map((r) => turnOut(r as never)) : [],
       parked: db
         .prepare(
           'SELECT id,blockId,question,createdAt FROM parked WHERE restoredAt IS NULL ORDER BY createdAt,rowid',
@@ -110,7 +116,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   app.get<{ Params: { id: string } }>('/api/blocks/:id', async (req) =>
     atomic(() => {
       const key = id(req.params.id)
-      return { ...block(key), turns: turns.all(key) }
+      return { ...block(key), turns: turns.all(key).map((r) => turnOut(r as never)) }
     }),
   )
   app.post('/api/blocks', async (req) =>
@@ -234,7 +240,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     return db.prepare('SELECT * FROM turns WHERE id=?').get(id(key)) as Turn | undefined
   }
   function get(key: string) {
-    return find(key) ?? fail(404, 'Unknown turn')
+    const row = find(key)
+    return row ? turnOut(row as never) : fail(404, 'Unknown turn')
   }
   function replay(s: Submission) {
     const existing = find(s.turnId)
@@ -245,7 +252,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         existing.intent !== s.intent)
     )
       fail(409, 'Different submission')
-    return existing
+    return existing ? turnOut(existing as never) : undefined
   }
   function begin(s: Submission) {
     return atomic(() => {
@@ -283,13 +290,19 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     key: string,
     status: 'complete' | 'stopped' | 'interrupted',
     answer: string | null = null,
+    visuals?: VisualSpec[],
   ) {
     return atomic(() => {
-      db.prepare("UPDATE turns SET status=?,tutorText=? WHERE id=? AND status='pending'").run(
-        status,
-        answer,
-        id(key),
-      )
+      if (visuals?.length)
+        db.prepare(
+          "UPDATE turns SET status=?,tutorText=?,visuals=? WHERE id=? AND status='pending'",
+        ).run(status, answer, JSON.stringify(visuals.slice(0, 4)), id(key))
+      else
+        db.prepare("UPDATE turns SET status=?,tutorText=? WHERE id=? AND status='pending'").run(
+          status,
+          answer,
+          id(key),
+        )
       return get(key)
     })
   }
