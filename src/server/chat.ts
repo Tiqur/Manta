@@ -173,6 +173,7 @@ export function registerChat(
             }
           : undefined,
         images,
+        images?.length ? true : undefined,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
       const turn = id ? store.finish(id, 'complete', answer, visuals, artifacts) : undefined

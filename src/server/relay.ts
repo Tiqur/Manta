@@ -362,6 +362,7 @@ export function registerRelay(
               }
             : undefined,
           images,
+          true,
         )
         if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
         if (!closing) store.finish(turnId, 'complete', answer, visuals, artifacts)

@@ -44,6 +44,9 @@ export async function tutor(
   onVisual?: (spec: VisualSpec) => void,
   toolKit?: TutorToolKit,
   images?: ImageContent[],
+  // True only for images Manta itself triggered (Supernote relay captures):
+  // the notebook/annotation guidance below is for those, never generic images.
+  notebookImages = false,
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -70,7 +73,7 @@ export async function tutor(
         (toolKit
           ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.`
           : '') +
-        (images?.length
+        (notebookImages && images?.length
           ? "\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. (Structured annotation marks over the page are not available yet; describe locations in words.)"
           : ''),
       tools: [
