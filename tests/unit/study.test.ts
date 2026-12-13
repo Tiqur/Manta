@@ -81,3 +81,48 @@ test('lost acknowledgments do not duplicate a park or restore into an existing d
   await call('parked/q/restore', { ...restore, blockId: 'a' }, 409)
   expect((await call('blocks/a')).draft).toBe('')
 })
+test('heartbeat checkpoints session elapsed once across tabs and caps long gaps', async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), 'manta-heartbeat-'))
+  let nowMs = 1_000_000
+  let app = Fastify()
+  registerStudy(app, dir, () => nowMs)
+  onTestFinished(async () => {
+    await app.close()
+    rmSync(dir, { recursive: true })
+  })
+  const call = async (method: string, url: string, payload?: object) => {
+    const response = await app.inject({ method, url: '/api/' + url, payload })
+    expect(response.statusCode, response.body).toBe(200)
+    return response.json()
+  }
+  const heartbeat = () => call('POST', 'blocks/a/heartbeat', {})
+  await call('POST', 'blocks', first)
+  expect(await heartbeat()).toMatchObject({ elapsedMs: 0, activeSince: nowMs, revision: 0 })
+  nowMs += 10_000
+  expect((await heartbeat()).elapsedMs).toBe(10_000)
+  nowMs += 5_000
+  // A second tab shares the same cursor instead of counting the interval again.
+  expect((await heartbeat()).elapsedMs).toBe(15_000)
+  nowMs += 3_600_000
+  expect((await heartbeat()).elapsedMs).toBe(30_000)
+  expect(await call('PATCH', 'blocks/a', { revision: 0, action: 'pause' })).toMatchObject({
+    activeSince: null,
+    elapsedMs: 30_000,
+  })
+  nowMs += 10_000
+  expect(await heartbeat()).toMatchObject({ activeSince: null, elapsedMs: 30_000 })
+  expect(await call('PATCH', 'blocks/a', { revision: 1, action: 'resume' })).toMatchObject({
+    activeSince: nowMs,
+    revision: 2,
+  })
+  nowMs += 7_000
+  expect(await heartbeat()).toMatchObject({ elapsedMs: 37_000, revision: 2 })
+  await app.close()
+  app = Fastify()
+  registerStudy(app, dir, () => nowMs)
+  expect((await call('GET', 'workspace')).active.activeSince).toBeNull()
+  nowMs += 60_000
+  expect((await heartbeat()).elapsedMs).toBe(37_000)
+})

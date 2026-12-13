@@ -6,7 +6,19 @@ export async function api(path: string, body?: object, method = body ? 'POST' : 
     headers: { 'x-manta': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: JSON.stringify(body),
   })
-  if (!res.ok) throw Error(`Request failed (${res.status})`)
+  if (!res.ok) {
+    const error = Error(`Request failed (${res.status})`) as Error & {
+      status?: number
+      body?: unknown
+    }
+    error.status = res.status
+    try {
+      error.body = await res.json()
+    } catch {
+      // Error responses without a JSON body keep status only.
+    }
+    throw error
+  }
   return res.json()
 }
 export type Status = { catalog: Catalog; login: 'idle' | 'waiting' | 'failed' }

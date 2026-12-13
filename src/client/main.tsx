@@ -19,6 +19,7 @@ import {
   Minus,
   RotateCcw,
   NotebookPen,
+  Plus,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import math from 'remark-math'
@@ -128,7 +129,7 @@ function App() {
   const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
   const [error, fail] = useState('')
-  const personal = usePersonal(type, fail)
+  const personal = usePersonal(draft, type, fail)
   const retry = personal.retry
   const [busy, wait] = useState(false)
   const [scratch, openScratch] = useState(false)
@@ -329,6 +330,9 @@ function App() {
               if (!busy) void send(text, temp)
             }
           }}
+          onBlur={() => {
+            if (!temp && !busy) void personal.flush()
+          }}
           aria-label={temp ? 'Scratch message' : 'Message tutor'}
           placeholder={temp ? 'Ask a side question…' : 'Ask a question or try a first step…'}
         />
@@ -372,11 +376,36 @@ function App() {
           <button
             className={current.id === -1 ? 'selected' : ''}
             disabled={busy}
-            onClick={() => navigate(-1)}
+            onClick={() => (demo ? navigate(-1) : personal.back())}
           >
             <BookOpen />
             Today
           </button>
+          {!demo && (
+            <>
+              <button disabled={busy} onClick={() => void personal.newSession()}>
+                <Plus />
+                New session
+              </button>
+              {personal.blocks.map((b) => (
+                <button
+                  key={b.id}
+                  disabled={busy}
+                  className={b.id === personal.active?.id && !personal.viewing ? 'selected' : ''}
+                  onClick={() =>
+                    b.status === 'paused'
+                      ? void personal.switchTo(b.id)
+                      : b.status === 'finished'
+                        ? void personal.viewBlock(b.id)
+                        : personal.back()
+                  }
+                >
+                  <i className="dot d0" />
+                  {b.title} · {b.status}
+                </button>
+              ))}
+            </>
+          )}
           {demo &&
             ['In progress', 'Review due', 'Up next', 'History'].map((group, g) => {
               const entries = lessons.flatMap((lesson, i) => {
@@ -412,12 +441,10 @@ function App() {
             })}
         </nav>
         <div className="navBottom row between">
-          {demo && (
-            <button onClick={() => show('Parked questions')}>
-              <Bookmark />
-              Parked {parked.length || ''}
-            </button>
-          )}
+          <button onClick={() => show('Parked questions')}>
+            <Bookmark />
+            Parked {(demo ? parked.length : personal.parked.length) || ''}
+          </button>
           <button onClick={() => show('Settings')}>
             <Settings2 />
             Settings
@@ -443,7 +470,11 @@ function App() {
               <span>{l.title}</span>
             </>
           ) : (
-            <span>{personal.active?.title ?? 'Today'}</span>
+            <span>
+              {personal.viewing
+                ? `${personal.viewing.title} · ${personal.viewing.status}`
+                : (personal.active?.title ?? 'Today')}
+            </span>
           )}
         </header>
         <main
@@ -478,34 +509,57 @@ function App() {
                 </div>
               )}
               {!demo ? (
-                <>
-                  {personal.active?.problem && <Prose text={personal.active.problem} />}
-                  <Turns messages={personal.messages} />
-                  <div className="row actions">
-                    {personal.active && (
-                      <button
-                        disabled={busy || !personal.ready}
-                        onClick={() => void send('Give me one small hint.', false, 'hint')}
-                      >
-                        <Lightbulb />
-                        Hint
+                personal.viewing ? (
+                  <>
+                    <div className="row actions">
+                      <span>
+                        {personal.viewing.title} · {personal.viewing.status}
+                      </span>
+                      <button disabled={busy} onClick={() => personal.back()}>
+                        Back to Today
                       </button>
-                    )}
-                    {retry && (
-                      <button
-                        disabled={
-                          busy ||
-                          !personal.ready ||
-                          (retry.intent === 'message' && !!draft && draft !== retry.userText)
-                        }
-                        onClick={() => void send(retry.userText, false, retry.intent)}
-                      >
-                        <RotateCcw />
-                        Retry
-                      </button>
-                    )}
-                  </div>
-                </>
+                    </div>
+                    <Turns messages={personal.viewing.messages} />
+                  </>
+                ) : (
+                  <>
+                    {personal.active?.problem && <Prose text={personal.active.problem} />}
+                    <Turns messages={personal.messages} />
+                    <div className="row actions">
+                      {personal.active && (
+                        <button
+                          disabled={busy || !personal.ready}
+                          onClick={() => void send('Give me one small hint.', false, 'hint')}
+                        >
+                          <Lightbulb />
+                          Hint
+                        </button>
+                      )}
+                      {retry && (
+                        <button
+                          disabled={
+                            busy ||
+                            !personal.ready ||
+                            (retry.intent === 'message' && !!draft && draft !== retry.userText)
+                          }
+                          onClick={() => void send(retry.userText, false, retry.intent)}
+                        >
+                          <RotateCcw />
+                          Retry
+                        </button>
+                      )}
+                      {personal.active && (
+                        <button
+                          className="finish"
+                          disabled={busy || !personal.ready}
+                          onClick={() => void personal.finishBlock()}
+                        >
+                          Finish <Check />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )
               ) : (
                 <>
                   <Lesson item={current} />
@@ -552,7 +606,15 @@ function App() {
         <footer>
           <div className="column">
             <div className="row between bar">
-              <span>{l === general ? 'Today' : `Practice · ${l.section}`}</span>
+              <span>
+                {demo
+                  ? l === general
+                    ? 'Today'
+                    : `Practice · ${l.section}`
+                  : personal.active
+                    ? `Session elapsed ${format(personal.elapsedSec)}`
+                    : 'Today'}
+              </span>
               {demo ? (
                 <button
                   onClick={() => {
@@ -566,10 +628,43 @@ function App() {
                   Park question
                 </button>
               ) : (
-                <small>Draft saved on send</small>
+                <>
+                  <small>
+                    {personal.saveStatus === 'saved' && personal.active
+                      ? 'Draft saved'
+                      : personal.saveStatus === 'unsaved'
+                        ? 'Unsaved changes'
+                        : personal.saveStatus === 'saving'
+                          ? 'Saving…'
+                          : personal.saveStatus === 'offline'
+                            ? 'Not saved · retrying'
+                            : ''}
+                  </small>
+                  <button
+                    onClick={() => void personal.park()}
+                    disabled={!personal.active || !draft.trim() || busy}
+                  >
+                    <Bookmark />
+                    Park question
+                  </button>
+                </>
               )}
             </div>
             {error && <p role="alert">{error}</p>}
+            {!demo && !personal.loaded && (
+              <button onClick={() => location.reload()}>Try again</button>
+            )}
+            {!demo && personal.saveStatus === 'conflict' && (
+              <p role="alert">
+                This session changed in another tab. Your text is still here.{' '}
+                <button type="button" onClick={() => void navigator.clipboard?.writeText(draft)}>
+                  Copy my text
+                </button>{' '}
+                <button type="button" onClick={() => void personal.discardLocal()}>
+                  Use saved version
+                </button>
+              </p>
+            )}
             {composer()}
           </div>
         </footer>
@@ -689,30 +784,51 @@ function App() {
                   {photo && <img className="page" alt="Notebook page" src={photo} />}
                 </>
               )}
-              {panel === 'Parked questions' && (
-                <>
-                  {!parked.length && (
-                    <p>
-                      Type a side question and select “Park question” to come back to it later in
-                      this tab.
-                    </p>
-                  )}
-                  {parked.map((q, i) => (
-                    <button
-                      className="parked"
-                      key={i}
-                      onClick={() => {
-                        type(draft ? draft + '\n' + q : q)
-                        park(parked.filter((_, j) => i !== j))
-                        show(null)
-                      }}
-                    >
-                      <RotateCcw />
-                      {q}
-                    </button>
-                  ))}
-                </>
-              )}
+              {panel === 'Parked questions' &&
+                (demo ? (
+                  <>
+                    {!parked.length && (
+                      <p>
+                        Type a side question and select “Park question” to come back to it later in
+                        this tab.
+                      </p>
+                    )}
+                    {parked.map((q, i) => (
+                      <button
+                        className="parked"
+                        key={i}
+                        onClick={() => {
+                          type(draft ? draft + '\n' + q : q)
+                          park(parked.filter((_, j) => i !== j))
+                          show(null)
+                        }}
+                      >
+                        <RotateCcw />
+                        {q}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {!personal.parked.length && (
+                      <p>Park a question from the composer to find it here later.</p>
+                    )}
+                    {personal.parked.map((p) => (
+                      <button
+                        className="parked"
+                        key={p.id}
+                        disabled={busy}
+                        onClick={() => {
+                          void personal.restore(p.id)
+                          show(null)
+                        }}
+                      >
+                        <RotateCcw />
+                        {p.question}
+                      </button>
+                    ))}
+                  </>
+                ))}
             </div>
           </>
         )

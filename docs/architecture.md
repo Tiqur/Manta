@@ -6,7 +6,7 @@ The learner can follow advanced explanations but may lose time choosing a first 
 
 ## Current executable boundary
 
-`src/client/personal.ts` loads the active session and submits single turns. `src/server/chat.ts` builds Pi context from the stored problem, up to seven recent complete pairs and the submission. `study-store.ts` owns the SQLite ledger; `storage.ts` is credentials only. Scratch and `?demo` use separate ephemeral endpoints with bounded browser history. The model sees text, not local images, plots or timers. Same-origin `/api/*` requires `x-manta: 1`.
+`src/client/personal.ts` loads the active session, autosaves drafts (300 ms debounce, first nonempty edit creates the block, heartbeat checkpoints session elapsed) and submits single turns. `src/server/chat.ts` builds Pi context from the stored problem, up to seven recent complete pairs and the submission. `study-store.ts` owns the SQLite ledger; `storage.ts` is credentials only. Scratch and `?demo` use separate ephemeral endpoints with bounded browser history. The model sees text, not local images, plots or timers. Same-origin `/api/*` requires `x-manta: 1`.
 
 Normal SSE starts with accepted IDs and revision, then deltas and a terminal turn committed before delivery. Replay reads the existing turn as JSON. Stop commits before aborting Pi; disconnect or restart interrupts pending work. A lost upstream answer cannot be reconstructed before local commit. Server auth uses Pi provider factories, catalog and credential refresh. No model is guaranteed by name. Never silently switch providers, spend twice on retry, or expose credential values, private reasoning or raw upstream errors to tool activity. Show useful tool actions, citations and concise conclusions.
 

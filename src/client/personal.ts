@@ -1,22 +1,67 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, stream } from './api.ts'
 import type { Choice, Message, Submission, Turn } from '../shared/chat.ts'
 
 export const demo = new URLSearchParams(location.search).has('demo')
-type Active = { id: string; revision: number; draft: string; problem: string; title: string }
-type Snapshot = { active: Active | null; turns: Turn[] }
-export function usePersonal(type: (s: string) => void, fail: (s: string) => void) {
+export type Summary = {
+  id: string
+  title: string
+  mode: string
+  status: string
+  revision: number
+  elapsedMs: number
+  updatedAt: number
+}
+export type Active = Summary & { draft: string; problem: string; activeSince: number | null }
+export type Parked = { id: string; blockId: string; question: string; createdAt: number }
+type Snapshot = {
+  blocks: Summary[]
+  activeId: string | null
+  active: Active | null
+  turns: Turn[]
+  parked: Parked[]
+}
+export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'offline' | 'conflict'
+type Viewing = { title: string; status: string; turns: Turn[] }
+
+function isConflict(e: unknown) {
+  const body = (e as { body?: { current?: unknown } })?.body
+  return !!body?.current
+}
+export function usePersonal(draft: string, type: (s: string) => void, fail: (s: string) => void) {
   const [state, set] = useState<Snapshot>()
   const [preview, show] = useState<Message[]>([])
   const [stopper, stop] = useState<() => void>()
   const [uncertain, check] = useState<string>()
-  const last = state?.turns.at(-1)
-  const pending = last?.status === 'pending' ? last.id : undefined
-  async function load() {
-    const snapshot: Snapshot = await api('workspace')
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
+  const [elapsedSec, setElapsedSec] = useState(0)
+  const [viewing, setViewing] = useState<Viewing>()
+  const activeRef = useRef<Active | null>(null)
+  const stateRef = useRef<Snapshot | undefined>(undefined)
+  const draftRef = useRef(draft)
+  const syncedRef = useRef('')
+  const loadedRef = useRef(false)
+  const conflictRef = useRef(false)
+  const submittingRef = useRef(false)
+  const chainRef = useRef<Promise<boolean>>(Promise.resolve(true))
+  const elapsedBase = useRef({ ms: 0, at: performance.now() })
+  const pending = state?.turns.at(-1)?.status === 'pending' ? state.turns.at(-1)!.id : undefined
+  const activeId = state?.active?.id
+
+  function applySnapshot(snapshot: Snapshot) {
+    stateRef.current = snapshot
     set(snapshot)
-    type(snapshot.active?.draft ?? '')
+    activeRef.current = snapshot.active
+    syncedRef.current = snapshot.active?.draft ?? ''
+    draftRef.current = syncedRef.current
+    type(syncedRef.current)
+    elapsedBase.current = { ms: snapshot.active?.elapsedMs ?? 0, at: performance.now() }
+    loadedRef.current = true
     check(undefined)
+    if (!conflictRef.current) setSaveStatus('saved')
+  }
+  async function load() {
+    applySnapshot((await api('workspace')) as Snapshot)
   }
   useEffect(() => {
     if (!demo) void load().catch(() => fail('Cannot load session. Reload to try again.'))
@@ -38,7 +83,277 @@ export function usePersonal(type: (s: string) => void, fail: (s: string) => void
     }, 1200)
     return () => clearInterval(timer)
   }, [pending])
-  async function submit(choice: Choice, text: string, intent: Submission['intent'], draft: string) {
+  // Autosave: debounce edits, create the first block on the first nonempty edit.
+  useEffect(() => {
+    draftRef.current = draft
+    if (demo || !loadedRef.current || conflictRef.current || submittingRef.current) return
+    if (draft === syncedRef.current) {
+      setSaveStatus('saved')
+      return
+    }
+    setSaveStatus('unsaved')
+    const timer = setTimeout(() => void flush(), 300)
+    return () => clearTimeout(timer)
+  }, [draft])
+  // Retry unsaved work while offline; persist() is a no-op when already synced.
+  useEffect(() => {
+    if (demo) return
+    const timer = setInterval(() => {
+      if (loadedRef.current && !conflictRef.current && !submittingRef.current)
+        if (draftRef.current !== syncedRef.current) void flush()
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [])
+  // Session elapsed: local monotonic display plus server heartbeat checkpoints.
+  useEffect(() => {
+    if (demo || !activeId) return
+    const tick = () =>
+      setElapsedSec(
+        Math.floor((elapsedBase.current.ms + performance.now() - elapsedBase.current.at) / 1000),
+      )
+    tick()
+    const display = setInterval(tick, 1000)
+    const beat = async () => {
+      if (document.hidden || !activeRef.current) return
+      try {
+        const b = (await api(`blocks/${activeRef.current.id}/heartbeat`, {})) as Active
+        activeRef.current = {
+          ...activeRef.current,
+          elapsedMs: b.elapsedMs,
+          activeSince: b.activeSince,
+        }
+        elapsedBase.current = { ms: b.elapsedMs, at: performance.now() }
+        tick()
+      } catch {
+        // Next heartbeat retries; displayed time stays approximate until then.
+      }
+    }
+    const heart = setInterval(() => void beat(), 15000)
+    const visible = () => {
+      if (!document.hidden) void beat()
+    }
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      clearInterval(display)
+      clearInterval(heart)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [activeId])
+  function enqueue(task: () => Promise<boolean>) {
+    const run = chainRef.current.then(task, task)
+    chainRef.current = run.then(
+      () => true,
+      () => false,
+    )
+    return run
+  }
+  function patchState(b: Active) {
+    activeRef.current = b
+    set((s) =>
+      s
+        ? {
+            ...s,
+            active: b,
+            blocks: [{ ...b }, ...s.blocks.filter((x) => x.id !== b.id)],
+          }
+        : s,
+    )
+  }
+  async function persist(): Promise<boolean> {
+    if (demo || conflictRef.current) return false
+    if (submittingRef.current) return true
+    const text = draftRef.current
+    const active = activeRef.current
+    if (!active) {
+      if (!text.trim()) {
+        setSaveStatus('saved')
+        return true
+      }
+      setSaveStatus('saving')
+      try {
+        const b = (await api('blocks', {
+          id: crypto.randomUUID(),
+          title: 'Study session',
+          mode: 'learn',
+          problem: '',
+          draft: text,
+        })) as Active
+        syncedRef.current = b.draft
+        patchState(b)
+        elapsedBase.current = { ms: b.elapsedMs, at: performance.now() }
+        setSaveStatus(draftRef.current === b.draft ? 'saved' : 'unsaved')
+        return true
+      } catch {
+        setSaveStatus('offline')
+        return false
+      }
+    }
+    if (text === syncedRef.current) {
+      setSaveStatus('saved')
+      return true
+    }
+    setSaveStatus('saving')
+    try {
+      const b = (await api(
+        'blocks/' + active.id,
+        { revision: active.revision, action: 'edit', draft: text },
+        'PATCH',
+      )) as Active
+      syncedRef.current = b.draft
+      patchState(b)
+      setSaveStatus(draftRef.current === b.draft ? 'saved' : 'unsaved')
+      return true
+    } catch (e) {
+      if (isConflict(e)) {
+        conflictRef.current = true
+        setSaveStatus('conflict')
+      } else setSaveStatus('offline')
+      return false
+    }
+  }
+  function flush() {
+    return enqueue(persist)
+  }
+  async function discardLocal() {
+    conflictRef.current = false
+    setSaveStatus('saving')
+    try {
+      await load()
+    } catch {
+      conflictRef.current = true
+      setSaveStatus('conflict')
+      fail('Could not load the saved version.')
+    }
+  }
+  async function switchTo(id: string) {
+    if (demo || !stateRef.current) return
+    if (id === activeRef.current?.id) {
+      setViewing(undefined)
+      return
+    }
+    if (!(await flush()) || conflictRef.current) {
+      fail('Save first, then switch sessions.')
+      return
+    }
+    const target = stateRef.current.blocks.find((b) => b.id === id)
+    if (!target) return
+    try {
+      await api('blocks/' + id, { revision: target.revision, action: 'resume' }, 'PATCH')
+    } catch {
+      fail('That session changed. The list has been refreshed.')
+      await load().catch(() => {})
+      return
+    }
+    setViewing(undefined)
+    await load()
+  }
+  async function newSession() {
+    if (demo) return
+    if (!(await flush()) || conflictRef.current) {
+      fail('Save first, then start a new session.')
+      return
+    }
+    try {
+      await api('blocks', {
+        id: crypto.randomUUID(),
+        title: 'Study session',
+        mode: 'learn',
+        problem: '',
+        draft: '',
+      })
+      setViewing(undefined)
+      await load()
+    } catch {
+      fail('Could not start a new session.')
+    }
+  }
+  async function finishBlock() {
+    if (demo || !activeRef.current) return
+    if (!(await flush()) || conflictRef.current) {
+      fail('Save first, then finish.')
+      return
+    }
+    const active = activeRef.current
+    const turns = stateRef.current?.turns ?? []
+    try {
+      const b = (await api(
+        'blocks/' + active.id,
+        { revision: active.revision, action: 'finish' },
+        'PATCH',
+      )) as Active
+      setViewing({ title: b.title, status: b.status, turns })
+      await load()
+      setViewing({ title: b.title, status: b.status, turns })
+    } catch {
+      fail('Could not finish this session.')
+      await load().catch(() => {})
+    }
+  }
+  async function viewBlock(id: string) {
+    if (demo) return
+    try {
+      const b = (await api('blocks/' + id)) as Active & { turns: Turn[] }
+      setViewing({ title: b.title, status: b.status, turns: b.turns })
+    } catch {
+      fail('Could not open that session.')
+    }
+  }
+  async function park() {
+    if (demo || !activeRef.current) return
+    if (!(await flush()) || conflictRef.current) {
+      fail('Save first, then park.')
+      return
+    }
+    try {
+      applySnapshot(
+        (await api('parked', {
+          id: crypto.randomUUID(),
+          blockId: activeRef.current.id,
+          revision: activeRef.current.revision,
+        })) as Snapshot,
+      )
+    } catch (e) {
+      if (isConflict(e)) {
+        conflictRef.current = true
+        setSaveStatus('conflict')
+      } else fail('Could not park this question.')
+    }
+  }
+  async function restore(parkedId: string) {
+    if (demo) return
+    try {
+      if (!activeRef.current) {
+        await api('blocks', {
+          id: crypto.randomUUID(),
+          title: 'Study session',
+          mode: 'learn',
+          problem: '',
+          draft: '',
+        })
+        await load()
+      } else if (!(await flush()) || conflictRef.current) {
+        fail('Save first, then restore.')
+        return
+      }
+      applySnapshot(
+        (await api(`parked/${parkedId}/restore`, {
+          blockId: activeRef.current!.id,
+          revision: activeRef.current!.revision,
+        })) as Snapshot,
+      )
+    } catch (e) {
+      if (isConflict(e)) {
+        conflictRef.current = true
+        setSaveStatus('conflict')
+      } else fail('Could not restore that question.')
+    }
+  }
+  async function submit(
+    choice: Choice,
+    text: string,
+    intent: Submission['intent'],
+    draftText: string,
+  ) {
     const turnId = crypto.randomUUID(),
       controller = new AbortController()
     let dispatched = false
@@ -46,25 +361,19 @@ export function usePersonal(type: (s: string) => void, fail: (s: string) => void
     stop(() => () => {
       cancelled = true
     })
+    draftRef.current = draftText
     try {
-      let b = state?.active
-      if (!b) {
-        b = (await api('blocks', {
-          id: crypto.randomUUID(),
-          title: 'Study session',
-          mode: 'learn',
-          problem: '',
-          draft,
-        })) as Active
-      } else if (b.draft !== draft) {
-        b = (await api(
-          'blocks/' + b.id,
-          { revision: b.revision, action: 'edit', draft },
-          'PATCH',
-        )) as Active
+      if (!(await flush()) || conflictRef.current || !activeRef.current) {
+        fail(
+          conflictRef.current
+            ? 'This session changed in another tab. Resolve the conflict above before sending.'
+            : 'Could not save your draft. Check the connection and try again.',
+        )
+        return
       }
-      set({ active: b, turns: state?.turns ?? [] })
       if (cancelled) return
+      const b = activeRef.current
+      submittingRef.current = true
       const request: Submission = {
         ...choice,
         blockId: b.id,
@@ -83,8 +392,13 @@ export function usePersonal(type: (s: string) => void, fail: (s: string) => void
               m.role === 'assistant' ? { ...m, [field]: (m[field] ?? '') + delta } : m,
             ),
           ),
-        () => {
-          if (intent === 'message') type('')
+        (revision) => {
+          if (intent === 'message') {
+            type('')
+            draftRef.current = ''
+            syncedRef.current = ''
+          }
+          if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
           show([
             { role: 'user', text },
             { role: 'assistant', text: '' },
@@ -102,8 +416,10 @@ export function usePersonal(type: (s: string) => void, fail: (s: string) => void
         },
       )
       if (!result) throw Error('Stream interrupted.')
+      submittingRef.current = false
       await load()
     } catch (e) {
+      submittingRef.current = false
       if (!dispatched) {
         fail('Draft save failed. Copy your draft before reloading.')
         return
@@ -119,20 +435,44 @@ export function usePersonal(type: (s: string) => void, fail: (s: string) => void
         }
       }
     } finally {
+      submittingRef.current = false
       show([])
       stop(undefined)
     }
   }
-  const messages: Message[] = (state?.turns ?? []).flatMap<Message>((t) => [
-    { role: 'user', text: t.userText },
-    { role: 'assistant', text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`) },
-  ])
+  const toMessages = (turns: Turn[]): Message[] =>
+    turns.flatMap<Message>((t) => [
+      { role: 'user', text: t.userText },
+      {
+        role: 'assistant',
+        text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
+      },
+    ])
+  const lastTurn = state?.turns.at(-1)
   return {
-    ready: demo || (!!state && !pending && !uncertain),
+    ready: demo || (!!state && !pending && !uncertain && !viewing),
+    loaded: !!state,
     active: state?.active,
-    messages: [...messages, ...preview],
+    blocks: state?.blocks ?? [],
+    parked: state?.parked ?? [],
+    messages: [...toMessages(state?.turns ?? []), ...preview],
+    viewing: viewing ? { ...viewing, messages: toMessages(viewing.turns) } : undefined,
+    saveStatus,
+    elapsedSec,
     submit,
+    flush,
     stopper,
-    retry: last && (last.status === 'interrupted' || last.status === 'stopped') ? last : null,
+    retry:
+      lastTurn && (lastTurn.status === 'interrupted' || lastTurn.status === 'stopped')
+        ? lastTurn
+        : null,
+    switchTo,
+    newSession,
+    finishBlock,
+    viewBlock,
+    back: () => setViewing(undefined),
+    park,
+    restore,
+    discardLocal,
   }
 }

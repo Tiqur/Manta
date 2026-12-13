@@ -28,7 +28,7 @@ function id(value: unknown) {
   return key
 }
 
-export function registerStudy(app: FastifyInstance, dir: string) {
+export function registerStudy(app: FastifyInstance, dir: string, clock: () => number = Date.now) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'study.sqlite'))
   app.addHook('onClose', async () => db.close())
@@ -47,7 +47,9 @@ export function registerStudy(app: FastifyInstance, dir: string) {
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     if (version === 1) {
-      db.exec("UPDATE turns SET status='interrupted' WHERE status='pending'")
+      db.exec(
+        "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
+      )
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -101,8 +103,8 @@ export function registerStudy(app: FastifyInstance, dir: string) {
   function pauseActive() {
     idle()
     db.prepare(
-      "UPDATE blocks SET status='paused',revision=revision+1,updatedAt=? WHERE status='active'",
-    ).run(Date.now())
+      "UPDATE blocks SET status='paused',activeSince=NULL,revision=revision+1,updatedAt=? WHERE status='active'",
+    ).run(clock())
   }
   app.get('/api/workspace', async () => atomic(workspace))
   app.get<{ Params: { id: string } }>('/api/blocks/:id', async (req) =>
@@ -132,7 +134,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
       pauseActive()
       db.prepare(
         "INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,'active',?,?)",
-      ).run(key, title, mode, problem, draft, Date.now(), hash)
+      ).run(key, title, mode, problem, draft, clock(), hash)
       return block(key)
     }),
   )
@@ -150,9 +152,26 @@ export function registerStudy(app: FastifyInstance, dir: string) {
         b.draft === undefined && action !== 'edit' ? String(current.draft) : text(b.draft)
       if (action === 'resume') pauseActive()
       const status = action === 'finish' ? 'finished' : action === 'pause' ? 'paused' : 'active'
+      const activeSince =
+        action === 'resume' ? clock() : status === 'active' ? current.activeSince : null
       db.prepare(
-        'UPDATE blocks SET draft=?,status=?,revision=revision+1,updatedAt=? WHERE id=?',
-      ).run(draft, status, Date.now(), key)
+        'UPDATE blocks SET draft=?,status=?,activeSince=?,revision=revision+1,updatedAt=? WHERE id=?',
+      ).run(draft, status, activeSince, clock(), key)
+      return block(key)
+    }),
+  )
+  app.post<{ Params: { id: string } }>('/api/blocks/:id/heartbeat', async (req) =>
+    atomic(() => {
+      const key = id(req.params.id)
+      const current = block(key)
+      if (current.status === 'active') {
+        const at = clock()
+        const since = current.activeSince as number | null
+        const add = since === null ? 0 : Math.min(Math.max(at - since, 0), 15000)
+        db.prepare(
+          'UPDATE blocks SET elapsedMs=elapsedMs+?,activeSince=?,updatedAt=? WHERE id=? AND status=?',
+        ).run(add, at, at, key, 'active')
+      }
       return block(key)
     }),
   )
@@ -173,7 +192,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
     if (restoring) {
       next = text((draft ? draft + '\n' : '') + String(receipt!.question))
       db.prepare('UPDATE parked SET restoredAt=?,restoredBlockId=? WHERE id=?').run(
-        Date.now(),
+        clock(),
         owner,
         key,
       )
@@ -183,12 +202,12 @@ export function registerStudy(app: FastifyInstance, dir: string) {
         key,
         owner,
         draft,
-        Date.now(),
+        clock(),
       )
     }
     db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
       next,
-      Date.now(),
+      clock(),
       owner,
     )
     return workspace()
@@ -236,7 +255,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
       if (!b || (s.intent === 'message' && b.draft !== s.text)) fail(409, 'Stale submission')
       if (b.mode !== 'learn' && b.mode !== 'practice') fail(400, 'Unknown mode')
       idle()
-      const now = Date.now()
+      const now = clock()
       db.prepare(
         `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt)
       SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',? FROM turns WHERE blockId=?`,

@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M3c, client recovery and acceptance.** Today loads active turns and saves drafts at submission. Add first-edit creation, autosave, switching, parking, conflict recovery and elapsed time. The reviewer already examined M3; its five recovery decisions are incorporated.
+**Next: M3d, tutor-generated visual in a saved reply.** M3c is wired: drafts autosave (first nonempty edit creates the session), reload restores the last acknowledged revision, sessions switch/park/finish, conflicts preserve local text, and session elapsed checkpoints via heartbeat. The reviewer already examined M3; its five recovery decisions are incorporated.
 
 For M3c aim for **40+ implementation / 52+ independent review**. See [coding model guidance](#coding-model-guidance) for all remaining milestones. These recommendations apply to development, not the in-app tutor.
 
@@ -9,7 +9,7 @@ For M3c aim for **40+ implementation / 52+ independent review**. See [coding mod
 | [M0 foundation](workspace.md) | Running | Nix Node 24, locked npm project, build and isolated tests. Verify first run on clean machine when needed. |
 | [M1 stream](workspace.md) | UI preview | Manta monochrome pass, model controls in Settings modal. Navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review ongoing. |
 | [M2 tutor](workspace.md) | Wired | Pi subscription sign-in and router key path. Login initiation/cancel and mocked SSE tested; both live account completions unverified. |
-| [M3 persistence](workspace.md) | M3b wired | `tests/unit/chat.test.ts`: replay, terminal races, disconnect and reopened pending row. `tests/e2e/personal.spec.ts`: Stop → reload → Retry → Hint with offline tutor. Full crash acceptance in M3c. |
+| [M3 persistence](workspace.md) | M3c wired | `tests/unit/study.test.ts`: heartbeat shared cursor, 15s cap, pause/resume/startup clearing (fake clock). `tests/e2e/personal.spec.ts`: autosave → reload → switch → park → finish → view, two-tab conflict, Scratch marker absent, demo leaves personal tables unchanged. |
 | [M3d–f interactive math](interactive-math.md) | Planned after M3c | Tutor-generated graphs, editable math and deterministic checks. |
 | [M4 library](workspace.md) | Planned | Managed files, citations and course retrieval tools. |
 | [M5–6 handwriting](notebook.md) | Planned | Local image preview exists. Relay, model image inputs and overlays pending. |
