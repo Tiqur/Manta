@@ -11,7 +11,7 @@ test('preview, math, sidebar navigation and finish preserve the prior block', as
   await page.locator('summary').click()
   await expect(page.getByText(/Compare the two arrows/)).toBeVisible()
   await expect(page.getByText(/Mastered/)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Null space & rank' }).click()
+  await page.getByRole('button', { name: 'Null space & rank', exact: true }).click()
   await expect(page.locator('article')).toContainText('two pivots')
 })
 

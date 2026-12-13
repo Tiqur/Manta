@@ -226,14 +226,7 @@ main .column {
 .summary[open] summary .lucide-chevron-down {
   transform: rotate(180deg);
 }
-.welcome {
-  margin: 28px 0 24px;
-}
-.welcome p {
-  color: var(--sub);
-  line-height: 1.6;
-}
-.welcome h1,
+.blockTitle h1,
 h2 {
   font: 650 clamp(24px, 2.4vw, 30px)/1.25 var(--reading);
   letter-spacing: -0.03em;
@@ -242,6 +235,9 @@ h2 {
 .focused {
   border-left: 2px solid var(--edge);
   padding: 1px 0 2px 20px;
+}
+.focused:first-child {
+  margin-top: clamp(8px, 5vh, 64px);
 }
 .blockTitle {
   margin-bottom: 15px;
@@ -384,8 +380,15 @@ textarea::placeholder {
   color: var(--muted);
 }
 .send {
+  background: #88bbed;
   padding: 8px;
   border-radius: 11px;
+}
+.send:hover:not(:disabled) {
+  background: #acd3fa;
+}
+.send[aria-label='Stop'] {
+  background: #efa3a3;
 }
 .send svg {
   width: 18px;
@@ -605,8 +608,8 @@ h3 {
   .modal-content {
     padding: 16px;
   }
-  .welcome {
-    margin-block: 22px;
+  .focused:first-child {
+    margin-top: 0;
   }
   .summary {
     font-size: 12px;

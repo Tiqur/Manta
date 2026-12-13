@@ -4,9 +4,13 @@ export const lessons = [
     group: 'In progress',
     section: '4.1',
     time: 25,
-    prompt: String.raw`Consider the transformation
-$$A=\begin{pmatrix}2 & 1 \\ 1 & 2\end{pmatrix},\qquad A\mathbf v=\lambda\mathbf v.$$
-Before computing anything, **what has to be true about the direction of** $\mathbf v$ **after the transformation?**`,
+    prompt: String.raw`Let’s start with the picture. The white arrow is your vector $\mathbf v$. The blue one shows where it lands after this transformation:
+
+$$
+A=\begin{pmatrix}2 & 1 \\ 1 & 2\end{pmatrix},\qquad A\mathbf v=\lambda\mathbf v.
+$$
+
+Can you find a direction where the matrix **stretches the vector without turning it**?`,
     hint: 'Compare the two arrows. Can one be a scalar multiple of the other if they point along different lines?',
     review:
       'A scalar multiple of a nonzero vector stays on the same line through the origin (or becomes zero). Try rotating to 45°. What scale factor do you see?',

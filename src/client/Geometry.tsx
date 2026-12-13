@@ -74,7 +74,7 @@ export function Geometry() {
           <span style={{ color: colors[0] }}>● v</span>
           <span style={{ color: colors[1] }}>● Av</span>
         </div>
-        <p>Rotate the vector. When do the two arrows lie on the same line?</p>
+        <p>Drag to rotate. Can you also find a direction where the length stays the same?</p>
       </div>
     </div>
   )

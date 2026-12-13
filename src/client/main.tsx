@@ -330,21 +330,19 @@ function App() {
             <BookOpen />
             Today
           </button>
-          {['In progress', 'Review due', 'Up next', 'History'].map((group, g) => (
-            <section key={group}>
-              <h4>{group}</h4>
-              {lessons.map((lesson, i) => {
-                const previous = history.findLast((b) => b.id === i)
-                const where =
-                  i === current.id
-                    ? 'In progress'
-                    : previous?.done
-                      ? 'History'
-                      : previous
-                        ? 'In progress'
-                        : lesson.group
-                return (
-                  where === group && (
+          {['In progress', 'Review due', 'Up next', 'History'].map((group, g) => {
+            const entries = lessons.flatMap((lesson, i) => {
+              const previous = history.findLast((b) => b.id === i)
+              const where =
+                i === current.id
+                  ? 'In progress'
+                  : previous?.done
+                    ? 'History'
+                    : previous
+                      ? 'In progress'
+                      : lesson.group
+              return where === group
+                ? [
                     <button
                       disabled={busy}
                       className={i === current.id ? 'selected' : ''}
@@ -353,12 +351,17 @@ function App() {
                     >
                       <i className={'dot d' + g} />
                       {lesson.title}
-                    </button>
-                  )
-                )
-              })}
-            </section>
-          ))}
+                    </button>,
+                  ]
+                : []
+            })
+            return entries.length ? (
+              <section key={group}>
+                <h4>{group}</h4>
+                {entries}
+              </section>
+            ) : null
+          })}
         </nav>
         <div className="navBottom row between">
           <button onClick={() => show('Parked questions')}>
@@ -393,19 +396,6 @@ function App() {
           }}
         >
           <div className="column">
-            {!history.length && (
-              <details className="summary">
-                <summary className="row">
-                  <Check className="green" />
-                  Gaussian elimination <span className="mono">18 min</span>
-                  <ChevronDown />
-                </summary>
-                <p>
-                  Sample session · Reduced a system independently. Check free variables on a fresh
-                  example.
-                </p>
-              </details>
-            )}
             {history.map((b, i) => (
               <details className="summary" key={i}>
                 <summary className="row">
@@ -419,16 +409,10 @@ function App() {
                 <Lesson item={b} />
               </details>
             ))}
-            {!history.length && (
-              <div className="welcome">
-                <h1>Let’s pick up where you left off.</h1>
-                <p>Start with the geometry, then try finding the eigenvalues on paper.</p>
-              </div>
-            )}
             <article className={l === general ? '' : 'focused'}>
               {l !== general && (
                 <div className="row blockTitle">
-                  <strong>{l.title}</strong>
+                  <h1>{l.title}</h1>
                   <span className="timer mono">
                     <Clock3 size={14} />
                     {format(current.elapsed)} / {l.time}m
@@ -438,9 +422,15 @@ function App() {
               <Lesson item={current} />
               {l === general ? (
                 <div className="row actions">
-                  <button disabled={busy} onClick={() => navigate(1)}>
-                    Try a review <ArrowRight />
-                  </button>
+                  {lessons.map((lesson, id) => {
+                    const prior = history.findLast((b) => b.id === id)
+                    if (prior?.done || (!prior && lesson.group !== 'Review due')) return null
+                    return (
+                      <button key={id} disabled={busy} onClick={() => navigate(id)}>
+                        {prior ? 'Resume' : 'Review'} · {lesson.title} <ArrowRight />
+                      </button>
+                    )
+                  })}
                 </div>
               ) : (
                 <div className="row actions">
