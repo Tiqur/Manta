@@ -14,6 +14,8 @@ export function Settings({
   refresh: () => Promise<void>
 }) {
   const [key, setKey] = useState('')
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelOpen, setModelOpen] = useState(false)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
@@ -119,13 +121,83 @@ export function Settings({
           <option value="openrouter">OpenRouter</option>
         </select>
       </label>
-      <label>
+      <label style={{ position: 'relative' }}>
         Model
-        <select value={choice.model} onChange={(e) => choose({ ...choice, model: e.target.value })}>
-          {catalog[choice.provider].models.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
+        <input
+          value={modelOpen ? modelQuery : choice.model}
+          placeholder="Search models…"
+          onFocus={() => {
+            setModelQuery('')
+            setModelOpen(true)
+          }}
+          onChange={(e) => {
+            setModelQuery(e.target.value)
+            setModelOpen(true)
+          }}
+          onBlur={() => setModelOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setModelOpen(false)
+            if (e.key === 'Enter') {
+              const first = catalog[choice.provider].models.find((m) =>
+                m.toLowerCase().includes(modelQuery.toLowerCase()),
+              )
+              if (first) {
+                choose({ ...choice, model: first })
+                setModelOpen(false)
+              }
+            }
+          }}
+          style={{ width: '100%', boxSizing: 'border-box' }}
+          aria-label="Search and select model"
+        />
+        {modelOpen && (
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: '100%',
+              marginTop: 2,
+              background: 'var(--raised)',
+              border: '1px solid var(--edge)',
+              borderRadius: 6,
+              maxHeight: 220,
+              overflowY: 'auto',
+              zIndex: 5,
+            }}
+          >
+            {catalog[choice.provider].models
+              .filter((m) => m.toLowerCase().includes(modelQuery.toLowerCase()))
+              .slice(0, 80)
+              .map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    choose({ ...choice, model: m })
+                    setModelOpen(false)
+                    setModelQuery('')
+                  }}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '6px 10px',
+                    fontSize: 13,
+                    background: m === choice.model ? 'var(--line)' : 'transparent',
+                  }}
+                >
+                  {m}
+                </button>
+              ))}
+            {catalog[choice.provider].models.filter((m) =>
+              m.toLowerCase().includes(modelQuery.toLowerCase()),
+            ).length === 0 && (
+              <p style={{ margin: 0, padding: '6px 10px', fontSize: 13 }}>No models match.</p>
+            )}
+          </div>
+        )}
       </label>
       <label>
         Reasoning effort (when supported)
