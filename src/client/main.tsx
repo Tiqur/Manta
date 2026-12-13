@@ -1,0 +1,606 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowUp,
+  ArrowRight,
+  Bookmark,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CirclePause,
+  Clock3,
+  Lightbulb,
+  MessageSquareDashed,
+  PanelLeft,
+  Settings2,
+  Square,
+  X,
+  Minus,
+  RotateCcw,
+  NotebookPen,
+} from 'lucide-react'
+import Markdown from 'react-markdown'
+import math from 'remark-math'
+import katex from 'rehype-katex'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/newsreader'
+import '@fontsource-variable/jetbrains-mono'
+import 'katex/dist/katex.min.css'
+import './style.css'
+import { Settings } from './Settings.tsx'
+import { Geometry } from './Geometry.tsx'
+import { lessons, general } from './lessons.ts'
+import { api, stream, type Status } from './api.ts'
+import type { Message, Choice } from '../shared/chat.ts'
+
+function Mark() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden>
+      <g stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        {Array.from({ length: 6 }, (_, i) => (
+          <path key={i} transform={`rotate(${i * 30} 16 16)`} d={i % 2 ? 'M16 5v22' : 'M16 2v28'} />
+        ))}
+      </g>
+    </svg>
+  )
+}
+function Prose({ text }: { text: string }) {
+  return (
+    <div className="prose">
+      <Markdown
+        remarkPlugins={[math]}
+        rehypePlugins={[katex]}
+        skipHtml
+        components={{
+          img: () => null,
+          a: (props) => (
+            <a href={props.href} target="_blank" rel="noreferrer">
+              {props.children}
+            </a>
+          ),
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  )
+}
+type Block = {
+  id: number
+  elapsed: number
+  turns: Message[]
+  done?: boolean
+  draft?: string
+  scratch?: Message[]
+  note?: string
+}
+const block = (id: number): Block => ({ id, elapsed: 0, turns: [] })
+function Turns({ messages }: { messages: Message[] }) {
+  return messages.map((m, i) =>
+    m.role === 'user' ? (
+      <div key={i} className="user">
+        {m.text}
+      </div>
+    ) : (
+      <Prose key={i} text={m.text} />
+    ),
+  )
+}
+function Lesson({ item }: { item: Block }) {
+  const l = lessons[item.id] ?? general
+  return (
+    <>
+      <Prose text={l.prompt} />
+      {item.id === 0 && <Geometry />}
+      <Turns messages={item.turns} />
+    </>
+  )
+}
+function format(s: number) {
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+function App() {
+  const [status, setStatus] = useState<Status>()
+  const [choice, choose] = useState<Choice>(
+    () =>
+      JSON.parse(localStorage.getItem('choice') || 'null') ?? {
+        provider: 'openai-codex',
+        model: '',
+        effort: 'medium',
+      },
+  )
+  const [mobile, setMobile] = useState(false)
+  const [hidden, hide] = useState(false)
+  const [panel, show] = useState<'Settings' | 'Notebook' | 'Parked questions' | null>(null)
+  const [history, save] = useState<Block[]>([])
+  const [current, set] = useState(block(0))
+  const [draft, type] = useState('')
+  const [error, fail] = useState('')
+  const [busy, wait] = useState(false)
+  const [scratch, openScratch] = useState(false)
+  const [side, sideSet] = useState<Message[]>([])
+  const [note, noteSet] = useState('')
+  const [parked, park] = useState<string[]>([])
+  const [photo, view] = useState('')
+  const pending = useRef<AbortController | null>(null)
+  const timeline = useRef<HTMLElement>(null)
+  const sideEnd = useRef<HTMLDivElement>(null)
+  const pinned = useRef(false)
+  const l = lessons[current.id] ?? general
+  const live = status?.catalog[choice.provider].connected
+  async function refresh() {
+    try {
+      const data: Status = await api('providers')
+      setStatus(data)
+      choose((c) => {
+        const options = data.catalog[c.provider].models
+        return options.includes(c.model) ? c : { ...c, model: options[0] }
+      })
+    } catch {
+      fail('Could not reach the local server.')
+    }
+  }
+  useEffect(() => {
+    void refresh()
+  }, [])
+  useEffect(() => {
+    localStorage.setItem('choice', JSON.stringify(choice))
+  }, [choice])
+  useEffect(() => {
+    if (status?.login !== 'waiting') return
+    const t = setInterval(refresh, 1500)
+    return () => clearInterval(t)
+  }, [status?.login])
+  useEffect(() => {
+    if (l === general) return
+    const t = setInterval(() => set((b) => ({ ...b, elapsed: b.elapsed + 1 })), 1000)
+    return () => clearInterval(t)
+  }, [l])
+  useEffect(() => {
+    if (pinned.current && timeline.current)
+      timeline.current.scrollTop = timeline.current.scrollHeight
+  }, [current.turns])
+  useEffect(() => {
+    sideEnd.current?.scrollIntoView({ block: 'nearest' })
+  }, [side, scratch])
+  useEffect(() => {
+    return () => {
+      if (photo) URL.revokeObjectURL(photo)
+    }
+  }, [photo])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        show(null)
+        setMobile(false)
+        openScratch(false)
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'j') {
+        e.preventDefault()
+        openScratch((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  function navigate(id: number, done = false) {
+    setMobile(false)
+    if (busy || id === current.id) return
+    const resume = history.find((b) => b.id === id && !b.done)
+    const previous = history.filter((b) => b !== resume)
+    if (current.id !== -1 || current.turns.length || draft || note || side.length)
+      previous.push({
+        ...current,
+        done,
+        draft,
+        scratch: done ? undefined : side,
+        note: done ? undefined : note,
+      })
+    save(previous)
+    set(resume ?? block(id))
+    type(resume?.draft ?? '')
+    noteSet(resume?.note ?? '')
+    openScratch(false)
+    sideSet(resume?.scratch ?? [])
+    fail('')
+    pinned.current = false
+    requestAnimationFrame(() => {
+      const el = timeline.current
+      if (el) el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
+    })
+  }
+  function add(message: Message, temp = false) {
+    if (temp) sideSet((a) => [...a, message])
+    else {
+      pinned.current = true
+      set((b) => ({ ...b, turns: [...b.turns, message] }))
+    }
+  }
+  async function send(input: string, temp = false) {
+    if (busy || !input.trim()) return
+    if (!live) {
+      show('Settings')
+      return
+    }
+    const user: Message = { role: 'user', text: input.trim() }
+    const messages: Message[] = [
+      { role: 'assistant', text: l.prompt },
+      ...current.turns,
+      ...(temp ? side : []),
+      user,
+    ]
+    const controller = new AbortController()
+    pending.current = controller
+    fail('')
+    wait(true)
+    if (temp) noteSet('')
+    else type('')
+    add(user, temp)
+    add({ role: 'assistant', text: '' }, temp)
+    try {
+      await stream(
+        { ...choice, messages: messages.slice(-16), topic: l.title, scratch: temp },
+        controller.signal,
+        (text) => {
+          const update = (rows: Message[]) =>
+            rows.map((m, i) => (i === rows.length - 1 ? { ...m, text: m.text + text } : m))
+          if (temp) sideSet(update)
+          else set((b) => ({ ...b, turns: update(b.turns) }))
+        },
+      )
+    } catch (e) {
+      if (!controller.signal.aborted) fail((e as Error).message)
+      if (temp) {
+        sideSet((s) => s.slice(0, -2))
+        noteSet(input)
+      } else {
+        set((b) => ({ ...b, turns: b.turns.slice(0, -2) }))
+        type(input)
+      }
+    } finally {
+      wait(false)
+      pending.current = null
+    }
+  }
+  function composer(temp = false) {
+    const text = temp ? note : draft
+    return (
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (busy) pending.current?.abort()
+          else void send(text, temp)
+        }}
+      >
+        <textarea
+          rows={1}
+          maxLength={16000}
+          value={text}
+          onChange={(e) => {
+            ;(temp ? noteSet : type)(e.target.value)
+            e.target.style.height = 'auto'
+            e.target.style.height = e.target.scrollHeight + 'px'
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!busy) void send(text, temp)
+            }
+          }}
+          aria-label={temp ? 'Scratch message' : 'Message tutor'}
+          placeholder={temp ? 'Ask a side question…' : 'Ask a question or try a first step…'}
+        />
+        <div className="row between">
+          <div className="row">
+            {!temp && (
+              <>
+                <button type="button" title="Notebook preview" onClick={() => show('Notebook')}>
+                  <NotebookPen />
+                </button>
+                <button
+                  type="button"
+                  title="Scratch chat (Ctrl+J)"
+                  onClick={() => openScratch(true)}
+                >
+                  <MessageSquareDashed />
+                </button>
+              </>
+            )}
+            <button type="button" className="model" onClick={() => show('Settings')}>
+              {live ? choice.model : 'Connect tutor'} <ChevronDown size={13} />
+            </button>
+          </div>
+          <button
+            aria-label={busy ? 'Stop' : 'Send'}
+            className="primary send"
+            disabled={!busy && !text.trim()}
+          >
+            {busy ? <Square size={14} /> : <ArrowUp />}
+          </button>
+        </div>
+      </form>
+    )
+  }
+  return (
+    <div className="shell">
+      {mobile && <div className="shade navShade" onClick={() => setMobile(false)} />}
+      <aside className={`${hidden ? 'hiddenNav' : ''} ${mobile ? 'mobile' : ''}`}>
+        <div className="brand row">
+          <Mark />
+          AstraStudy <span className="mono">MATH 110</span>
+        </div>
+        <nav>
+          <button
+            className={current.id === -1 ? 'selected' : ''}
+            disabled={busy}
+            onClick={() => navigate(-1)}
+          >
+            <BookOpen />
+            Today
+          </button>
+          {['In progress', 'Review due', 'Up next', 'History'].map((group, g) => (
+            <section key={group}>
+              <h4>{group}</h4>
+              {lessons.map((lesson, i) => {
+                const previous = history.findLast((b) => b.id === i)
+                const where =
+                  i === current.id
+                    ? 'In progress'
+                    : previous?.done
+                      ? 'History'
+                      : previous
+                        ? 'In progress'
+                        : lesson.group
+                return (
+                  where === group && (
+                    <button
+                      disabled={busy}
+                      className={i === current.id ? 'selected' : ''}
+                      key={i}
+                      onClick={() => navigate(i)}
+                    >
+                      <i className={'dot d' + g} />
+                      {lesson.title}
+                    </button>
+                  )
+                )
+              })}
+            </section>
+          ))}
+        </nav>
+        <div className="navBottom row between">
+          <button onClick={() => show('Parked questions')}>
+            <Bookmark />
+            Parked {parked.length || ''}
+          </button>
+          <button onClick={() => show('Settings')}>
+            <Settings2 />
+            Settings
+          </button>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header className="row">
+          <button
+            title="Toggle sidebar"
+            onClick={() =>
+              matchMedia('(max-width: 800px)').matches ? setMobile(true) : hide((v) => !v)
+            }
+          >
+            <PanelLeft />
+          </button>
+          Linear Algebra <ChevronRight size={13} />
+          <span>{l.title}</span>
+          <small className="mono">{live ? 'Tutor connected' : 'UI preview'}</small>
+        </header>
+        <main
+          ref={timeline}
+          onScroll={(e) => {
+            const t = e.currentTarget
+            pinned.current = t.scrollHeight - t.scrollTop - t.clientHeight < 44
+          }}
+        >
+          <div className="column">
+            {!history.length && (
+              <details className="summary">
+                <summary className="row">
+                  <Check className="green" />
+                  Gaussian elimination <span className="mono">18 min</span>
+                  <ChevronDown />
+                </summary>
+                <p>
+                  Sample session · Reduced a system independently. Check free variables on a fresh
+                  example.
+                </p>
+              </details>
+            )}
+            {history.map((b, i) => (
+              <details className="summary" key={i}>
+                <summary className="row">
+                  {b.done ? <Check /> : <CirclePause />}
+                  {(lessons[b.id] ?? general).title}
+                  <span className="mono">
+                    {b.done ? 'Finished' : 'Paused'} · {format(b.elapsed)}
+                  </span>
+                  <ChevronDown />
+                </summary>
+                <Lesson item={b} />
+              </details>
+            ))}
+            {!history.length && (
+              <div className="welcome">
+                <h1>Let’s pick up where you left off.</h1>
+                <p>Start with the geometry, then try finding the eigenvalues on paper.</p>
+              </div>
+            )}
+            <article className={l === general ? '' : 'focused'}>
+              {l !== general && (
+                <div className="row blockTitle">
+                  <strong>{l.title}</strong>
+                  <span className="timer mono">
+                    <Clock3 size={14} />
+                    {format(current.elapsed)} / {l.time}m
+                  </span>
+                </div>
+              )}
+              <Lesson item={current} />
+              {l === general ? (
+                <div className="row actions">
+                  <button disabled={busy} onClick={() => navigate(1)}>
+                    Try a review <ArrowRight />
+                  </button>
+                </div>
+              ) : (
+                <div className="row actions">
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (live) void send('Give me one small hint.')
+                      else add({ role: 'assistant', text: l.hint })
+                    }}
+                  >
+                    <Lightbulb />
+                    Hint
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => add({ role: 'assistant', text: l.review })}
+                  >
+                    Show explanation
+                  </button>
+                  <button className="finish" disabled={busy} onClick={() => navigate(-1, true)}>
+                    Finish <Check />
+                  </button>
+                </div>
+              )}
+            </article>
+          </div>
+        </main>
+        <footer>
+          <div className="column">
+            <div className="row between bar">
+              <span>{l === general ? 'Today' : `Practice · ${l.section}`}</span>
+              <button
+                onClick={() => {
+                  park([...parked, draft])
+                  type('')
+                  show('Parked questions')
+                }}
+                disabled={!draft.trim() || busy}
+              >
+                <Bookmark />
+                Park question
+              </button>
+            </div>
+            {error && <p role="alert">{error}</p>}
+            {composer()}
+          </div>
+        </footer>
+      </div>
+      {scratch && (
+        <div className="scratch">
+          <div className="row between">
+            <strong>Scratch chat</strong>
+            <button title="Minimize" onClick={() => openScratch(false)}>
+              <Minus />
+            </button>
+          </div>
+          <small>Temporary · {l.title}</small>
+          <div className="scratchbody">
+            <Turns messages={side} />
+            <div ref={sideEnd} />
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {composer(true)}
+          <div className="row between">
+            <button
+              disabled={busy}
+              onClick={() => {
+                noteSet('')
+                sideSet([])
+                openScratch(false)
+              }}
+            >
+              Discard
+            </button>
+            <button
+              disabled={busy || !side.length}
+              onClick={() => {
+                for (const m of side) add(m)
+                sideSet([])
+                openScratch(false)
+              }}
+            >
+              Bring back <ArrowRight />
+            </button>
+          </div>
+        </div>
+      )}
+      {panel && (
+        <>
+          <div className="shade" onClick={() => show(null)} />
+          <div className="drawer" role="dialog" aria-label={panel}>
+            <div className="row between">
+              <h2>{panel}</h2>
+              <button aria-label="Close" onClick={() => show(null)}>
+                <X />
+              </button>
+            </div>
+            {panel === 'Settings' &&
+              (status ? (
+                <Settings status={status} choice={choice} choose={choose} refresh={refresh} />
+              ) : (
+                <p>Waiting for local server…</p>
+              ))}
+            {panel === 'Notebook' && (
+              <>
+                <p>
+                  Preview a page from your device. It stays in this tab and isn’t sent to the tutor.
+                </p>
+                <label className="file">
+                  Choose page
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) view(URL.createObjectURL(f))
+                    }}
+                  />
+                </label>
+                {photo && <img className="page" alt="Notebook page" src={photo} />}
+              </>
+            )}
+            {panel === 'Parked questions' && (
+              <>
+                {!parked.length && (
+                  <p>
+                    Type a side question and select “Park question” to come back to it later in this
+                    tab.
+                  </p>
+                )}
+                {parked.map((q, i) => (
+                  <button
+                    className="parked"
+                    key={i}
+                    onClick={() => {
+                      type(draft ? draft + '\n' + q : q)
+                      park(parked.filter((_, j) => i !== j))
+                      show(null)
+                    }}
+                  >
+                    <RotateCcw />
+                    {q}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

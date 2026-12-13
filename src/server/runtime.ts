@@ -1,0 +1,69 @@
+import { createModels, type CredentialStore } from '@earendil-works/pi-ai'
+import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex'
+import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import { Agent } from '@earendil-works/pi-agent-core'
+import type { Chat } from '../shared/chat.ts'
+
+export function tutorModels(credentials: CredentialStore) {
+  const models = createModels({ credentials })
+  models.setProvider(openaiCodexProvider())
+  models.setProvider(openrouterProvider())
+  return models
+}
+
+const instructions = `You are Astra, a concise university math tutor. Explain purpose and object types before algebra. Use small numbers, examples and nonexamples. For practice, protect the student's first move. A requested hint gives just one useful cue. Diagnose the first concrete obstacle, teach missing prerequisites directly, and hand the next step back. When explicitly asked to teach or give a full solution, do so. Give specific feedback and accept valid alternative arguments. Never claim you've saved, graded or scheduled anything in the app. Use $...$ and $$...$$ for math.`
+
+export async function tutor(
+  models: ReturnType<typeof tutorModels>,
+  chat: Chat,
+  signal: AbortSignal,
+  emit: (text: string) => void,
+) {
+  const model = models.getModel(chat.provider, chat.model)
+  if (!model) throw Error('Unknown model')
+  const turns = chat.messages.slice(0, -1)
+  const agent = new Agent({
+    streamFn: models.streamSimple.bind(models),
+    initialState: {
+      model,
+      thinkingLevel: model.reasoning ? chat.effort : 'off',
+      systemPrompt:
+        instructions +
+        `\nTopic: ${chat.topic}. ${chat.scratch ? 'Temporary side discussion; answer only the immediate question.' : ''}`,
+      messages: turns.map(({ role, text }) =>
+        role === 'user'
+          ? { role, content: text, timestamp: Date.now() }
+          : {
+              role,
+              content: [{ type: 'text', text }],
+              timestamp: Date.now(),
+              provider: model.provider,
+              model: model.id,
+              api: model.api,
+              stopReason: 'stop',
+              usage: {
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 0,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+            },
+      ),
+    },
+  })
+  const abort = () => agent.abort()
+  signal.throwIfAborted()
+  signal.addEventListener('abort', abort, { once: true })
+  agent.subscribe((event) => {
+    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
+      emit(event.assistantMessageEvent.delta)
+  })
+  try {
+    await agent.prompt(chat.messages.at(-1)!.text)
+    if (agent.state.errorMessage) throw Error('Provider error')
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}

@@ -1,0 +1,140 @@
+import { useState } from 'react'
+import { api, type Status } from './api.ts'
+import { providers, type Choice, type Provider } from '../shared/chat.ts'
+
+export function Settings({
+  status,
+  choice,
+  choose,
+  refresh,
+}: {
+  status: Status
+  choice: Choice
+  choose: (c: Choice) => void
+  refresh: () => Promise<void>
+}) {
+  const [key, setKey] = useState('')
+  const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
+  const { catalog, login } = status
+  function pick(provider: Provider) {
+    choose({ ...choice, provider, model: catalog[provider].models[0] })
+  }
+  async function request(path: string, data: object = {}) {
+    const popup = path === 'login' ? window.open('about:blank', '_blank') : null
+    if (path === 'login' && !popup) {
+      setError('Allow popups to open ChatGPT sign-in.')
+      return
+    }
+    setWorking(true)
+    setError('')
+    try {
+      const response = await api(path, data)
+      if (popup) {
+        if (!response.url) throw Error()
+        popup.opener = null
+        popup.location.replace(response.url)
+        if (choice.provider !== 'openai-codex') pick('openai-codex')
+      }
+      if (path === 'key') {
+        setKey('')
+        if (choice.provider !== 'openrouter') pick('openrouter')
+      }
+      await refresh()
+    } catch {
+      popup?.close()
+      setError('Unable to update connection. Try again.')
+    } finally {
+      setWorking(false)
+    }
+  }
+  return (
+    <div className="settings">
+      <h3>Connections</h3>
+      {providers.map((p) => {
+        const item = catalog[p]
+        return (
+          <div className="connection" key={p}>
+            <strong>{p === 'openrouter' ? 'OpenRouter' : 'ChatGPT subscription'}</strong>
+            {item.connected ? (
+              <div className="row between">
+                <span className="green">
+                  Configured{item.environment ? ' via environment' : ''}
+                </span>
+                {!item.environment && (
+                  <button disabled={working} onClick={() => request('logout', { provider: p })}>
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            ) : p === 'openrouter' ? (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  request('key', { key })
+                }}
+              >
+                <input
+                  required
+                  aria-label="OpenRouter API key"
+                  autoComplete="off"
+                  type="password"
+                  placeholder="sk-or-…"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+                <button disabled={working || !key.trim()}>Save key</button>
+              </form>
+            ) : login === 'waiting' ? (
+              <div className="row">
+                Waiting for browser… <button onClick={() => request('cancel')}>Cancel</button>
+              </div>
+            ) : (
+              <button className="primary" disabled={working} onClick={() => request('login')}>
+                Sign in with ChatGPT
+              </button>
+            )}
+          </div>
+        )
+      })}
+      {login === 'failed' && (
+        <p role="alert">
+          Sign-in expired or failed. Check that localhost:1455 is available and try again.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <h3>Tutor</h3>
+      <label>
+        Provider
+        <select value={choice.provider} onChange={(e) => pick(e.target.value as Provider)}>
+          <option value="openai-codex">ChatGPT · Codex</option>
+          <option value="openrouter">OpenRouter</option>
+        </select>
+      </label>
+      <label>
+        Model
+        <select value={choice.model} onChange={(e) => choose({ ...choice, model: e.target.value })}>
+          {catalog[choice.provider].models.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Reasoning effort (when supported)
+        <select
+          value={choice.effort}
+          onChange={(e) => choose({ ...choice, effort: e.target.value as Choice['effort'] })}
+        >
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <p>
+        Uses your selected provider for typed messages once configured. Account limits apply.
+        Credentials stay on this computer. Chat history in this preview lasts until reload.
+      </p>
+    </div>
+  )
+}
