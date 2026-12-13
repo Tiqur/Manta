@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import type { FastifyInstance } from 'fastify'
@@ -626,6 +626,34 @@ export function registerRelay(
       return db
         .prepare('SELECT * FROM relay_receipts WHERE room=? AND deliveryId=?')
         .get(room, deliveryId)
+    },
+  )
+  app.delete<{ Params: { room: string; deliveryId: string } }>(
+    '/api/relay/receipts/:room/:deliveryId',
+    async (req, res) => {
+      const room = id(req.params.room),
+        deliveryId = id(req.params.deliveryId)
+      const receipt = db
+        .prepare('SELECT * FROM relay_receipts WHERE room=? AND deliveryId=?')
+        .get(room, deliveryId) as { state: string; fileId: string | null } | undefined
+      if (!receipt) return res.code(404).send({ error: 'Unknown receipt' })
+      if (receipt.state !== 'staged')
+        return res.code(409).send({ error: 'Only staged pages can be deleted' })
+      atomic(() => {
+        db.prepare('DELETE FROM relay_receipts WHERE room=? AND deliveryId=?').run(room, deliveryId)
+        if (receipt.fileId) {
+          db.prepare('DELETE FROM pages WHERE fileId=?').run(receipt.fileId)
+          db.prepare('DELETE FROM files WHERE id=?').run(receipt.fileId)
+        }
+      })
+      if (receipt.fileId) {
+        try {
+          rmSync(join(filesDir, receipt.fileId), { force: true })
+        } catch {}
+        for (const pages of pageQueue.values())
+          for (const [num, entry] of pages) if (entry.fileId === receipt.fileId) pages.delete(num)
+      }
+      return { ok: true }
     },
   )
   app.post('/api/relay/stop', async () => {

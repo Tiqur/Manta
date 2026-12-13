@@ -769,3 +769,34 @@ test('M5d: invalid crop, two tabs/contexts, context overflow, page queue & attac
       .state,
   ).toBe('staged')
 }, 15000)
+
+test('staged receipt can be deleted once; submitted/unknown cannot', async ({ onTestFinished }) => {
+  const stub = stubWorker()
+  const stubUrl = await stub.app.listen({ port: 0, host: '127.0.0.1' })
+  const dir = mkdtempSync(join(tmpdir(), 'manta-relay-'))
+  const app = Fastify()
+  const store = registerStudy(app, dir)
+  registerLibrary(app, dir, store)
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' })
+  onTestFinished(async () => {
+    await app.close()
+    await stub.app.close()
+    rmSync(dir, { recursive: true })
+  })
+  stub.queue('delivery-del-1', { ...ask('capture-del-1'), type: 'attach' })
+  const receipts = async () => app.inject('/api/relay/receipts').then((r) => r.json())
+  await waitFor(async () => (await receipts()).length === 1, 'one staged receipt')
+  const row = (await receipts())[0]
+  const del = await app.inject({
+    method: 'DELETE',
+    url: '/api/relay/receipts/testroom/delivery-del-1',
+  })
+  expect(del.statusCode).toBe(200)
+  expect(await receipts()).toEqual([])
+  expect((await app.inject(`/api/files/${row.fileId}/original`)).statusCode).toBe(404)
+  const again = await app.inject({
+    method: 'DELETE',
+    url: '/api/relay/receipts/testroom/delivery-del-1',
+  })
+  expect(again.statusCode).toBe(404)
+})

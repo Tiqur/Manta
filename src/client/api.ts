@@ -29,12 +29,13 @@ export async function stream(
   accepted?: (revision: number) => void,
   onVisual?: (spec: VisualSpec) => void,
   onTool?: (artifact: ToolArtifact) => void,
+  headers?: Record<string, string>,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-manta': '1' },
+      headers: { 'Content-Type': 'application/json', 'x-manta': '1', ...headers },
       body: JSON.stringify(request),
       signal,
     },

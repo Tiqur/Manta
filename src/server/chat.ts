@@ -28,7 +28,12 @@ export function buildContextChat(
   const reserve = Math.min(model.maxTokens ?? 4096, 8192)
   const imageTokens = imageCount * IMAGE_TOKEN_ESTIMATE
   let budget = Math.max(
-    contextWindow - reserve - 800 - estimate(start.problem) - estimate(submission.text) - imageTokens,
+    contextWindow -
+      reserve -
+      800 -
+      estimate(start.problem) -
+      estimate(submission.text) -
+      imageTokens,
     imageCount > 0 ? 0 : 400,
   )
   const kept: typeof start.history = []
@@ -81,12 +86,25 @@ export function registerChat(
     if (res.raw.destroyed) return
     const start = store.begin(s)
     if (start.existing) return start.existing
+    // Pages armed on this block ride this send once, unless the sender toggled
+    // them off for a text-only send (header x-manta-attachments: 0).
+    const wantsPages = s.intent === 'message' && req.headers['x-manta-attachments'] !== '0'
+    const vision =
+      Array.isArray((model as { input?: unknown }).input) &&
+      (model as { input: string[] }).input.includes('image')
+    const images = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : []
     const chat = buildContextChat(
       model as { contextWindow?: number; maxTokens?: number },
       start,
       s,
+      images.length,
     )
-    return stream(res, chat, { turnId: s.turnId, blockId: s.blockId, revision: start.revision })
+    return stream(
+      res,
+      chat,
+      { turnId: s.turnId, blockId: s.blockId, revision: start.revision },
+      images.length ? images : undefined,
+    )
   })
   for (const path of ['scratch', 'demo'])
     app.post('/api/' + path, async (req, res) => {
@@ -104,6 +122,7 @@ export function registerChat(
     res: FastifyReply,
     chat: Chat,
     accepted?: { turnId: string; blockId: string; revision: number },
+    images?: Parameters<typeof run>[7],
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -153,6 +172,7 @@ export function registerChat(
               },
             }
           : undefined,
+        images,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
       const turn = id ? store.finish(id, 'complete', answer, visuals, artifacts) : undefined

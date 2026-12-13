@@ -21,6 +21,8 @@ import {
   NotebookPen,
   Plus,
   Library,
+  Moon,
+  Sun,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import math from 'remark-math'
@@ -224,6 +226,15 @@ function App() {
   >(null)
   const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
   const [relayStatus, setRelayStatus] = useState<{ enabled: boolean; phase: string }>()
+  const includePagesRef = useRef(true)
+  const [includeArmed, setIncludeArmed] = useState(true)
+  const [theme, setTheme] = useState(() =>
+    localStorage.getItem('manta-theme') === 'light' ? 'light' : 'dark',
+  )
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('manta-theme', theme)
+  }, [theme])
   const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
   const loadReceipts = () =>
     void api('relay/receipts')
@@ -245,7 +256,7 @@ function App() {
   const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
   const [error, fail] = useState('')
-  const personal = usePersonal(draft, type, fail)
+  const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const retry = personal.retry
   const [busy, wait] = useState(false)
   const [scratch, openScratch] = useState(false)
@@ -629,43 +640,52 @@ function App() {
             </span>
           )}
           {!demo && (
-            <button
-              type="button"
-              title="Notebook relay connection — open Settings"
-              onClick={() => show('Settings')}
-              style={{
-                marginLeft: 'auto',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 12,
-              }}
-            >
-              <span
+            <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              >
+                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+              <button
+                type="button"
+                title="Notebook relay connection — open Settings"
+                onClick={() => show('Settings')}
                 style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background:
-                    relayStatus?.phase === 'polling'
-                      ? '#3fbf72'
-                      : relayStatus?.phase === 'conflict' || relayStatus?.phase === 'checking'
-                        ? '#e0b341'
-                        : relayStatus?.phase === 'error'
-                          ? '#e05a4e'
-                          : '#6b6b6b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
                 }}
-              />
-              {relayStatus?.phase === 'polling'
-                ? 'Relay on'
-                : relayStatus?.phase === 'conflict'
-                  ? 'Room busy'
-                  : relayStatus?.phase === 'checking'
-                    ? 'Relay…'
-                    : relayStatus?.phase === 'error'
-                      ? 'Relay error'
-                      : 'Relay off'}
-            </button>
+              >
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background:
+                      relayStatus?.phase === 'polling'
+                        ? '#3fbf72'
+                        : relayStatus?.phase === 'conflict' || relayStatus?.phase === 'checking'
+                          ? '#e0b341'
+                          : relayStatus?.phase === 'error'
+                            ? '#e05a4e'
+                            : '#6b6b6b',
+                  }}
+                />
+                {relayStatus?.phase === 'polling'
+                  ? 'Relay on'
+                  : relayStatus?.phase === 'conflict'
+                    ? 'Room busy'
+                    : relayStatus?.phase === 'checking'
+                      ? 'Relay…'
+                      : relayStatus?.phase === 'error'
+                        ? 'Relay error'
+                        : 'Relay off'}
+              </button>
+            </span>
           )}
         </header>
         <main
@@ -866,6 +886,20 @@ function App() {
                 style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
                 aria-label="Staged notebook pages"
               >
+                {personal.active &&
+                  stagedReceipts.some((r) => r.targetBlockId === personal.active!.id) && (
+                    <button
+                      type="button"
+                      title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
+                      onClick={() => {
+                        includePagesRef.current = !includePagesRef.current
+                        setIncludeArmed(includePagesRef.current)
+                      }}
+                      style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
+                    >
+                      Pages: {includeArmed ? 'on' : 'off'}
+                    </button>
+                  )}
                 {stagedReceipts.map((r) => {
                   let box: Bbox | null = null
                   try {
@@ -880,6 +914,37 @@ function App() {
                         flexShrink: 0,
                       }}
                     >
+                      <button
+                        type="button"
+                        title="Delete staged page"
+                        aria-label="Delete staged page"
+                        onClick={async (e) => {
+                          e.stopPropagation()
+                          try {
+                            await api(
+                              `relay/receipts/${r.room}/${r.deliveryId}`,
+                              undefined,
+                              'DELETE',
+                            )
+                            loadReceipts()
+                          } catch {
+                            fail('Could not delete that page.')
+                          }
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: 2,
+                          right: 2,
+                          zIndex: 1,
+                          fontSize: 11,
+                          lineHeight: 1,
+                          padding: '2px 5px',
+                          background: '#222',
+                          color: '#e6e6e6',
+                        }}
+                      >
+                        ×
+                      </button>
                       <button
                         type="button"
                         title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}

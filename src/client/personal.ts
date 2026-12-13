@@ -28,7 +28,12 @@ function isConflict(e: unknown) {
   const body = (e as { body?: { current?: unknown } })?.body
   return !!body?.current
 }
-export function usePersonal(draft: string, type: (s: string) => void, fail: (s: string) => void) {
+export function usePersonal(
+  draft: string,
+  type: (s: string) => void,
+  fail: (s: string) => void,
+  includePages: () => boolean = () => true,
+) {
   const [state, set] = useState<Snapshot>()
   const [preview, show] = useState<Message[]>([])
   const [stopper, stop] = useState<() => void>()
@@ -427,6 +432,7 @@ export function usePersonal(draft: string, type: (s: string) => void, fail: (s: 
         },
         (spec) => show((rows) => [...rows, { role: 'assistant', text: '', visual: spec }]),
         (artifact) => show((rows) => [...rows, { role: 'assistant', text: '', artifact }]),
+        includePages() ? { 'x-manta-attachments': '1' } : { 'x-manta-attachments': '0' },
       )
       if (!result) throw Error('Stream interrupted.')
       submittingRef.current = false

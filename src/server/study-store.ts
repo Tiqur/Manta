@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
@@ -453,5 +453,42 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return get(key)
     })
   }
-  return { get, replay, begin, beginRelay, lastModelForBlock, finish, db, fts }
+  function armedImages(
+    blockId: string,
+    turnId: string,
+  ): { type: 'image'; data: string; mimeType: string }[] {
+    const rows = db
+      .prepare(
+        `SELECT room,deliveryId,fileId FROM relay_receipts
+         WHERE state='staged' AND targetBlockId=? AND fileId IS NOT NULL
+         ORDER BY createdAt,rowid LIMIT 4`,
+      )
+      .all(blockId) as { room: string; deliveryId: string; fileId: string }[]
+    const images: { type: 'image'; data: string; mimeType: string }[] = []
+    for (const row of rows) {
+      let buf: Buffer
+      try {
+        buf = readFileSync(join(dir, 'files', row.fileId))
+      } catch {
+        continue
+      }
+      const mimeType =
+        buf[0] === 0x89 && buf[1] === 0x50
+          ? 'image/png'
+          : buf[0] === 0xff && buf[1] === 0xd8
+            ? 'image/jpeg'
+            : null
+      if (!mimeType || buf.length > 8_000_000) continue
+      const claimed = db
+        .prepare(
+          `UPDATE relay_receipts SET state='submitted',turnId=?,updatedAt=?
+           WHERE room=? AND deliveryId=? AND state='staged'`,
+        )
+        .run(turnId, clock(), row.room, row.deliveryId)
+      if (claimed.changes === 1)
+        images.push({ type: 'image', data: buf.toString('base64'), mimeType })
+    }
+    return images
+  }
+  return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts }
 }
