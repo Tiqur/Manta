@@ -2,7 +2,7 @@
 
 **Next: M3c, client recovery and acceptance.** Today loads active turns and saves drafts at submission. Add first-edit creation, autosave, switching, parking, conflict recovery and elapsed time. The reviewer already examined M3; its five recovery decisions are incorporated.
 
-Suggested coding effort: **L** inexpensive for precise local edits, **M** normal implementation, **H** strong reasoning for tricky decisions and correctness review. These are estimates, not automatic model switches or settings for the in-app tutor. Give a cheaper model a specific subtask and its tests. Escalate with a concrete failing example rather than redoing the whole feature.
+For M3c aim for **40+ implementation / 52+ independent review**. See [coding model guidance](#coding-model-guidance) for all remaining milestones. These recommendations apply to development, not the in-app tutor.
 
 | Work package | State | Evidence / next action |
 |---|---|---|
@@ -17,7 +17,37 @@ Suggested coding effort: **L** inexpensive for precise local edits, **M** normal
 | [M8–10 evidence](../learning.md) | Planned | Observations → one review policy → course coverage. |
 | [M11–13 outcomes](../learning.md) | Planned | Daily choice → exams → progress. |
 
-### Automatic context management · M4 and M8–11
+## Coding model guidance
+
+Use the owner's Artificial Analysis Intelligence Index snapshot as a rough guide. Scores refer to the specific model and effort combination. They are estimates of fit, not tested coding requirements. Give cheaper models bounded tasks and acceptance tests. Escalate concrete failures or risky decisions rather than repeating the entire implementation.
+
+| Tier | Index | Work | Comparable examples |
+|---|---:|---|---|
+| L · Low | 25–34 | Local edits, fixtures, prescribed tests | GPT-6 Luna Max (28), DeepSeek V4.1 Flash Max (32) |
+| M · Medium | 35–49 | Feature implementation and debugging | Muse Ember 1.1 Max (41), GPT-6.2 Sol Low (41), MiniMax M4 Max (47) |
+| H · Strong | 50–59 | Architecture, concurrency, correctness review | GPT-6.2 Sol Medium (52) or High (55), GPT-6.3 Astra Medium (57) |
+| X · Frontier | 60+ | Exceptional adversarial review or unresolved failures | GPT-6.3 Astra High (61) or Xhigh (62) |
+
+Use these targets for whole milestones. Individual L/M/H labels in the linked specs apply to narrower subtasks. Review targets apply when review is needed; no milestone routinely needs X.
+
+| Milestone | Implement | Design / review |
+|---|---:|---:|
+| M3c · Client recovery | 40+ | 52+ |
+| M3d · Interactive tool infrastructure | 40+ | 55+ |
+| M3e · Graphs | 35+ | 45+ |
+| M3f · Mathematical verification | 40+ | 55+ |
+| M4 · Library and retrieval | 40+ | 52+ |
+| M5 · Relay | 43+ | 55+ |
+| M6 · Notebook | 40+ | 52+ |
+| M7 · Scratch and detours | 35+ | 47+ |
+| M8 · Learning evidence | 43+ | 57+ |
+| M9 · Scheduler | 35+ | 52+ |
+| M10 · Coverage | 35+ | 47+ |
+| M11 · Daily planning | 40+ | 55+ |
+| M12 · Exams | 43+ | 57+ |
+| M13 · Progress | 35+ | 50+ |
+
+## Automatic context management · M4 and M8–11
 
 Keep one continuous study stream. Today the server includes the active problem, up to seven completed pairs and the current submission. Replace the fixed window progressively:
 
