@@ -69,6 +69,9 @@ export async function tutor(
           : '') +
         (toolKit
           ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.`
+          : '') +
+        (images?.length
+          ? "\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps. If part is unreadable, say which part."
           : ''),
       tools: [
         ...(onVisual

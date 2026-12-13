@@ -67,6 +67,11 @@ export function isValidBbox(value: unknown): boolean {
   const [left, top, right, bottom] = nums as [number, number, number, number]
   return left >= 0 && top >= 0 && right <= 1 && bottom <= 1 && right > left && bottom > top
 }
+function storedBbox(value: unknown): string | null {
+  if (!isValidBbox(value) || !value || typeof value !== 'object') return null
+  const b = value as Record<string, unknown>
+  return JSON.stringify({ left: b.left, top: b.top, right: b.right, bottom: b.bottom })
+}
 function supportsVision(model: unknown): model is ModelLike {
   if (!model || typeof model !== 'object') return false
   const input = (model as { input?: unknown }).input
@@ -267,8 +272,7 @@ export function registerRelay(
       } catch {}
       return
     }
-    const rawPrompt = typeof delivery.prompt === 'string' ? delivery.prompt.trim() : ''
-    const promptText = (rawPrompt || DEFAULT_PROMPT).slice(0, 16000)
+    const promptText = DEFAULT_PROMPT
     const turnId = `relay-${crypto.randomUUID()}`
     const started = store.beginRelay({
       turnId,
@@ -398,6 +402,7 @@ export function registerRelay(
       pageNum: Number.isSafeInteger(delivery.pageNum) ? (delivery.pageNum as number) : null,
       queuedMs: Number.isSafeInteger(delivery.queuedMs) ? (delivery.queuedMs as number) : null,
       attempt: Number.isSafeInteger(delivery.attempt) ? (delivery.attempt as number) : null,
+      bbox: storedBbox(delivery.bbox),
     }
     if (receiptFor(common.room, deliveryId, captureId)) {
       await ack(deliveryId)
@@ -410,8 +415,8 @@ export function registerRelay(
       atomic(() =>
         db
           .prepare(
-            `INSERT OR IGNORE INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
-             VALUES(?,?,?,?,NULL,'failed',NULL,?,?,?,?,?,?,?)`,
+            `INSERT OR IGNORE INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt,bbox)
+             VALUES(?,?,?,?,NULL,'failed',NULL,?,?,?,?,?,?,?,?)`,
           )
           .run(
             common.room,
@@ -425,6 +430,7 @@ export function registerRelay(
             common.attempt,
             now,
             now,
+            common.bbox,
           ),
       )
       await ack(deliveryId)
@@ -451,8 +457,8 @@ export function registerRelay(
       ).run(fileId, CAPTURE_COURSE, name, 'image', 'material', 'ready', hash, fileId, now)
       db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(fileId, 1, '')
       db.prepare(
-        `INSERT OR IGNORE INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,'staged',NULL,?,?,?,?,?,?,?)`,
+        `INSERT OR IGNORE INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt,bbox)
+         VALUES(?,?,?,?,?,'staged',NULL,?,?,?,?,?,?,?,?)`,
       ).run(
         common.room,
         common.deliveryId,
@@ -466,6 +472,7 @@ export function registerRelay(
         common.attempt,
         now,
         now,
+        common.bbox,
       )
     })
     state.lastDeliveryAt = now

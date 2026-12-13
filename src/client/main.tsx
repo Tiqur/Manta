@@ -111,26 +111,48 @@ type StagedReceipt = {
   targetBlockId: string | null
   noteName: string | null
   pageNum: number | null
+  bbox: string | null
 }
-function ReceiptThumb({ fileId }: { fileId: string }) {
-  const [url, setUrl] = useState('')
+type Bbox = { left: number; top: number; right: number; bottom: number }
+function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     let revoke = ''
     void fetch(`/api/files/${fileId}/original`, { headers: { 'x-manta': '1' } })
       .then(async (r) => {
         if (!r.ok) throw Error()
         revoke = URL.createObjectURL(await r.blob())
-        setUrl(revoke)
+        const img = new Image()
+        img.src = revoke
+        await img.decode()
+        const c = canvas.current
+        if (!c) return
+        const sx = bbox ? bbox.left * img.naturalWidth : 0
+        const sy = bbox ? bbox.top * img.naturalHeight : 0
+        const sw = bbox ? (bbox.right - bbox.left) * img.naturalWidth : img.naturalWidth
+        const sh = bbox ? (bbox.bottom - bbox.top) * img.naturalHeight : img.naturalHeight
+        c.width = Math.max(1, Math.round(sw))
+        c.height = Math.max(1, Math.round(sh))
+        c.getContext('2d')?.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height)
       })
       .catch(() => {})
     return () => {
       if (revoke) URL.revokeObjectURL(revoke)
     }
-  }, [fileId])
-  return url ? (
-    <img src={url} alt="" style={{ height: 36, borderRadius: 4 }} />
-  ) : (
-    <span style={{ height: 36, width: 28, background: '#2a2a2a', borderRadius: 4 }} />
+  }, [fileId, bbox?.left, bbox?.top, bbox?.right, bbox?.bottom])
+  return (
+    <canvas
+      ref={canvas}
+      aria-hidden
+      style={{
+        height: 52,
+        width: 'auto',
+        maxWidth: 120,
+        borderRadius: 6,
+        border: '1px solid #434343',
+        background: '#2a2a2a',
+      }}
+    />
   )
 }
 function Turns({
@@ -844,45 +866,63 @@ function App() {
                 style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
                 aria-label="Staged notebook pages"
               >
-                {stagedReceipts.map((r) => (
-                  <span
-                    key={r.room + r.deliveryId}
-                    className="row"
-                    style={{ alignItems: 'center', gap: 6 }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => r.fileId && openViewer(r.fileId, 1)}
-                      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                {stagedReceipts.map((r) => {
+                  let box: Bbox | null = null
+                  try {
+                    box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
+                  } catch {}
+                  return (
+                    <span
+                      key={`${r.room}:${r.deliveryId}`}
+                      style={{
+                        display: 'flex',
+                        position: 'relative',
+                        flexShrink: 0,
+                      }}
                     >
-                      {r.fileId && <ReceiptThumb fileId={r.fileId} />}
-                      {r.noteName ?? 'Notebook'} p.{r.pageNum ?? '?'} · {r.payloadType}
-                    </button>
-                    {personal.active ? (
-                      r.targetBlockId === personal.active.id ? (
-                        <small>attached here</small>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
-                                blockId: personal.active!.id,
-                              })
-                              loadReceipts()
-                            } catch {
-                              fail('Could not attach that page.')
-                            }
-                          }}
-                        >
-                          Attach here
-                        </button>
-                      )
-                    ) : (
-                      <small>no active session</small>
-                    )}
-                  </span>
-                ))}
+                      <button
+                        type="button"
+                        title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}
+                        onClick={() => r.fileId && openViewer(r.fileId, 1)}
+                        style={{ padding: 0, lineHeight: 0 }}
+                      >
+                        {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
+                      </button>
+                      <span style={{ position: 'absolute', right: 2, bottom: 2 }}>
+                        {personal.active ? (
+                          r.targetBlockId === personal.active.id ? (
+                            <span
+                              title="Associated with this session"
+                              aria-label="Associated with this session"
+                              style={{ color: '#3fbf72', background: '#222' }}
+                            >
+                              ✓
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              title="Associate page with this session"
+                              aria-label="Associate page with this session"
+                              style={{ fontSize: 12, padding: '1px 4px', background: '#222' }}
+                              onClick={async () => {
+                                try {
+                                  await api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
+                                    blockId: personal.active!.id,
+                                  })
+                                  loadReceipts()
+                                } catch {
+                                  fail('Could not attach that page.')
+                                }
+                              }}
+                            >
+                              +
+                            </button>
+                          )
+                        ) : null}
+                      </span>
+                    </span>
+                  )
+                })}
               </div>
             )}
             {composer()}

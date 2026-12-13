@@ -759,7 +759,7 @@ test('M5d: invalid crop, two tabs/contexts, context overflow, page queue & attac
   expect(seen[0].blockTopic).toBe('Tab B')
   // Problem and current prompt preserved; old overflowing history dropped; extra images bounded by context window (<= 2 total).
   expect(seen[0].messages[0]).toBe('Prob B')
-  expect(seen[0].messages.at(-1)).toBe('why?')
+  expect(seen[0].messages.at(-1)).toBe('Check my handwriting on this page.')
   expect(seen[0].messages.join('\n')).not.toContain('a0')
   expect(seen[0].imageCount).toBeGreaterThanOrEqual(1)
   expect(seen[0].imageCount).toBeLessThanOrEqual(2)

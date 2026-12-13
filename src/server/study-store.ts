@@ -70,7 +70,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5) {
+    if (
+      version === 1 ||
+      version === 2 ||
+      version === 3 ||
+      version === 4 ||
+      version === 5 ||
+      version === 6
+    ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
       )
@@ -86,6 +93,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         db.exec(
           'ALTER TABLE turns ADD COLUMN provider TEXT; ALTER TABLE turns ADD COLUMN model TEXT; ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5',
         )
+      if (version < 6)
+        db.exec('ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6')
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -105,7 +114,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3;
       ${RELAY_SQL}; PRAGMA user_version=4;
       ALTER TABLE turns ADD COLUMN provider TEXT; ALTER TABLE turns ADD COLUMN model TEXT;
-      ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5;`)
+      ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5;
+      ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6;`)
     makeFts(db)
   })
   function makeFts(handle: typeof db) {
@@ -389,15 +399,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.prepare(
         `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
          SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,'message','pending',?,?,? FROM turns WHERE blockId=?`,
-      ).run(
-        id(args.turnId),
-        b.id,
-        text(args.text),
-        now,
-        args.provider,
-        args.model,
-        b.id,
-      )
+      ).run(id(args.turnId), b.id, text(args.text), now, args.provider, args.model, b.id)
       // Preserve blocks.draft untouched: never silently send or wipe unsent typed drafts.
       db.prepare('UPDATE blocks SET revision=revision+1,updatedAt=? WHERE id=?').run(now, b.id)
       db.prepare(
