@@ -30,6 +30,7 @@ app.addHook('onRequest', async (req, res) => {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
+  const chat = registerChat(app, store, models, tutor, lib)
   registerRelay(
     app,
     dir,
@@ -41,8 +42,15 @@ app.addHook('onRequest', async (req, res) => {
           room: process.env.MANTA_RELAY_ROOM || 'default',
         }
       : undefined,
+    fetch,
+    {
+      models,
+      run: tutor,
+      lib,
+      modelOverride: process.env.MANTA_RELAY_MODEL,
+      track: chat.track,
+    },
   )
-  registerChat(app, store, models, tutor, lib)
 }
 app.register(serveStatic, { root: resolve('dist') })
 let login: AbortController | undefined

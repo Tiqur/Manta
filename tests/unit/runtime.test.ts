@@ -1,9 +1,10 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
 import { test, expect } from 'vitest'
 import { credentialStore } from '../../src/server/storage.ts'
-import { tutorModels } from '../../src/server/runtime.ts'
+import { tutor, tutorModels } from '../../src/server/runtime.ts'
 import { isChat } from '../../src/shared/chat.ts'
 
 test('credential updates serialize, persist, and never enumerate secrets', async () => {
@@ -42,4 +43,86 @@ test('reject forged system turns and bound provider requests', () => {
     }),
   ).toBe(false)
   expect(isChat({ ...request, messages: Array(17).fill(request.messages[0]) })).toBe(false)
+})
+
+test('tutor attaches image content parts only to the single prompted turn', async () => {
+  const seenContexts: unknown[] = []
+  const fakeModel = {
+    id: 'vision-test',
+    name: 'Vision Test',
+    api: 'openai-responses',
+    provider: 'openrouter',
+    baseUrl: 'https://example.invalid',
+    reasoning: false,
+    input: ['text', 'image'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 32000,
+    maxTokens: 4096,
+  }
+  const models = {
+    getModel: () => fakeModel,
+    streamSimple: (_model: unknown, context: { messages: unknown[] }) => {
+      seenContexts.push(context.messages)
+      const stream = createAssistantMessageEventStream()
+      const msg = {
+        role: 'assistant' as const,
+        content: [{ type: 'text' as const, text: 'Looks good.' }],
+        api: fakeModel.api,
+        provider: fakeModel.provider,
+        model: fakeModel.id,
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop' as const,
+        timestamp: Date.now(),
+      }
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: msg })
+        stream.push({ type: 'text_delta', contentIndex: 0, delta: 'Looks good.', partial: msg })
+        stream.push({ type: 'done', reason: 'stop', message: msg })
+        stream.end(msg)
+      })
+      return stream
+    },
+  } as unknown as ReturnType<typeof tutorModels>
+
+  let out = ''
+  await tutor(
+    models,
+    {
+      provider: 'openrouter',
+      model: 'vision-test',
+      effort: 'low',
+      topic: 'Algebra',
+      scratch: false,
+      messages: [
+        { role: 'user', text: 'prior question' },
+        { role: 'assistant', text: 'prior answer' },
+        { role: 'user', text: 'check my work' },
+      ],
+    },
+    new AbortController().signal,
+    (t) => {
+      out += t
+    },
+    () => {},
+    undefined,
+    undefined,
+    [{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }],
+  )
+  expect(out).toBe('Looks good.')
+  const msgs = seenContexts[0] as { role: string; content: unknown }[]
+  const lastUser = msgs.filter((m) => m.role === 'user').at(-1)!
+  expect(lastUser.content).toEqual([
+    { type: 'text', text: 'check my work' },
+    { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+  ])
+  // Earlier user turn remains text-only.
+  const firstUser = msgs.find((m) => m.role === 'user')!
+  expect(firstUser.content).toBe('prior question')
 })

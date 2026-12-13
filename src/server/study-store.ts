@@ -70,7 +70,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1 || version === 2 || version === 3 || version === 4) {
+    if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
       )
@@ -82,6 +82,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         makeFts(db)
       }
       if (version < 4) db.exec(`${RELAY_SQL}; PRAGMA user_version=4`)
+      if (version < 5)
+        db.exec(
+          'ALTER TABLE turns ADD COLUMN provider TEXT; ALTER TABLE turns ADD COLUMN model TEXT; ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5',
+        )
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -99,7 +103,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       createdAt INTEGER NOT NULL,restoredAt INTEGER,restoredBlockId TEXT REFERENCES blocks(id)) STRICT;
       PRAGMA user_version=1; ALTER TABLE turns ADD COLUMN visuals TEXT; PRAGMA user_version=2;
       ALTER TABLE turns ADD COLUMN artifacts TEXT; ${LIBRARY_SQL}; PRAGMA user_version=3;
-      ${RELAY_SQL}; PRAGMA user_version=4;`)
+      ${RELAY_SQL}; PRAGMA user_version=4;
+      ALTER TABLE turns ADD COLUMN provider TEXT; ALTER TABLE turns ADD COLUMN model TEXT;
+      ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5;`)
     makeFts(db)
   })
   function makeFts(handle: typeof db) {
@@ -121,7 +127,18 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
   function turnOut(row: Record<string, unknown>): Turn {
-    const { visuals, artifacts, ...rest } = row as Turn & { visuals?: unknown; artifacts?: unknown }
+    const {
+      visuals,
+      artifacts,
+      provider: _provider,
+      model: _model,
+      ...rest
+    } = row as Turn & {
+      visuals?: unknown
+      artifacts?: unknown
+      provider?: unknown
+      model?: unknown
+    }
     const parsedVisuals = parseVisuals(visuals)
     const parsedArtifacts = parseArtifacts(artifacts)
     return {
@@ -317,9 +334,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       idle()
       const now = clock()
       db.prepare(
-        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt)
-      SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',? FROM turns WHERE blockId=?`,
-      ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.blockId)
+        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
+      SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
+      ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' ? '' : b.draft,
         now,
@@ -338,6 +355,74 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         revision: s.revision + 1,
       }
     })
+  }
+  function beginRelay(args: {
+    turnId: string
+    blockId: string
+    text: string
+    provider: string
+    model: string
+    room: string
+    deliveryId: string
+  }) {
+    return atomic(() => {
+      const receipt = db
+        .prepare('SELECT state,turnId FROM relay_receipts WHERE room=? AND deliveryId=?')
+        .get(args.room, args.deliveryId) as { state: string; turnId: string | null } | undefined
+      if (!receipt || receipt.state !== 'staged' || receipt.turnId) return null
+      const b = db
+        .prepare('SELECT id,title,mode,problem,status,revision FROM blocks WHERE id=?')
+        .get(id(args.blockId)) as
+        | {
+            id: string
+            title: string
+            mode: string
+            problem: string
+            status: string
+            revision: number
+          }
+        | undefined
+      if (!b || b.status !== 'active') return null
+      if (b.mode !== 'learn' && b.mode !== 'practice') return null
+      if (db.prepare("SELECT 1 FROM turns WHERE status='pending' LIMIT 1").get()) return null
+      const now = clock()
+      db.prepare(
+        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
+         SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,'message','pending',?,?,? FROM turns WHERE blockId=?`,
+      ).run(
+        id(args.turnId),
+        b.id,
+        text(args.text),
+        now,
+        args.provider,
+        args.model,
+        b.id,
+      )
+      // Preserve blocks.draft untouched: never silently send or wipe unsent typed drafts.
+      db.prepare('UPDATE blocks SET revision=revision+1,updatedAt=? WHERE id=?').run(now, b.id)
+      db.prepare(
+        "UPDATE relay_receipts SET state='submitted',targetBlockId=?,turnId=?,updatedAt=? WHERE room=? AND deliveryId=?",
+      ).run(b.id, args.turnId, now, args.room, args.deliveryId)
+      const history = db
+        .prepare(
+          "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
+        )
+        .all(b.id)
+        .reverse()
+      return {
+        history,
+        topic: String(b.title),
+        problem: String(b.problem),
+        revision: Number(b.revision) + 1,
+      }
+    })
+  }
+  function lastModelForBlock(blockId: string) {
+    return db
+      .prepare(
+        'SELECT provider,model FROM turns WHERE blockId=? AND provider IS NOT NULL AND model IS NOT NULL ORDER BY ordinal DESC LIMIT 1',
+      )
+      .get(id(blockId)) as { provider: string; model: string } | undefined
   }
   function finish(
     key: string,
@@ -366,5 +451,5 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return get(key)
     })
   }
-  return { get, replay, begin, finish, db, fts }
+  return { get, replay, begin, beginRelay, lastModelForBlock, finish, db, fts }
 }

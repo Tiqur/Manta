@@ -1,14 +1,48 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { ImageContent } from '@earendil-works/pi-ai'
 import type { FastifyInstance } from 'fastify'
+import {
+  isVisualSpec,
+  providers,
+  type Effort,
+  type Provider,
+  type ToolArtifact,
+  type VisualSpec,
+} from '../shared/chat.ts'
+import { buildContextChat, IMAGE_TOKEN_ESTIMATE } from './chat.ts'
+import type { registerLibrary } from './library.ts'
+import type { tutor, tutorModels } from './runtime.ts'
 import type { registerStudy } from './study-store.ts'
 
 type Store = ReturnType<typeof registerStudy>
+type Library = ReturnType<typeof registerLibrary>
+type Models = ReturnType<typeof tutorModels>
+
 export type RelayConfig = { url: string; room: string; token: string }
+export type RelaySubmitDeps = {
+  models: Models
+  run: typeof tutor
+  lib?: Library
+  modelOverride?: string
+  effort?: Effort
+  track?: (turnId: string, controller: AbortController | null) => void
+}
+
 const RECEIVER_ID = 'manta-receiver-v1'
 const CAPTURE_ID = /^[a-z0-9-]{12,64}$/
 const CAPTURE_COURSE = 'notebook-captures'
+const STALE_MS = 15_000
+const MAX_CONTEXT_PAGES = 6
+const DEFAULT_PROMPT = 'Check my handwriting on this page.'
+
+type ModelLike = {
+  id: string
+  input?: unknown
+  contextWindow?: number
+  maxTokens?: number
+}
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -18,11 +52,25 @@ function id(value: unknown) {
     fail(400, 'Invalid ID')
   return value
 }
-function imageKind(buf: Buffer): 'image' | null {
+function imageMime(buf: Buffer): 'image/png' | 'image/jpeg' | null {
   if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
-    return 'image'
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image'
+    return 'image/png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
   return null
+}
+export function isValidBbox(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (typeof value !== 'object' || Array.isArray(value)) return false
+  const b = value as Record<string, unknown>
+  const nums = [b.left, b.top, b.right, b.bottom]
+  if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) return false
+  const [left, top, right, bottom] = nums as [number, number, number, number]
+  return left >= 0 && top >= 0 && right <= 1 && bottom <= 1 && right > left && bottom > top
+}
+function supportsVision(model: unknown): model is ModelLike {
+  if (!model || typeof model !== 'object') return false
+  const input = (model as { input?: unknown }).input
+  return Array.isArray(input) && input.includes('image')
 }
 
 export function registerRelay(
@@ -31,6 +79,7 @@ export function registerRelay(
   store: Store,
   config?: RelayConfig,
   fetchFn: typeof fetch = fetch,
+  submit?: RelaySubmitDeps,
 ) {
   const db = store.db
   const filesDir = join(dir, 'files')
@@ -65,12 +114,23 @@ export function registerRelay(
 
   const state = {
     phase: (config ? 'checking' : 'disabled') as
-      'disabled' | 'checking' | 'polling' | 'conflict' | 'error' | 'stopped',
+      | 'disabled'
+      | 'checking'
+      | 'polling'
+      | 'conflict'
+      | 'error'
+      | 'stopped',
     lastError: undefined as string | undefined,
     lastDeliveryAt: undefined as number | undefined,
   }
   let running = false
+  let closing = false
   let aborter: AbortController | undefined
+  const inFlight = new Set<AbortController>()
+  const pageQueue = new Map<
+    string,
+    Map<number, { fileId: string; mimeType: 'image/png' | 'image/jpeg'; updatedAt: number }>
+  >()
   const base = config?.url.replace(/\/$/, '')
   const roomParam = () => `room=${encodeURIComponent(config!.room)}`
   const receiverParam = () => `receiver=${RECEIVER_ID}`
@@ -108,6 +168,219 @@ export function registerRelay(
     }
     return false
   }
+
+  async function selectVisionModel(
+    blockId: string,
+  ): Promise<{ provider: Provider; model: string; modelObj: ModelLike } | null> {
+    if (!submit) return null
+    const { models, modelOverride } = submit
+    // 1. Block's most recent turn model, if it exists, is connected, and supports image input.
+    const recent = store.lastModelForBlock(blockId)
+    if (recent && providers.includes(recent.provider as Provider)) {
+      const provider = recent.provider as Provider
+      const m = models.getModel(provider, recent.model)
+      if (supportsVision(m) && (await models.checkAuth(provider)))
+        return { provider, model: recent.model, modelObj: m }
+    }
+    // 2. Explicit env override MANTA_RELAY_MODEL=provider/model (split on first '/').
+    if (modelOverride && modelOverride.trim()) {
+      const trimmed = modelOverride.trim()
+      const slash = trimmed.indexOf('/')
+      if (slash <= 0 || slash === trimmed.length - 1) return null
+      const provider = trimmed.slice(0, slash) as Provider
+      const modelId = trimmed.slice(slash + 1)
+      if (!providers.includes(provider)) return null
+      const m = models.getModel(provider, modelId)
+      if (supportsVision(m) && (await models.checkAuth(provider)))
+        return { provider, model: modelId, modelObj: m }
+      return null
+    }
+    // If the block already had a turn on a non-vision or disconnected model and no override is set,
+    // do not silently switch providers; stage for manual association instead.
+    if (recent) return null
+    // 3. First connected provider's first model that supports image input.
+    for (const provider of providers) {
+      if (!(await models.checkAuth(provider))) continue
+      const candidate = models.getModels(provider).find((m) => supportsVision(m))
+      if (candidate && supportsVision(candidate))
+        return { provider, model: candidate.id, modelObj: candidate }
+    }
+    return null
+  }
+
+  function resolveTarget(delivery: Record<string, unknown>) {
+    const activeBlocks = db
+      .prepare("SELECT id,title,mode,problem,status,revision FROM blocks WHERE status='active'")
+      .all() as {
+      id: string
+      title: string
+      mode: string
+      problem: string
+      status: string
+      revision: number
+    }[]
+    const requested =
+      typeof delivery.targetBlockId === 'string' && /^[\w-]+$/.test(delivery.targetBlockId)
+        ? delivery.targetBlockId
+        : null
+    if (requested) {
+      const match = activeBlocks.find((b) => b.id === requested)
+      return match ?? null
+    }
+    return activeBlocks.length === 1 ? activeBlocks[0] : null
+  }
+
+  async function maybeAutoSubmit(
+    delivery: Record<string, unknown>,
+    common: {
+      room: string
+      deliveryId: string
+      payloadType: 'ask' | 'attach' | 'page'
+      pageKey: string | null
+      pageNum: number | null
+      queuedMs: number | null
+      attempt: number | null
+    },
+    b64: string,
+    mimeType: 'image/png' | 'image/jpeg',
+  ) {
+    if (!submit) return
+    // Rule 1: only 'ask' (lasso) auto-submits; 'attach' and 'page' never submit.
+    if (common.payloadType !== 'ask') return
+    // Rule 2: fresh first delivery only (attempt === 1, queuedMs <= 15s, not dryRun).
+    if (common.attempt !== 1) return
+    if (common.queuedMs === null || common.queuedMs < 0 || common.queuedMs > STALE_MS) return
+    if (delivery.dryRun === true) return
+    // Validate optional lasso crop box; invalid crop preserves full original as staged only.
+    if (!isValidBbox(delivery.bbox)) return
+    // Rule 3: exactly one unambiguous active target block.
+    const target = resolveTarget(delivery)
+    if (!target) return
+    // Rule 6 (M12 exam guard): exams are not built yet; skip tutoring during any exam sitting.
+    if (target.mode === 'exam') return
+    // Rule 4: busy block (or any pending turn) => stage only.
+    if (db.prepare("SELECT 1 FROM turns WHERE status='pending' LIMIT 1").get()) return
+    // Rule 5: vision-capable authenticated model must be available server-side.
+    const chosen = await selectVisionModel(target.id)
+    if (!chosen) {
+      // Record unambiguous target block on the staged receipt when no vision model is available.
+      try {
+        db.prepare(
+          'UPDATE relay_receipts SET targetBlockId=?,updatedAt=? WHERE room=? AND deliveryId=? AND state=?',
+        ).run(target.id, Date.now(), common.room, common.deliveryId, 'staged')
+      } catch {}
+      return
+    }
+    const rawPrompt = typeof delivery.prompt === 'string' ? delivery.prompt.trim() : ''
+    const promptText = (rawPrompt || DEFAULT_PROMPT).slice(0, 16000)
+    const turnId = `relay-${crypto.randomUUID()}`
+    const started = store.beginRelay({
+      turnId,
+      blockId: target.id,
+      text: promptText,
+      provider: chosen.provider,
+      model: chosen.model,
+      room: common.room,
+      deliveryId: common.deliveryId,
+    })
+    if (!started) return
+
+    // Gather up to 6 other edited pages from the SAME notebook (never cross notebooks),
+    // bounded by the model's context budget.
+    const images: ImageContent[] = [{ type: 'image', data: b64, mimeType }]
+    if (common.pageKey) {
+      const queued = pageQueue.get(common.pageKey)
+      if (queued && queued.size > 0) {
+        const estimate = (t: string) => Math.ceil(t.length / 4)
+        const contextWindow = chosen.modelObj.contextWindow ?? 32000
+        const reserve = Math.min(chosen.modelObj.maxTokens ?? 4096, 8192)
+        const availableForExtras =
+          contextWindow -
+          reserve -
+          800 -
+          estimate(started.problem) -
+          estimate(promptText) -
+          IMAGE_TOKEN_ESTIMATE
+        const maxExtra = Math.min(
+          MAX_CONTEXT_PAGES,
+          Math.max(0, Math.floor(availableForExtras / IMAGE_TOKEN_ESTIMATE)),
+        )
+        const candidates = [...queued.entries()]
+          .filter(([num]) => num !== common.pageNum)
+          .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+          .slice(0, maxExtra)
+          .sort((a, b) => a[0] - b[0])
+        for (const [, entry] of candidates) {
+          try {
+            const extraB64 = readFileSync(join(filesDir, entry.fileId)).toString('base64')
+            images.push({ type: 'image', data: extraB64, mimeType: entry.mimeType })
+          } catch {}
+        }
+        pageQueue.delete(common.pageKey)
+      }
+    }
+
+    const chat = buildContextChat(
+      chosen.modelObj,
+      started,
+      {
+        provider: chosen.provider,
+        model: chosen.model,
+        effort: submit.effort ?? 'medium',
+        text: promptText,
+      },
+      images.length,
+    )
+
+    const controller = new AbortController()
+    inFlight.add(controller)
+    submit.track?.(turnId, controller)
+    void (async () => {
+      let answer = ''
+      const visuals: VisualSpec[] = []
+      const artifacts: ToolArtifact[] = []
+      try {
+        await submit.run(
+          submit.models,
+          chat,
+          controller.signal,
+          (text) => {
+            answer += text
+          },
+          () => {},
+          (spec) => {
+            if (isVisualSpec(spec) && visuals.length < 4) visuals.push(spec)
+          },
+          submit.lib
+            ? {
+                searchFiles: submit.lib.searchFiles,
+                readPages: submit.lib.readPages,
+                coursesNote: submit.lib.courseNote(),
+                onArtifact: (artifact: ToolArtifact) => {
+                  if (artifacts.length < 8) artifacts.push(artifact)
+                },
+              }
+            : undefined,
+          images,
+        )
+        if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
+        if (!closing) store.finish(turnId, 'complete', answer, visuals, artifacts)
+      } catch {
+        if (!closing) {
+          try {
+            store.finish(turnId, 'interrupted')
+            db.prepare(
+              "UPDATE relay_receipts SET state='staged',updatedAt=? WHERE room=? AND deliveryId=?",
+            ).run(Date.now(), common.room, common.deliveryId)
+          } catch {}
+        }
+      } finally {
+        inFlight.delete(controller)
+        submit.track?.(turnId, null)
+      }
+    })()
+  }
+
   async function process(delivery: Record<string, unknown>) {
     const deliveryId = typeof delivery.deliveryId === 'string' ? delivery.deliveryId : ''
     const type = delivery.type === 'attach' || delivery.type === 'page' ? delivery.type : 'ask'
@@ -123,7 +396,7 @@ export function registerRelay(
       room: config!.room,
       deliveryId,
       captureId,
-      payloadType: type,
+      payloadType: type as 'ask' | 'attach' | 'page',
       noteName: typeof delivery.noteName === 'string' ? delivery.noteName.slice(0, 300) : null,
       pageKey: typeof delivery.pageKey === 'string' ? delivery.pageKey.slice(0, 80) : null,
       pageNum: Number.isSafeInteger(delivery.pageNum) ? (delivery.pageNum as number) : null,
@@ -136,7 +409,8 @@ export function registerRelay(
     }
     const b64 = typeof delivery.pagePngBase64 === 'string' ? delivery.pagePngBase64 : ''
     const buf = b64 ? Buffer.from(b64, 'base64') : Buffer.alloc(0)
-    if (!b64 || b64.length > 16_000_000 || !imageKind(buf)) {
+    const mimeType = b64 && b64.length <= 16_000_000 ? imageMime(buf) : null
+    if (!mimeType) {
       atomic(() =>
         db
           .prepare(
@@ -199,7 +473,16 @@ export function registerRelay(
       )
     })
     state.lastDeliveryAt = now
+    if (type === 'page' && common.pageKey && common.pageNum !== null) {
+      let pages = pageQueue.get(common.pageKey)
+      if (!pages) {
+        pages = new Map()
+        pageQueue.set(common.pageKey, pages)
+      }
+      pages.set(common.pageNum, { fileId, mimeType, updatedAt: now })
+    }
     await ack(deliveryId)
+    await maybeAutoSubmit(delivery, common, b64, mimeType)
   }
   async function claim(): Promise<boolean> {
     const res = await relayFetch(`/claim?${roomParam()}&${receiverParam()}`, { method: 'POST' })
@@ -294,8 +577,10 @@ export function registerRelay(
     if (config) state.phase = 'stopped'
   }
   app.addHook('onClose', async () => {
+    closing = true
     running = false
     aborter?.abort()
+    for (const c of inFlight) c.abort()
   })
   app.get('/api/relay/status', async () => {
     const counts = db

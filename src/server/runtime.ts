@@ -1,4 +1,4 @@
-import { createModels, type CredentialStore } from '@earendil-works/pi-ai'
+import { createModels, type CredentialStore, type ImageContent } from '@earendil-works/pi-ai'
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex'
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core'
@@ -43,6 +43,7 @@ export async function tutor(
   summary: (text: string) => void,
   onVisual?: (spec: VisualSpec) => void,
   toolKit?: TutorToolKit,
+  images?: ImageContent[],
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -267,7 +268,7 @@ export async function tutor(
       emit(event.assistantMessageEvent.delta)
   })
   try {
-    await agent.prompt(chat.messages.at(-1)!.text)
+    await agent.prompt(chat.messages.at(-1)!.text, images?.length ? images : undefined)
     signal.throwIfAborted()
     const last = agent.state.messages.at(-1)
     if (agent.state.errorMessage || last?.role !== 'assistant' || last.stopReason !== 'stop')

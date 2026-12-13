@@ -1,11 +1,59 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import { isSubmission, isChat, isVisualSpec, type Chat, type VisualSpec } from '../shared/chat.ts'
+import {
+  isSubmission,
+  isChat,
+  isVisualSpec,
+  type Chat,
+  type Effort,
+  type Provider,
+  type VisualSpec,
+} from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 import type { tutor, tutorModels } from './runtime.ts'
 import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
 
 type Library = ReturnType<typeof registerLibrary>
+
+export const IMAGE_TOKEN_ESTIMATE = 1000
+
+export function buildContextChat(
+  model: { contextWindow?: number; maxTokens?: number },
+  start: { topic: string; problem: string; history: Record<string, unknown>[] },
+  submission: { provider: Provider; model: string; effort: Effort; text: string },
+  imageCount = 0,
+): Chat {
+  const estimate = (t: string) => Math.ceil(t.length / 4)
+  const contextWindow = model.contextWindow ?? 32000
+  const reserve = Math.min(model.maxTokens ?? 4096, 8192)
+  const imageTokens = imageCount * IMAGE_TOKEN_ESTIMATE
+  let budget = Math.max(
+    contextWindow - reserve - 800 - estimate(start.problem) - estimate(submission.text) - imageTokens,
+    imageCount > 0 ? 0 : 400,
+  )
+  const kept: typeof start.history = []
+  for (const pair of [...start.history].reverse()) {
+    const cost = estimate(String(pair.userText)) + estimate(String(pair.tutorText ?? ''))
+    if (cost > budget && (kept.length || imageCount > 0)) break
+    kept.unshift(pair)
+    budget -= cost
+  }
+  return {
+    provider: submission.provider,
+    model: submission.model,
+    effort: submission.effort,
+    topic: start.topic,
+    scratch: false,
+    messages: [
+      ...(start.problem ? [{ role: 'assistant' as const, text: start.problem }] : []),
+      ...kept.flatMap((t) => [
+        { role: 'user' as const, text: String(t.userText) },
+        { role: 'assistant' as const, text: String(t.tutorText) },
+      ]),
+      { role: 'user', text: submission.text },
+    ],
+  }
+}
 
 export function registerChat(
   app: FastifyInstance,
@@ -33,32 +81,11 @@ export function registerChat(
     if (res.raw.destroyed) return
     const start = store.begin(s)
     if (start.existing) return start.existing
-    const estimate = (t: string) => Math.ceil(t.length / 4)
-    const contextWindow = (model as { contextWindow?: number }).contextWindow ?? 32000
-    const reserve = Math.min((model as { maxTokens?: number }).maxTokens ?? 4096, 8192)
-    let budget = Math.max(contextWindow - reserve - 800 - estimate(s.text), 400)
-    const kept: typeof start.history = []
-    for (const pair of [...start.history].reverse()) {
-      const cost = estimate(String(pair.userText)) + estimate(String(pair.tutorText ?? ''))
-      if (cost > budget && kept.length) break
-      kept.unshift(pair)
-      budget -= cost
-    }
-    const chat: Chat = {
-      provider: s.provider,
-      model: s.model,
-      effort: s.effort,
-      topic: start.topic,
-      scratch: false,
-      messages: [
-        ...(start.problem ? [{ role: 'assistant' as const, text: start.problem }] : []),
-        ...kept.flatMap((t) => [
-          { role: 'user' as const, text: String(t.userText) },
-          { role: 'assistant' as const, text: String(t.tutorText) },
-        ]),
-        { role: 'user', text: s.text },
-      ],
-    }
+    const chat = buildContextChat(
+      model as { contextWindow?: number; maxTokens?: number },
+      start,
+      s,
+    )
     return stream(res, chat, { turnId: s.turnId, blockId: s.blockId, revision: start.revision })
   })
   for (const path of ['scratch', 'demo'])
@@ -141,5 +168,11 @@ export function registerChat(
       res.raw.off('close', disconnect)
       res.raw.end()
     }
+  }
+  return {
+    track(turnId: string, controller: AbortController | null) {
+      if (controller) running.set(turnId, controller)
+      else running.delete(turnId)
+    },
   }
 }
