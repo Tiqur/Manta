@@ -6,7 +6,7 @@ export type Catalog = Record<
   Provider,
   { connected: boolean; models: string[]; environment: boolean }
 >
-export type Message = { role: 'user' | 'assistant'; text: string }
+export type Message = { role: 'user' | 'assistant'; text: string; summary?: string }
 export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
 
 export function isChat(value: unknown): value is Chat {

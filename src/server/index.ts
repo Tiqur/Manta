@@ -99,7 +99,13 @@ app.post('/api/chat', async (req, res) => {
   res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
   const send = (data: object) => res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
   try {
-    await tutor(models, chat, controller.signal, (text) => send({ text }))
+    await tutor(
+      models,
+      chat,
+      controller.signal,
+      (text) => send({ text }),
+      (summary) => send({ summary }),
+    )
     send({ done: true })
   } catch {
     send({ error: 'Tutor request failed. Check your account, selected model, or usage limits.' })

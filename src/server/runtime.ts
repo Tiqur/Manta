@@ -18,11 +18,20 @@ export async function tutor(
   chat: Chat,
   signal: AbortSignal,
   emit: (text: string) => void,
+  summary: (text: string) => void,
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
   const turns = chat.messages.slice(0, -1)
   const agent = new Agent({
+    onProviderStreamEvent(raw) {
+      const event = raw as { type?: string; delta?: unknown } | null
+      if (
+        event?.type === 'response.reasoning_summary_text.delta' &&
+        typeof event.delta === 'string'
+      )
+        summary(event.delta)
+    },
     streamFn: models.streamSimple.bind(models),
     initialState: {
       model,

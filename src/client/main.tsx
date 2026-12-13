@@ -71,7 +71,23 @@ function Turns({ messages }: { messages: Message[] }) {
         {m.text}
       </div>
     ) : (
-      <Prose key={i} text={m.text} />
+      <div key={i}>
+        {m.summary ? (
+          <details className="reason">
+            <summary className={!m.text ? 'thinking' : ''}>
+              {m.text ? 'Reasoning summary' : 'Thinking'}
+            </summary>
+            <Prose text={m.summary} />
+          </details>
+        ) : (
+          !m.text && (
+            <span className="thinking" role="status">
+              Thinking
+            </span>
+          )
+        )}
+        {m.text && <Prose text={m.text} />}
+      </div>
     ),
   )
 }
@@ -100,7 +116,9 @@ function App() {
   )
   const [mobile, setMobile] = useState(false)
   const [hidden, hide] = useState(false)
-  const [panel, show] = useState<'Settings' | 'Notebook' | 'Parked questions' | null>(null)
+  const [panel, show] = useState<
+    'Settings' | 'Notebook' | 'Parked questions' | 'Linear Algebra' | null
+  >(null)
   const settings = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (panel === 'Settings') settings.current?.showModal()
@@ -233,11 +251,18 @@ function App() {
     add({ role: 'assistant', text: '' }, temp)
     try {
       await stream(
-        { ...choice, messages: messages.slice(-16), topic: l.title, scratch: temp },
+        {
+          ...choice,
+          messages: messages.slice(-16).map(({ role, text }) => ({ role, text })),
+          topic: l.title,
+          scratch: temp,
+        },
         controller.signal,
-        (text) => {
+        (text, field) => {
           const update = (rows: Message[]) =>
-            rows.map((m, i) => (i === rows.length - 1 ? { ...m, text: m.text + text } : m))
+            rows.map((m, i) =>
+              i === rows.length - 1 ? { ...m, [field]: (m[field] ?? '') + text } : m,
+            )
           if (temp) sideSet(update)
           else set((b) => ({ ...b, turns: update(b.turns) }))
         },
@@ -319,7 +344,7 @@ function App() {
       <aside className={`${hidden ? 'hiddenNav' : ''} ${mobile ? 'mobile' : ''}`}>
         <div className="brand row">
           <img src="/manta.svg" width="32" height="32" alt="" />
-          Manta <span className="mono">MATH 110</span>
+          Manta
         </div>
         <nav>
           <button
@@ -384,9 +409,11 @@ function App() {
           >
             <PanelLeft />
           </button>
-          Linear Algebra <ChevronRight size={13} />
+          <button className="course" onClick={() => show('Linear Algebra')}>
+            Linear Algebra
+          </button>
+          <ChevronRight size={13} />
           <span>{l.title}</span>
-          <small className="mono">{live ? 'Tutor connected' : 'UI preview'}</small>
         </header>
         <main
           ref={timeline}
@@ -552,6 +579,26 @@ function App() {
                   <X />
                 </button>
               </div>
+              {panel === 'Linear Algebra' && (
+                <>
+                  <p>Practice topics · sample course</p>
+                  {lessons.map((lesson, id) => (
+                    <button
+                      className="topic"
+                      key={id}
+                      disabled={busy}
+                      aria-current={current.id === id ? 'page' : undefined}
+                      onClick={() => {
+                        navigate(id)
+                        show(null)
+                      }}
+                    >
+                      <span>{lesson.section}</span>
+                      {lesson.title}
+                    </button>
+                  ))}
+                </>
+              )}
               {panel === 'Notebook' && (
                 <>
                   <p>

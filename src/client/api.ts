@@ -10,7 +10,11 @@ export async function api(path: string, body?: object) {
   return res.json()
 }
 export type Status = { catalog: Catalog; login: 'idle' | 'waiting' | 'failed' }
-export async function stream(request: Chat, signal: AbortSignal, append: (text: string) => void) {
+export async function stream(
+  request: Chat,
+  signal: AbortSignal,
+  append: (text: string, field: 'text' | 'summary') => void,
+) {
   const res = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-manta': '1' },
@@ -32,7 +36,8 @@ export async function stream(request: Chat, signal: AbortSignal, append: (text: 
       const event = JSON.parse(part.slice(6))
       if (event.error) throw Error(event.error)
       if (event.done) return
-      if (event.text) append(event.text)
+      if (event.text) append(event.text, 'text')
+      if (event.summary) append(event.summary, 'summary')
     }
   }
 }
