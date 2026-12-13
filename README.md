@@ -1,4 +1,4 @@
-# AstraStudy
+# Manta
 
 Personal math tutor, designed around one question: after help today, can I make that move on my own in a different problem next week?
 
@@ -27,4 +27,4 @@ Check the model before sending. Connected requests (including Hint and Scratch) 
 ./scripts/study run test:e2e  # Playwright, isolated server on 4398; build first
 ```
 
-For Playwright set `ASTRA_BROWSER` to a Chromium-family executable, or use Brave in `~/.nix-profile/bin` or Playwright's installed Chromium. See [testing](docs/testing.md), [the roadmap](docs/milestones/README.md) and [agent handoff](AGENTS.md). No Google plugin required.
+For Playwright set `MANTA_BROWSER` to a Chromium-family executable, or use Brave in `~/.nix-profile/bin` or Playwright's installed Chromium. See [testing](docs/testing.md), [the roadmap](docs/milestones/README.md) and [agent handoff](AGENTS.md).

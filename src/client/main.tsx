@@ -23,8 +23,7 @@ import {
 import Markdown from 'react-markdown'
 import math from 'remark-math'
 import katex from 'rehype-katex'
-import '@fontsource-variable/inter'
-import '@fontsource-variable/newsreader'
+import '@fontsource-variable/source-sans-3'
 import '@fontsource-variable/jetbrains-mono'
 import 'katex/dist/katex.min.css'
 import './style.css'
@@ -34,17 +33,6 @@ import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
 import type { Message, Choice } from '../shared/chat.ts'
 
-function Mark() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-        {Array.from({ length: 6 }, (_, i) => (
-          <path key={i} transform={`rotate(${i * 30} 16 16)`} d={i % 2 ? 'M16 5v22' : 'M16 2v28'} />
-        ))}
-      </g>
-    </svg>
-  )
-}
 function Prose({ text }: { text: string }) {
   return (
     <div className="prose">
@@ -113,6 +101,10 @@ function App() {
   const [mobile, setMobile] = useState(false)
   const [hidden, hide] = useState(false)
   const [panel, show] = useState<'Settings' | 'Notebook' | 'Parked questions' | null>(null)
+  const settings = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    if (panel === 'Settings') settings.current?.showModal()
+  }, [panel])
   const [history, save] = useState<Block[]>([])
   const [current, set] = useState(block(0))
   const [draft, type] = useState('')
@@ -171,6 +163,7 @@ function App() {
   }, [photo])
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (settings.current?.open) return
       if (e.key === 'Escape') {
         show(null)
         setMobile(false)
@@ -308,9 +301,6 @@ function App() {
                 </button>
               </>
             )}
-            <button type="button" className="model" onClick={() => show('Settings')}>
-              {live ? choice.model : 'Connect tutor'} <ChevronDown size={13} />
-            </button>
           </div>
           <button
             aria-label={busy ? 'Stop' : 'Send'}
@@ -328,8 +318,8 @@ function App() {
       {mobile && <div className="shade navShade" onClick={() => setMobile(false)} />}
       <aside className={`${hidden ? 'hiddenNav' : ''} ${mobile ? 'mobile' : ''}`}>
         <div className="brand row">
-          <Mark />
-          AstraStudy <span className="mono">MATH 110</span>
+          <img src="/manta.svg" width="32" height="32" alt="" />
+          Manta <span className="mono">MATH 110</span>
         </div>
         <nav>
           <button
@@ -538,67 +528,87 @@ function App() {
           </div>
         </div>
       )}
-      {panel && (
-        <>
-          <div className="shade" onClick={() => show(null)} />
-          <div className="drawer" role="dialog" aria-label={panel}>
+      {panel === 'Settings' ? (
+        <dialog
+          ref={settings}
+          aria-labelledby="settings-title"
+          onClose={() => show(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) settings.current?.close()
+          }}
+        >
+          <div className="modal-content">
             <div className="row between">
-              <h2>{panel}</h2>
-              <button aria-label="Close" onClick={() => show(null)}>
+              <h2 id="settings-title">Settings</h2>
+              <button aria-label="Close settings" onClick={() => settings.current?.close()}>
                 <X />
               </button>
             </div>
-            {panel === 'Settings' &&
-              (status ? (
-                <Settings status={status} choice={choice} choose={choose} refresh={refresh} />
-              ) : (
-                <p>Waiting for local server…</p>
-              ))}
-            {panel === 'Notebook' && (
-              <>
-                <p>
-                  Preview a page from your device. It stays in this tab and isn’t sent to the tutor.
-                </p>
-                <label className="file">
-                  Choose page
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (f) view(URL.createObjectURL(f))
-                    }}
-                  />
-                </label>
-                {photo && <img className="page" alt="Notebook page" src={photo} />}
-              </>
-            )}
-            {panel === 'Parked questions' && (
-              <>
-                {!parked.length && (
-                  <p>
-                    Type a side question and select “Park question” to come back to it later in this
-                    tab.
-                  </p>
-                )}
-                {parked.map((q, i) => (
-                  <button
-                    className="parked"
-                    key={i}
-                    onClick={() => {
-                      type(draft ? draft + '\n' + q : q)
-                      park(parked.filter((_, j) => i !== j))
-                      show(null)
-                    }}
-                  >
-                    <RotateCcw />
-                    {q}
-                  </button>
-                ))}
-              </>
+            {status ? (
+              <Settings status={status} choice={choice} choose={choose} refresh={refresh} />
+            ) : (
+              <p>Waiting for local server…</p>
             )}
           </div>
-        </>
+        </dialog>
+      ) : (
+        panel && (
+          <>
+            <div className="shade" onClick={() => show(null)} />
+            <div className="drawer" role="dialog" aria-label={panel}>
+              <div className="row between">
+                <h2>{panel}</h2>
+                <button aria-label="Close" onClick={() => show(null)}>
+                  <X />
+                </button>
+              </div>
+              {panel === 'Notebook' && (
+                <>
+                  <p>
+                    Preview a page from your device. It stays in this tab and isn’t sent to the
+                    tutor.
+                  </p>
+                  <label className="file">
+                    Choose page
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) view(URL.createObjectURL(f))
+                      }}
+                    />
+                  </label>
+                  {photo && <img className="page" alt="Notebook page" src={photo} />}
+                </>
+              )}
+              {panel === 'Parked questions' && (
+                <>
+                  {!parked.length && (
+                    <p>
+                      Type a side question and select “Park question” to come back to it later in
+                      this tab.
+                    </p>
+                  )}
+                  {parked.map((q, i) => (
+                    <button
+                      className="parked"
+                      key={i}
+                      onClick={() => {
+                        type(draft ? draft + '\n' + q : q)
+                        park(parked.filter((_, j) => i !== j))
+                        show(null)
+                      }}
+                    >
+                      <RotateCcw />
+                      {q}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </>
+        )
       )}
     </div>
   )

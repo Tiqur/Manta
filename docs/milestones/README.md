@@ -7,7 +7,7 @@ Suggested coding effort: **L** inexpensive for precise local edits, **M** normal
 | Work package | State | Evidence / next action |
 |---|---|---|
 | [M0 foundation](workspace.md) | Running | Nix Node 24, locked npm project, build and isolated tests. Verify first run on clean machine when needed. |
-| [M1 stream](workspace.md) | UI preview | Real navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review pending. |
+| [M1 stream](workspace.md) | UI preview | Manta monochrome pass, model controls in Settings modal. Navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review ongoing. |
 | [M2 tutor](workspace.md) | Wired | Pi subscription sign-in and router key path. Login initiation/cancel and mocked SSE tested; both live account completions unverified. |
 | [M3 persistence](workspace.md) | Designed | Replace tab-only state with a saved workspace. Handoff covers first use, hints, atomic parking, stop races and heartbeat. |
 | [M4 library](workspace.md) | Planned | Managed files, citations and first real tools. |

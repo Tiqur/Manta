@@ -6,7 +6,7 @@ export function Geometry() {
   const x = Math.cos(rad),
     y = Math.sin(rad)
   const id = useId()
-  const colors = ['#e7a78b', '#94c8b0']
+  const colors = ['#e6e6e6', '#88bbed']
   return (
     <div className="geometry">
       <svg
@@ -32,7 +32,7 @@ export function Geometry() {
         {Array.from({ length: 7 }, (_, i) => (
           <path
             key={i}
-            stroke={i === 3 ? '#55514a' : '#34332f'}
+            stroke={i === 3 ? '#585858' : '#303030'}
             d={`M${(i - 3) * 32} -100 v200 M-117 ${(i - 3) * 32} h234`}
           />
         ))}

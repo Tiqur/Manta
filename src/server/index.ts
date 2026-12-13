@@ -6,8 +6,8 @@ import { credentialStore } from './storage.ts'
 import { tutor, tutorModels } from './runtime.ts'
 
 process.umask(0o077)
-const port = Number(process.env.ASTRA_PORT ?? 4317)
-const credentials = credentialStore(process.env.ASTRA_DATA || 'data')
+const port = Number(process.env.MANTA_PORT ?? 4317)
+const credentials = credentialStore(process.env.MANTA_DATA || 'data')
 const models = tutorModels(credentials)
 const app = Fastify({ bodyLimit: 1_000_000 })
 app.addHook('onRequest', async (req, res) => {
@@ -19,7 +19,7 @@ app.addHook('onRequest', async (req, res) => {
     return res.code(403).send()
   if (req.url.startsWith('/api/')) {
     res.header('Cache-Control', 'no-store')
-    if (req.headers['x-astra'] !== '1') return res.code(403).send()
+    if (req.headers['x-manta'] !== '1') return res.code(403).send()
   }
 })
 app.register(serveStatic, { root: resolve('dist') })
@@ -107,4 +107,4 @@ app.post('/api/chat', async (req, res) => {
     res.raw.end()
   }
 })
-console.log('AstraStudy:', await app.listen({ host: '127.0.0.1', port }))
+console.log('Manta:', await app.listen({ host: '127.0.0.1', port }))

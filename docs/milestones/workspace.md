@@ -23,7 +23,7 @@ L = low, M = medium, H = strong. Use H at the decision boundary, hand the bounde
 
 ### M3a · M implement, H review: store and APIs
 
-Add `src/server/study-store.ts` beside `storage.ts`, which stays credential-only. Use `ASTRA_DATA` (default `data`); version `study.sqlite` with `PRAGMA user_version`. Create tables in one migration. Suggested minimal v1 (text IDs from `crypto.randomUUID()`, timestamps UTC ms):
+Add `src/server/study-store.ts` beside `storage.ts`, which stays credential-only. Use `MANTA_DATA` (default `data`); version `study.sqlite` with `PRAGMA user_version`. Create tables in one migration. Suggested minimal v1 (text IDs from `crypto.randomUUID()`, timestamps UTC ms):
 
 ```text
 blocks(id PK, title, mode, problem, status, draft, elapsedMs, activeSince nullable,

@@ -12,15 +12,15 @@ export default defineConfig({
   use: {
     baseURL,
     launchOptions: {
-      executablePath: process.env.ASTRA_BROWSER || (existsSync(brave) ? brave : undefined),
+      executablePath: process.env.MANTA_BROWSER || (existsSync(brave) ? brave : undefined),
     },
   },
   webServer: {
     url: baseURL,
     command: 'node src/server/index.ts',
     env: {
-      ASTRA_PORT: '4398',
-      ASTRA_DATA: mkdtempSync(join(tmpdir(), 'astra-browser-')),
+      MANTA_PORT: '4398',
+      MANTA_DATA: mkdtempSync(join(tmpdir(), 'manta-browser-')),
       OPENROUTER_API_KEY: '',
     },
   },

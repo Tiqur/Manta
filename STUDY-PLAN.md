@@ -1,4 +1,4 @@
-# AstraStudy — personal study plan & website flow
+# Manta — personal study plan & website flow
 
 **The question this site should answer:** Given the time I have today, what should I practice so I can solve unfamiliar problems on my own when the clock is running?
 
@@ -6,7 +6,7 @@ The profile points to a gap between supported study and independent exam perform
 
 ## 1. One study stream
 
-Use the [Axiom prototype](./Axiom%20%E2%80%94%20Unified%20Stream%20Math%20Tutor.html) and its [design rationale](./math-study-tutor-architecture.md) as the interaction reference. Keep the warm charcoal canvas, quiet sidebar, narrow reading column, one composer, terracotta focus rail, ochre detours and expandable two-line summaries. A session is a piece of work with a stopping point. A skill can outlive many sessions.
+Use the [Axiom prototype](./Axiom%20%E2%80%94%20Unified%20Stream%20Math%20Tutor.html) for the stream layout and [Manta design](docs/design.md) for appearance. Keep the quiet sidebar, narrow reading column, one composer, focus rail, detours and expandable two-line summaries. A session is a piece of work with a stopping point. A skill can outlive many sessions.
 
 ### Opening the site
 

@@ -7,7 +7,7 @@ import { tutorModels } from '../../src/server/runtime.ts'
 import { isChat } from '../../src/shared/chat.ts'
 
 test('credential updates serialize, persist, and never enumerate secrets', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'astra-test-'))
+  const dir = mkdtempSync(join(tmpdir(), 'manta-test-'))
   const store = credentialStore(dir)
   await Promise.all([
     store.modify('openrouter', async () => ({ type: 'api_key', key: 'fixture' })),

@@ -69,7 +69,7 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
 })
 
 test('auth endpoint does not return keys and rejects cross-origin writes', async ({ request }) => {
-  const headers = { 'x-astra': '1' }
+  const headers = { 'x-manta': '1' }
   const forbidden = await request.post('/api/key', {
     headers: { ...headers, origin: 'https://other.example' },
     data: { key: 'invalid' },
@@ -83,7 +83,7 @@ test('auth endpoint does not return keys and rejects cross-origin writes', async
 test('Pi can begin and cancel ChatGPT browser login without a provider request', async ({
   request,
 }) => {
-  const headers = { 'x-astra': '1' }
+  const headers = { 'x-manta': '1' }
   const start = await request.post('/api/login', { headers, data: {} })
   try {
     const url = new URL((await start.json()).url)

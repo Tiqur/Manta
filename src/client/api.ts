@@ -3,7 +3,7 @@ import type { Chat, Catalog } from '../shared/chat.ts'
 export async function api(path: string, body?: object) {
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { 'x-astra': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'x-manta': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: JSON.stringify(body),
   })
   if (!res.ok) throw Error(`Request failed (${res.status})`)
@@ -13,7 +13,7 @@ export type Status = { catalog: Catalog; login: 'idle' | 'waiting' | 'failed' }
 export async function stream(request: Chat, signal: AbortSignal, append: (text: string) => void) {
   const res = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-astra': '1' },
+    headers: { 'Content-Type': 'application/json', 'x-manta': '1' },
     body: JSON.stringify(request),
     signal,
   })

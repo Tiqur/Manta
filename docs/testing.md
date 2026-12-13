@@ -1,6 +1,6 @@
 # Verification
 
-Use the [README commands](../README.md). `scripts/study run build` checks TypeScript and writes `dist/`. Browser tests serve that directory on a separate port with temporary `ASTRA_DATA`; rebuild after changes. Never aim tests at the owner's profile or relay. Unit and browser tests use offline fixtures. The ChatGPT test initiates the local callback listener and cancels without following the authorization URL. It does not sign in. Avoid competing for port 1455 during an active login.
+Use the [README commands](../README.md). `scripts/study run build` checks TypeScript and writes `dist/`. Browser tests serve that directory on a separate port with temporary `MANTA_DATA`; rebuild after changes. Never aim tests at the owner's profile or relay. Unit and browser tests use offline fixtures. The ChatGPT test initiates the local callback listener and cancels without following the authorization URL. It does not sign in. Avoid competing for port 1455 during an active login.
 
 | Risk | How to check |
 |---|---|
