@@ -17,6 +17,14 @@ Suggested coding effort: **L** inexpensive for precise local edits, **M** normal
 | [M8–10 evidence](../learning.md) | Planned | Observations → one review policy → course coverage. |
 | [M11–13 outcomes](../learning.md) | Planned | Daily choice → exams → progress. |
 
+### Automatic context management · M4 and M8–11
+
+Keep one continuous study stream. Today the server includes the active problem, up to seven completed pairs and the current submission. Replace the fixed window progressively:
+
+- **M4:** budget context for the selected model, reserving room for its reply. Preserve the problem, permitted aids and current submission. Fit recent turns, source-linked summaries and relevant earlier discussions into the remaining space. Keep originals available for lookup. Exclude private Scratch, unsent drafts and materials forbidden by the study mode.
+- **M8–11:** use recorded attempts, due checks and unfinished checkpoints to select relevant history for tutoring and planning. Summaries never establish credit.
+- **Acceptance:** after a long session and a switch to a smaller model, recover a requested proof technique from weeks ago with a link to the original. Verify the prompt fits and a fresh independent attempt receives no worked solution.
+
 **Candidates for existing milestones:**
 
 - **M2 · Usage and cost dashboard:** compare requests, tokens, latency and estimated cost by provider and model. Distinguish subscription usage from metered charges; show missing figures as unknown.
