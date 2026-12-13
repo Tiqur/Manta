@@ -17,6 +17,12 @@ Suggested coding effort: **L** inexpensive for precise local edits, **M** normal
 | [M8–10 evidence](../learning.md) | Planned | Observations → one review policy → course coverage. |
 | [M11–13 outcomes](../learning.md) | Planned | Daily choice → exams → progress. |
 
+**Candidates for existing milestones:**
+
+- **M2 · Usage and cost dashboard:** compare requests, tokens, latency and estimated cost by provider and model. Distinguish subscription usage from metered charges; show missing figures as unknown.
+- **M3d · Structured tool validation:** validate tool arguments and results against versioned schemas on the server. Test malformed results and keep the tutor's readable explanation available.
+- **M4 · Portable study data:** export study history and original files together. Verify restoration in a fresh installation, including citations. Exclude credentials and temporary Scratch content.
+
 **Ideas only:** [sandboxed Python or JavaScript, custom UI and advanced visuals](interactive-math.md#deferred-ideas). These are outside the implementation queue.
 
 For a new piece of work, read the associated section, [decisions](../architecture.md), and any relevant [design](../design.md) or [tests](../testing.md). Update only affected rows after verification.
