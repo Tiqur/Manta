@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test('preview, math, sidebar navigation and finish preserve the prior block', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?demo')
   await expect(page.locator('article .katex').first()).toBeVisible()
   await page.getByRole('slider').fill('45')
   await expect(page.getByText('θ = 45°')).toBeVisible()
@@ -17,7 +17,7 @@ test('preview, math, sidebar navigation and finish preserve the prior block', as
 
 test('small screen: drawer, switching lessons and draft parking', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 })
-  await page.goto('/')
+  await page.goto('/?demo')
   await page.getByTitle('Toggle sidebar').click()
   await page.getByRole('button', { name: 'Determinants & cofactors' }).click()
   await expect(page.locator('article')).toContainText('second row')
@@ -32,7 +32,7 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
   page,
 }) => {
   const calls: { scratch: boolean; messages: { text: string }[] }[] = []
-  await page.route('**/api/chat', async (route) => {
+  await page.route(/\/api\/(scratch|demo)$/, async (route) => {
     const body = route.request().postDataJSON()
     calls.push(body)
     await route.fulfill({
@@ -40,7 +40,7 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
       body: 'data: {"text":"First "}\n\ndata: {"text":"step"}\n\ndata: {"done":true}\n\n',
     })
   })
-  await page.goto('/')
+  await page.goto('/?demo')
   await page.getByText('Settings').click()
   await page.getByLabel('OpenRouter API key').fill('fixture-not-real')
   await page.getByText('Save key').click()

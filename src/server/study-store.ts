@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import type { Submission, Turn } from '../shared/chat.ts'
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -45,7 +46,10 @@ export function registerStudy(app: FastifyInstance, dir: string) {
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
   atomic(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
-    if (version === 1) return
+    if (version === 1) {
+      db.exec("UPDATE turns SET status='interrupted' WHERE status='pending'")
+      return
+    }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
     db.exec(`CREATE TABLE blocks(
       id TEXT PRIMARY KEY,title TEXT NOT NULL,mode TEXT NOT NULL,problem TEXT NOT NULL,
@@ -95,6 +99,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
     return current
   }
   function pauseActive() {
+    idle()
     db.prepare(
       "UPDATE blocks SET status='paused',revision=revision+1,updatedAt=? WHERE status='active'",
     ).run(Date.now())
@@ -140,6 +145,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
         fail(400, 'Invalid action')
       const current = writable(key, b.revision, action === 'resume')
       if (!current) return reply.code(409).send({ current: block(key) })
+      idle()
       const draft =
         b.draft === undefined && action !== 'edit' ? String(current.draft) : text(b.draft)
       if (action === 'resume') pauseActive()
@@ -161,6 +167,7 @@ export function registerStudy(app: FastifyInstance, dir: string) {
     }
     const current = writable(owner, b.revision)
     if (!current) return null
+    idle()
     const draft = String(current.draft)
     let next = ''
     if (restoring) {
@@ -200,4 +207,72 @@ export function registerStudy(app: FastifyInstance, dir: string) {
       reply.code(409).send({ current: block(id(b.blockId)) })
     )
   })
+  function idle() {
+    if (db.prepare("SELECT 1 FROM turns WHERE status='pending' LIMIT 1").get())
+      fail(409, 'Turn in progress')
+  }
+  function find(key: string) {
+    return db.prepare('SELECT * FROM turns WHERE id=?').get(id(key)) as Turn | undefined
+  }
+  function get(key: string) {
+    return find(key) ?? fail(404, 'Unknown turn')
+  }
+  function replay(s: Submission) {
+    const existing = find(s.turnId)
+    if (
+      existing &&
+      (existing.blockId !== s.blockId ||
+        existing.userText !== s.text ||
+        existing.intent !== s.intent)
+    )
+      fail(409, 'Different submission')
+    return existing
+  }
+  function begin(s: Submission) {
+    return atomic(() => {
+      const existing = replay(s)
+      if (existing) return { existing }
+      const b = writable(id(s.blockId), s.revision)
+      if (!b || (s.intent === 'message' && b.draft !== s.text)) fail(409, 'Stale submission')
+      if (b.mode !== 'learn' && b.mode !== 'practice') fail(400, 'Unknown mode')
+      idle()
+      const now = Date.now()
+      db.prepare(
+        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt)
+      SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',? FROM turns WHERE blockId=?`,
+      ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.blockId)
+      db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
+        s.intent === 'message' ? '' : b.draft,
+        now,
+        s.blockId,
+      )
+      const history = db
+        .prepare(
+          "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 7",
+        )
+        .all(s.blockId)
+        .reverse()
+      return {
+        history,
+        topic: String(b.title),
+        problem: String(b.problem),
+        revision: s.revision + 1,
+      }
+    })
+  }
+  function finish(
+    key: string,
+    status: 'complete' | 'stopped' | 'interrupted',
+    answer: string | null = null,
+  ) {
+    return atomic(() => {
+      db.prepare("UPDATE turns SET status=?,tutorText=? WHERE id=? AND status='pending'").run(
+        status,
+        answer,
+        id(key),
+      )
+      return get(key)
+    })
+  }
+  return { get, replay, begin, finish }
 }

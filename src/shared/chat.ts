@@ -8,6 +8,37 @@ export type Catalog = Record<
 >
 export type Message = { role: 'user' | 'assistant'; text: string; summary?: string }
 export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
+export type Submission = Choice & {
+  blockId: string
+  turnId: string
+  revision: number
+  text: string
+  intent: 'message' | 'hint'
+}
+export type Turn = {
+  id: string
+  blockId: string
+  userText: string
+  tutorText: string | null
+  intent: Submission['intent']
+  status: 'pending' | 'complete' | 'stopped' | 'interrupted'
+}
+export function isSubmission(value: unknown): value is Submission {
+  const v = value as Submission
+  return (
+    !!v &&
+    Object.keys(v).length === 8 &&
+    providers.includes(v.provider) &&
+    typeof v.model === 'string' &&
+    ['low', 'medium', 'high'].includes(v.effort) &&
+    Number.isSafeInteger(v.revision) &&
+    (v.intent === 'hint' || v.intent === 'message') &&
+    typeof v.text === 'string' &&
+    !!v.text.trim() &&
+    typeof v.blockId === 'string' &&
+    typeof v.turnId === 'string'
+  )
+}
 
 export function isChat(value: unknown): value is Chat {
   const v = value as Chat

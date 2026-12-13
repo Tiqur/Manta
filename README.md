@@ -10,7 +10,9 @@ Personal math tutor, designed around one question: after help today, can I make 
 
 Open [127.0.0.1:4317](http://127.0.0.1:4317). The launcher uses Node 24.12+ or enters the pinned Nix shell when Node is absent, installs the locked dependencies on first use, builds the UI, and serves it on loopback. Restart after editing; this is a built preview. `./scripts/study start` serves an existing build. If dependencies change, run `./scripts/study ci` first.
 
-Try the vector slider, Hint, Finish, a sidebar switch, or Park question. The notebook button previews a local image. Ctrl/Cmd+J opens Scratch; minimize to keep it, discard to drop it, or bring the discussion into the current block. **Exercises and study history are a preview.** Drafts, scratch turns, parked questions and chat are in tab memory until reload. The provider choice persists in this browser. Notebook images stay local. A sidebar label is sample data, not a grade.
+Today opens your active session. Personal chat is saved in `data/study.sqlite`. **Drafts save on submission, not while typing.** Hint preserves the draft without sending it to the tutor. Stop keeps the question; Retry makes a new request. Ctrl/Cmd+J opens temporary Scratch. Notebook previews stay local.
+
+Open [the demo](http://127.0.0.1:4317/?demo) for sample lessons, the vector slider, switching, Finish and Park question. Demo history lives only in this tab. Provider settings are shared.
 
 ## Connect the tutor
 

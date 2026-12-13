@@ -1,8 +1,8 @@
-import type { Chat, Catalog } from '../shared/chat.ts'
+import type { Chat, Catalog, Submission, Turn } from '../shared/chat.ts'
 
-export async function api(path: string, body?: object) {
+export async function api(path: string, body?: object, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api/' + path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: { 'x-manta': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: JSON.stringify(body),
   })
@@ -11,20 +11,25 @@ export async function api(path: string, body?: object) {
 }
 export type Status = { catalog: Catalog; login: 'idle' | 'waiting' | 'failed' }
 export async function stream(
-  request: Chat,
+  request: Chat | Submission,
   signal: AbortSignal,
   append: (text: string, field: 'text' | 'summary') => void,
-) {
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-manta': '1' },
-    body: JSON.stringify(request),
-    signal,
-  })
+  accepted?: (revision: number) => void,
+): Promise<Turn | undefined> {
+  const res = await fetch(
+    '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-manta': '1' },
+      body: JSON.stringify(request),
+      signal,
+    },
+  )
   if (!res.ok || !res.body)
     throw Error(
       `Could not start this turn (${res.status}). Check model settings or shorten the message.`,
     )
+  if (res.headers.get('content-type')?.includes('application/json')) return res.json()
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   while (true) {
@@ -35,7 +40,8 @@ export async function stream(
     for (const part of parts) {
       const event = JSON.parse(part.slice(6))
       if (event.error) throw Error(event.error)
-      if (event.done) return
+      if (event.accepted) accepted?.(event.revision)
+      if (event.done) return event.turn
       if (event.text) append(event.text, 'text')
       if (event.summary) append(event.summary, 'summary')
     }

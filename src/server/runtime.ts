@@ -71,7 +71,10 @@ export async function tutor(
   })
   try {
     await agent.prompt(chat.messages.at(-1)!.text)
-    if (agent.state.errorMessage) throw Error('Provider error')
+    signal.throwIfAborted()
+    const last = agent.state.messages.at(-1)
+    if (agent.state.errorMessage || last?.role !== 'assistant' || last.stopReason !== 'stop')
+      throw Error('Incomplete response')
   } finally {
     signal.removeEventListener('abort', abort)
   }

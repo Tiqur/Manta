@@ -31,6 +31,7 @@ import { Settings } from './Settings.tsx'
 import { Geometry } from './Geometry.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, stream, type Status } from './api.ts'
+import { demo, usePersonal } from './personal.ts'
 import type { Message, Choice } from '../shared/chat.ts'
 
 function Prose({ text }: { text: string }) {
@@ -124,9 +125,11 @@ function App() {
     if (panel === 'Settings') settings.current?.showModal()
   }, [panel])
   const [history, save] = useState<Block[]>([])
-  const [current, set] = useState(block(0))
+  const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
   const [error, fail] = useState('')
+  const personal = usePersonal(type, fail)
+  const retry = personal.retry
   const [busy, wait] = useState(false)
   const [scratch, openScratch] = useState(false)
   const [side, sideSet] = useState<Message[]>([])
@@ -170,7 +173,7 @@ function App() {
   useEffect(() => {
     if (pinned.current && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight
-  }, [current.turns])
+  }, [current.turns, personal.messages])
   useEffect(() => {
     sideEnd.current?.scrollIntoView({ block: 'nearest' })
   }, [side, scratch])
@@ -229,15 +232,32 @@ function App() {
     }
   }
   async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message') {
-    if (busy || !input.trim()) return
+    if (busy || !input.trim() || !personal.ready) return
     if (!live) {
       show('Settings')
       return
     }
+    if (!demo && !temp) {
+      fail('')
+      wait(true)
+      pinned.current = true
+      try {
+        await personal.submit(choice, input, intent, intent === 'message' ? input : draft)
+      } finally {
+        wait(false)
+      }
+      return
+    }
     const user: Message = { role: 'user', text: input.trim() }
     const messages: Message[] = [
-      { role: 'assistant', text: l.prompt },
-      ...current.turns,
+      ...(demo
+        ? [{ role: 'assistant' as const, text: l.prompt }, ...current.turns]
+        : [
+            ...(personal.active?.problem
+              ? [{ role: 'assistant' as const, text: personal.active.problem }]
+              : []),
+            ...personal.messages,
+          ]),
       ...(temp ? side : []),
       user,
     ]
@@ -254,7 +274,7 @@ function App() {
         {
           ...choice,
           messages: messages.slice(-16).map(({ role, text }) => ({ role, text })),
-          topic: l.title,
+          topic: demo ? l.title : (personal.active?.title ?? 'Study session'),
           scratch: temp,
         },
         controller.signal,
@@ -288,11 +308,13 @@ function App() {
         className="composer"
         onSubmit={(e) => {
           e.preventDefault()
-          if (busy) pending.current?.abort()
+          if (busy && personal.stopper) personal.stopper()
+          else if (busy) pending.current?.abort()
           else void send(text, temp)
         }}
       >
         <textarea
+          disabled={!personal.ready || busy}
           rows={1}
           maxLength={16000}
           value={text}
@@ -330,7 +352,7 @@ function App() {
           <button
             aria-label={busy ? 'Stop' : 'Send'}
             className="primary send"
-            disabled={!busy && !text.trim()}
+            disabled={!personal.ready || (!busy && !text.trim())}
           >
             {busy ? <Square size={14} /> : <ArrowUp />}
           </button>
@@ -355,44 +377,47 @@ function App() {
             <BookOpen />
             Today
           </button>
-          {['In progress', 'Review due', 'Up next', 'History'].map((group, g) => {
-            const entries = lessons.flatMap((lesson, i) => {
-              const previous = history.findLast((b) => b.id === i)
-              const where =
-                i === current.id
-                  ? 'In progress'
-                  : previous?.done
-                    ? 'History'
-                    : previous
-                      ? 'In progress'
-                      : lesson.group
-              return where === group
-                ? [
-                    <button
-                      disabled={busy}
-                      className={i === current.id ? 'selected' : ''}
-                      key={i}
-                      onClick={() => navigate(i)}
-                    >
-                      <i className={'dot d' + g} />
-                      {lesson.title}
-                    </button>,
-                  ]
-                : []
-            })
-            return entries.length ? (
-              <section key={group}>
-                <h4>{group}</h4>
-                {entries}
-              </section>
-            ) : null
-          })}
+          {demo &&
+            ['In progress', 'Review due', 'Up next', 'History'].map((group, g) => {
+              const entries = lessons.flatMap((lesson, i) => {
+                const previous = history.findLast((b) => b.id === i)
+                const where =
+                  i === current.id
+                    ? 'In progress'
+                    : previous?.done
+                      ? 'History'
+                      : previous
+                        ? 'In progress'
+                        : lesson.group
+                return where === group
+                  ? [
+                      <button
+                        disabled={busy}
+                        className={i === current.id ? 'selected' : ''}
+                        key={i}
+                        onClick={() => navigate(i)}
+                      >
+                        <i className={'dot d' + g} />
+                        {lesson.title}
+                      </button>,
+                    ]
+                  : []
+              })
+              return entries.length ? (
+                <section key={group}>
+                  <h4>{group}</h4>
+                  {entries}
+                </section>
+              ) : null
+            })}
         </nav>
         <div className="navBottom row between">
-          <button onClick={() => show('Parked questions')}>
-            <Bookmark />
-            Parked {parked.length || ''}
-          </button>
+          {demo && (
+            <button onClick={() => show('Parked questions')}>
+              <Bookmark />
+              Parked {parked.length || ''}
+            </button>
+          )}
           <button onClick={() => show('Settings')}>
             <Settings2 />
             Settings
@@ -409,11 +434,17 @@ function App() {
           >
             <PanelLeft />
           </button>
-          <button className="course" onClick={() => show('Linear Algebra')}>
-            Linear Algebra
-          </button>
-          <ChevronRight size={13} />
-          <span>{l.title}</span>
+          {demo ? (
+            <>
+              <button className="course" onClick={() => show('Linear Algebra')}>
+                Linear Algebra
+              </button>
+              <ChevronRight size={13} />
+              <span>{l.title}</span>
+            </>
+          ) : (
+            <span>{personal.active?.title ?? 'Today'}</span>
+          )}
         </header>
         <main
           ref={timeline}
@@ -446,41 +477,74 @@ function App() {
                   </span>
                 </div>
               )}
-              <Lesson item={current} />
-              {l === general ? (
-                <div className="row actions">
-                  {lessons.map((lesson, id) => {
-                    const prior = history.findLast((b) => b.id === id)
-                    if (prior?.done || (!prior && lesson.group !== 'Review due')) return null
-                    return (
-                      <button key={id} disabled={busy} onClick={() => navigate(id)}>
-                        {prior ? 'Resume' : 'Review'} · {lesson.title} <ArrowRight />
+              {!demo ? (
+                <>
+                  {personal.active?.problem && <Prose text={personal.active.problem} />}
+                  <Turns messages={personal.messages} />
+                  <div className="row actions">
+                    {personal.active && (
+                      <button
+                        disabled={busy || !personal.ready}
+                        onClick={() => void send('Give me one small hint.', false, 'hint')}
+                      >
+                        <Lightbulb />
+                        Hint
                       </button>
-                    )
-                  })}
-                </div>
+                    )}
+                    {retry && (
+                      <button
+                        disabled={
+                          busy ||
+                          !personal.ready ||
+                          (retry.intent === 'message' && !!draft && draft !== retry.userText)
+                        }
+                        onClick={() => void send(retry.userText, false, retry.intent)}
+                      >
+                        <RotateCcw />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                </>
               ) : (
-                <div className="row actions">
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      if (live) void send('Give me one small hint.', false, 'hint')
-                      else add({ role: 'assistant', text: l.hint })
-                    }}
-                  >
-                    <Lightbulb />
-                    Hint
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => add({ role: 'assistant', text: l.review })}
-                  >
-                    Show explanation
-                  </button>
-                  <button className="finish" disabled={busy} onClick={() => navigate(-1, true)}>
-                    Finish <Check />
-                  </button>
-                </div>
+                <>
+                  <Lesson item={current} />
+                  {l === general ? (
+                    <div className="row actions">
+                      {lessons.map((lesson, id) => {
+                        const prior = history.findLast((b) => b.id === id)
+                        if (prior?.done || (!prior && lesson.group !== 'Review due')) return null
+                        return (
+                          <button key={id} disabled={busy} onClick={() => navigate(id)}>
+                            {prior ? 'Resume' : 'Review'} · {lesson.title} <ArrowRight />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="row actions">
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          if (live) void send('Give me one small hint.', false, 'hint')
+                          else add({ role: 'assistant', text: l.hint })
+                        }}
+                      >
+                        <Lightbulb />
+                        Hint
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => add({ role: 'assistant', text: l.review })}
+                      >
+                        Show explanation
+                      </button>
+                      <button className="finish" disabled={busy} onClick={() => navigate(-1, true)}>
+                        Finish <Check />
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </article>
           </div>
@@ -489,17 +553,21 @@ function App() {
           <div className="column">
             <div className="row between bar">
               <span>{l === general ? 'Today' : `Practice · ${l.section}`}</span>
-              <button
-                onClick={() => {
-                  park([...parked, draft])
-                  type('')
-                  show('Parked questions')
-                }}
-                disabled={!draft.trim() || busy}
-              >
-                <Bookmark />
-                Park question
-              </button>
+              {demo ? (
+                <button
+                  onClick={() => {
+                    park([...parked, draft])
+                    type('')
+                    show('Parked questions')
+                  }}
+                  disabled={!draft.trim() || busy}
+                >
+                  <Bookmark />
+                  Park question
+                </button>
+              ) : (
+                <small>Draft saved on send</small>
+              )}
             </div>
             {error && <p role="alert">{error}</p>}
             {composer()}
@@ -532,16 +600,18 @@ function App() {
             >
               Discard
             </button>
-            <button
-              disabled={busy || !side.length}
-              onClick={() => {
-                for (const m of side) add(m)
-                sideSet([])
-                openScratch(false)
-              }}
-            >
-              Bring back <ArrowRight />
-            </button>
+            {demo && (
+              <button
+                disabled={busy || !side.length}
+                onClick={() => {
+                  for (const m of side) add(m)
+                  sideSet([])
+                  openScratch(false)
+                }}
+              >
+                Bring back <ArrowRight />
+              </button>
+            )}
           </div>
         </div>
       )}

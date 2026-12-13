@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M3b, server-owned chat turns.** M3a storage APIs are available; the browser still uses tab-only state. The reviewer already examined M3; its five recovery decisions are incorporated.
+**Next: M3c, client recovery and acceptance.** Today loads active turns and saves drafts at submission. Add first-edit creation, autosave, switching, parking, conflict recovery and elapsed time. The reviewer already examined M3; its five recovery decisions are incorporated.
 
 Suggested coding effort: **L** inexpensive for precise local edits, **M** normal implementation, **H** strong reasoning for tricky decisions and correctness review. These are estimates, not automatic model switches or settings for the in-app tutor. Give a cheaper model a specific subtask and its tests. Escalate with a concrete failing example rather than redoing the whole feature.
 
@@ -9,7 +9,7 @@ Suggested coding effort: **L** inexpensive for precise local edits, **M** normal
 | [M0 foundation](workspace.md) | Running | Nix Node 24, locked npm project, build and isolated tests. Verify first run on clean machine when needed. |
 | [M1 stream](workspace.md) | UI preview | Manta monochrome pass, model controls in Settings modal. Navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review ongoing. |
 | [M2 tutor](workspace.md) | Wired | Pi subscription sign-in and router key path. Login initiation/cancel and mocked SSE tested; both live account completions unverified. |
-| [M3 persistence](workspace.md) | M3a backend | `study-store.ts` v1; restart, stale edit and replay tests in `tests/unit/study.test.ts`. Wire turns in M3b and browser restoration in M3c. |
+| [M3 persistence](workspace.md) | M3b wired | `tests/unit/chat.test.ts`: replay, terminal races, disconnect and reopened pending row. `tests/e2e/personal.spec.ts`: Stop → reload → Retry → Hint with offline tutor. Full crash acceptance in M3c. |
 | [M4 library](workspace.md) | Planned | Managed files, citations and first real tools. |
 | [M5–6 handwriting](notebook.md) | Planned | Local image preview exists. Relay, model image inputs and overlays pending. |
 | [M7 side work](notebook.md) | Preview only | Scratch inherits recent turns, minimizes, discards or imports. Snapshot isolation, saved selection and detours pending. |
