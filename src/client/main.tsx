@@ -170,6 +170,7 @@ function App() {
     'Settings' | 'Notebook' | 'Parked questions' | 'Linear Algebra' | 'Courses' | 'Document' | null
   >(null)
   const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
+  const [relayStatus, setRelayStatus] = useState<{ enabled: boolean; phase: string }>()
   const openViewer = (fileId: string, page: number) => {
     setViewer({ fileId, page })
     show('Document')
@@ -210,6 +211,20 @@ function App() {
   }
   useEffect(() => {
     void refresh()
+  }, [])
+  useEffect(() => {
+    if (demo) return
+    const load = () =>
+      void api('relay/status')
+        .then((s) => setRelayStatus(s as { enabled: boolean; phase: string }))
+        .catch(() => {})
+    load()
+    const timer = setInterval(load, 5000)
+    window.addEventListener('focus', load)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', load)
+    }
   }, [])
   // Interaction reclaims the relay room, like the userscript on focus.
   useEffect(() => {
@@ -546,6 +561,45 @@ function App() {
                 ? `${personal.viewing.title} · ${personal.viewing.status}`
                 : (personal.active?.title ?? 'Today')}
             </span>
+          )}
+          {!demo && (
+            <button
+              type="button"
+              title="Notebook relay connection — open Settings"
+              onClick={() => show('Settings')}
+              style={{
+                marginLeft: 'auto',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background:
+                    relayStatus?.phase === 'polling'
+                      ? '#3fbf72'
+                      : relayStatus?.phase === 'conflict' || relayStatus?.phase === 'checking'
+                        ? '#e0b341'
+                        : relayStatus?.phase === 'error'
+                          ? '#e05a4e'
+                          : '#6b6b6b',
+                }}
+              />
+              {relayStatus?.phase === 'polling'
+                ? 'Relay on'
+                : relayStatus?.phase === 'conflict'
+                  ? 'Room busy'
+                  : relayStatus?.phase === 'checking'
+                    ? 'Relay…'
+                    : relayStatus?.phase === 'error'
+                      ? 'Relay error'
+                      : 'Relay off'}
+            </button>
           )}
         </header>
         <main
