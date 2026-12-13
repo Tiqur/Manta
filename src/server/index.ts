@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import {registerStudy} from './study-store.ts'
 import serveStatic from '@fastify/static'
 import { resolve } from 'node:path'
 import { providers, isChat } from '../shared/chat.ts'
@@ -22,6 +23,7 @@ app.addHook('onRequest', async (req, res) => {
     if (req.headers['x-manta'] !== '1') return res.code(403).send()
   }
 })
+registerStudy(app, process.env.MANTA_DATA || 'data')
 app.register(serveStatic, { root: resolve('dist') })
 let login: AbortController | undefined
 let loginError = false

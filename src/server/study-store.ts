@@ -1,0 +1,203 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+
+function fail(statusCode: number, message: string): never {
+  throw Object.assign(new Error(message), { statusCode })
+}
+function body(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Expected object')
+  return value as Record<string, unknown>
+}
+function text(value: unknown, max = 16000) {
+  if (
+    typeof value !== 'string' ||
+    value.length > max ||
+    value.includes('\0') ||
+    !value.isWellFormed()
+  )
+    fail(400, 'Invalid text')
+  return value
+}
+function id(value: unknown) {
+  const key = text(value, 128)
+  if (!/^[\w-]+$/.test(key)) fail(400, 'Invalid ID')
+  return key
+}
+
+export function registerStudy(app: FastifyInstance, dir: string) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(join(dir, 'study.sqlite'))
+  app.addHook('onClose', async () => db.close())
+  function atomic<T>(fn: () => T) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000')
+  atomic(() => {
+    const version = db.prepare('PRAGMA user_version').get()?.user_version
+    if (version === 1) return
+    if (version !== 0) throw Error('Unsupported study.sqlite version')
+    db.exec(`CREATE TABLE blocks(
+      id TEXT PRIMARY KEY,title TEXT NOT NULL,mode TEXT NOT NULL,problem TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('active','paused','finished')),draft TEXT NOT NULL,
+      elapsedMs INTEGER NOT NULL DEFAULT 0,activeSince INTEGER,revision INTEGER NOT NULL DEFAULT 0,
+      updatedAt INTEGER NOT NULL,creationHash TEXT NOT NULL) STRICT;
+      CREATE UNIQUE INDEX one_active ON blocks(status) WHERE status='active';
+      CREATE TABLE turns(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),
+      ordinal INTEGER NOT NULL,userText TEXT NOT NULL,tutorText TEXT,intent TEXT NOT NULL CHECK(intent IN ('message','hint')),
+      status TEXT NOT NULL CHECK(status IN ('pending','complete','stopped','interrupted')),
+      createdAt INTEGER NOT NULL,UNIQUE(blockId,ordinal)) STRICT;
+      CREATE TABLE parked(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),question TEXT NOT NULL,
+      createdAt INTEGER NOT NULL,restoredAt INTEGER,restoredBlockId TEXT REFERENCES blocks(id)) STRICT;
+      PRAGMA user_version=1;`)
+  })
+  const lookup = db.prepare(
+    'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt FROM blocks WHERE id=?',
+  )
+  const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
+  function block(key: string) {
+    return lookup.get(key) ?? fail(404, 'Unknown block')
+  }
+  function workspace() {
+    const blocks = db
+      .prepare(
+        'SELECT id,title,mode,status,revision,elapsedMs,updatedAt FROM blocks ORDER BY updatedAt DESC,rowid DESC',
+      )
+      .all()
+    const activeId = blocks.find((b) => b.status === 'active')?.id as string | undefined
+    return {
+      blocks,
+      activeId: activeId ?? null,
+      active: activeId ? block(activeId) : null,
+      turns: activeId ? turns.all(activeId) : [],
+      parked: db
+        .prepare(
+          'SELECT id,blockId,question,createdAt FROM parked WHERE restoredAt IS NULL ORDER BY createdAt,rowid',
+        )
+        .all(),
+    }
+  }
+  function writable(key: string, revision: unknown, resume = false) {
+    if (!Number.isSafeInteger(revision)) fail(400, 'Missing revision')
+    const current = block(key)
+    if (current.revision !== revision || current.status !== (resume ? 'paused' : 'active'))
+      return null
+    return current
+  }
+  function pauseActive() {
+    db.prepare(
+      "UPDATE blocks SET status='paused',revision=revision+1,updatedAt=? WHERE status='active'",
+    ).run(Date.now())
+  }
+  app.get('/api/workspace', async () => atomic(workspace))
+  app.get<{ Params: { id: string } }>('/api/blocks/:id', async (req) =>
+    atomic(() => {
+      const key = id(req.params.id)
+      return { ...block(key), turns: turns.all(key) }
+    }),
+  )
+  app.post('/api/blocks', async (req) =>
+    atomic(() => {
+      const b = body(req.body),
+        key = id(b.id),
+        title = text(b.title, 200),
+        mode = text(b.mode, 20),
+        problem = text(b.problem),
+        draft = text(b.draft === undefined ? '' : b.draft)
+      if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
+      // Compare the original body even after the draft changes, without retaining a second draft.
+      const hash = createHash('sha256')
+        .update(JSON.stringify([title, mode, problem, draft]))
+        .digest('hex')
+      const existing = db.prepare('SELECT creationHash FROM blocks WHERE id=?').get(key)
+      if (existing) {
+        if (existing.creationHash !== hash) fail(409, 'ID already used')
+        return block(key)
+      }
+      pauseActive()
+      db.prepare(
+        "INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,'active',?,?)",
+      ).run(key, title, mode, problem, draft, Date.now(), hash)
+      return block(key)
+    }),
+  )
+  app.patch<{ Params: { id: string } }>('/api/blocks/:id', async (req, reply) =>
+    atomic(() => {
+      const key = id(req.params.id),
+        b = body(req.body),
+        action = b.action
+      if (action !== 'edit' && action !== 'pause' && action !== 'resume' && action !== 'finish')
+        fail(400, 'Invalid action')
+      const current = writable(key, b.revision, action === 'resume')
+      if (!current) return reply.code(409).send({ current: block(key) })
+      const draft =
+        b.draft === undefined && action !== 'edit' ? String(current.draft) : text(b.draft)
+      if (action === 'resume') pauseActive()
+      const status = action === 'finish' ? 'finished' : action === 'pause' ? 'paused' : 'active'
+      db.prepare(
+        'UPDATE blocks SET draft=?,status=?,revision=revision+1,updatedAt=? WHERE id=?',
+      ).run(draft, status, Date.now(), key)
+      return block(key)
+    }),
+  )
+  function move(restoring: boolean, key: string, b: Record<string, unknown>) {
+    const owner = id(b.blockId),
+      receipt = db.prepare('SELECT * FROM parked WHERE id=?').get(key)
+    if (restoring && !receipt) fail(404, 'Unknown question')
+    if (receipt && (!restoring || receipt.restoredAt !== null)) {
+      if (owner !== (restoring ? receipt.restoredBlockId : receipt.blockId))
+        fail(409, 'Different block')
+      return workspace()
+    }
+    const current = writable(owner, b.revision)
+    if (!current) return null
+    const draft = String(current.draft)
+    let next = ''
+    if (restoring) {
+      next = text((draft ? draft + '\n' : '') + String(receipt!.question))
+      db.prepare('UPDATE parked SET restoredAt=?,restoredBlockId=? WHERE id=?').run(
+        Date.now(),
+        owner,
+        key,
+      )
+    } else {
+      if (!draft.trim()) fail(400, 'Empty draft')
+      db.prepare('INSERT INTO parked(id,blockId,question,createdAt) VALUES(?,?,?,?)').run(
+        key,
+        owner,
+        draft,
+        Date.now(),
+      )
+    }
+    db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
+      next,
+      Date.now(),
+      owner,
+    )
+    return workspace()
+  }
+  app.post('/api/parked', async (req, reply) => {
+    const b = body(req.body)
+    return (
+      atomic(() => move(false, id(b.id), b)) ??
+      reply.code(409).send({ current: block(id(b.blockId)) })
+    )
+  })
+  app.post<{ Params: { id: string } }>('/api/parked/:id/restore', async (req, reply) => {
+    const b = body(req.body)
+    return (
+      atomic(() => move(true, id(req.params.id), b)) ??
+      reply.code(409).send({ current: block(id(b.blockId)) })
+    )
+  })
+}
