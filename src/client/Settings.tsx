@@ -2,6 +2,35 @@ import { useEffect, useState } from 'react'
 import { api, type Status } from './api.ts'
 import { providers, type Choice, type Provider } from '../shared/chat.ts'
 
+function fuzzyModelMatches(models: string[], query: string): string[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return models
+  const scored: { m: string; score: number }[] = []
+  for (const m of models) {
+    const text = m.toLowerCase()
+    let score = 0
+    let ti = 0
+    let prev = -2
+    let ok = true
+    for (const ch of q) {
+      const idx = text.indexOf(ch, ti)
+      if (idx < 0) {
+        ok = false
+        break
+      }
+      if (idx === prev + 1) score += 15
+      if (idx === 0 || !/[a-z0-9]/.test(text[idx - 1])) score += 10
+      score -= idx - prev - 1
+      prev = idx
+      ti = idx + 1
+    }
+    if (!ok) continue
+    if (text.includes(q)) score += 50 - text.indexOf(q)
+    score -= text.length * 0.05
+    scored.push({ m, score })
+  }
+  return scored.sort((a, b) => b.score - a.score).map((x) => x.m)
+}
 export function Settings({
   status,
   choice,
@@ -121,83 +150,79 @@ export function Settings({
           <option value="openrouter">OpenRouter</option>
         </select>
       </label>
-      <label style={{ position: 'relative' }}>
+      <label>
         Model
-        <input
-          value={modelOpen ? modelQuery : choice.model}
-          placeholder="Search models…"
-          onFocus={() => {
-            setModelQuery('')
-            setModelOpen(true)
-          }}
-          onChange={(e) => {
-            setModelQuery(e.target.value)
-            setModelOpen(true)
-          }}
-          onBlur={() => setModelOpen(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setModelOpen(false)
-            if (e.key === 'Enter') {
-              const first = catalog[choice.provider].models.find((m) =>
-                m.toLowerCase().includes(modelQuery.toLowerCase()),
-              )
-              if (first) {
-                choose({ ...choice, model: first })
-                setModelOpen(false)
-              }
-            }
-          }}
-          style={{ width: '100%', boxSizing: 'border-box' }}
-          aria-label="Search and select model"
-        />
-        {modelOpen && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              top: '100%',
-              marginTop: 2,
-              background: 'var(--raised)',
-              border: '1px solid var(--edge)',
-              borderRadius: 6,
-              maxHeight: 220,
-              overflowY: 'auto',
-              zIndex: 5,
+        <span style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <input
+            value={modelOpen ? modelQuery : choice.model}
+            placeholder="Search models…"
+            onFocus={() => {
+              setModelQuery('')
+              setModelOpen(true)
             }}
-          >
-            {catalog[choice.provider].models
-              .filter((m) => m.toLowerCase().includes(modelQuery.toLowerCase()))
-              .slice(0, 80)
-              .map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    choose({ ...choice, model: m })
-                    setModelOpen(false)
-                    setModelQuery('')
-                  }}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '6px 10px',
-                    fontSize: 13,
-                    background: m === choice.model ? 'var(--line)' : 'transparent',
-                  }}
-                >
-                  {m}
-                </button>
-              ))}
-            {catalog[choice.provider].models.filter((m) =>
-              m.toLowerCase().includes(modelQuery.toLowerCase()),
-            ).length === 0 && (
-              <p style={{ margin: 0, padding: '6px 10px', fontSize: 13 }}>No models match.</p>
-            )}
-          </div>
-        )}
+            onChange={(e) => {
+              setModelQuery(e.target.value)
+              setModelOpen(true)
+            }}
+            onBlur={() => setModelOpen(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setModelOpen(false)
+              if (e.key === 'Enter') {
+                const first = fuzzyModelMatches(catalog[choice.provider].models, modelQuery)[0]
+                if (first) {
+                  choose({ ...choice, model: first })
+                  setModelOpen(false)
+                }
+              }
+            }}
+            style={{ width: '100%', boxSizing: 'border-box' }}
+            aria-label="Search and select model"
+          />
+          {modelOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                top: 'calc(100% + 2px)',
+                background: 'var(--raised)',
+                border: '1px solid var(--edge)',
+                borderRadius: 6,
+                maxHeight: 220,
+                overflowY: 'auto',
+                zIndex: 5,
+              }}
+            >
+              {fuzzyModelMatches(catalog[choice.provider].models, modelQuery)
+                .slice(0, 80)
+                .map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      choose({ ...choice, model: m })
+                      setModelOpen(false)
+                      setModelQuery('')
+                    }}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '6px 10px',
+                      fontSize: 13,
+                      background: m === choice.model ? 'var(--line)' : 'transparent',
+                    }}
+                  >
+                    {m}
+                  </button>
+                ))}
+              {fuzzyModelMatches(catalog[choice.provider].models, modelQuery).length === 0 && (
+                <p style={{ margin: 0, padding: '6px 10px', fontSize: 13 }}>No models match.</p>
+              )}
+            </div>
+          )}
+        </span>
       </label>
       <label>
         Reasoning effort (when supported)
