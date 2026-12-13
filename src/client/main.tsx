@@ -217,7 +217,7 @@ function App() {
       set((b) => ({ ...b, turns: [...b.turns, message] }))
     }
   }
-  async function send(input: string, temp = false) {
+  async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message') {
     if (busy || !input.trim()) return
     if (!live) {
       show('Settings')
@@ -235,7 +235,7 @@ function App() {
     fail('')
     wait(true)
     if (temp) noteSet('')
-    else type('')
+    else if (intent === 'message') type('')
     add(user, temp)
     add({ role: 'assistant', text: '' }, temp)
     try {
@@ -256,7 +256,7 @@ function App() {
         noteSet(input)
       } else {
         set((b) => ({ ...b, turns: b.turns.slice(0, -2) }))
-        type(input)
+        if (intent === 'message') type(input)
       }
     } finally {
       wait(false)
@@ -457,7 +457,7 @@ function App() {
                   <button
                     disabled={busy}
                     onClick={() => {
-                      if (live) void send('Give me one small hint.')
+                      if (live) void send('Give me one small hint.', false, 'hint')
                       else add({ role: 'assistant', text: l.hint })
                     }}
                   >
