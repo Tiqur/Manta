@@ -864,7 +864,14 @@ h3 {
   padding-top: 16px;
 }
 .activeStudyCard > .studyRole {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--main);
+  padding-block: 10px;
+  margin-top: -10px;
   margin-bottom: 8px;
+  box-shadow: 0 6px 8px -5px var(--main);
 }
 .studyRole,
 .studyComposerRole {
