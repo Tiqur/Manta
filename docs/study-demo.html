@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manta · Study queue demo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#141414;color:#e6e6e6;font:17px/1.55 system-ui,sans-serif;color-scheme:dark}
+[hidden]{display:none!important}
+header,form,.row{display:flex;align-items:center;gap:12px}
+header{height:60px;padding:0 3vw;border-bottom:1px solid #303030}
+small,summary,button{font:13px/1.5 monospace;color:#aaa}
+small{display:block;margin:6px 0}
+button,summary{cursor:pointer}
+button{border:1px solid #434343;background:#1c1c1c;border-radius:9px;color:#eee;padding:8px 13px}
+button:hover{border-color:#aaa}
+.blue{color:#b7daff;background:#203446;border-color:#32506b}
+.right{margin-left:auto}
+main{max-width:700px;margin:auto;height:calc(100dvh - 60px);display:flex;flex-direction:column;padding:0 18px 20px}
+#chat{flex:1;overflow:auto;padding:22px 0;scrollbar-width:thin}
+.mine{width:fit-content;max-width:85%;margin:16px 0 28px auto;background:#203446;border-radius:18px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.card{border:1px solid #414141;border-radius:14px;padding:18px;margin:22px 0}
+.card button{margin-top:12px}
+form{padding:11px;background:#1c1c1c;border:1px solid #444;border-radius:16px}
+input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;border:none;background:none;outline:none;padding-left:6px}
+form:focus-within{border-color:#829cb4}
+aside{position:fixed;right:2vw;top:86px;width:244px;max-height:calc(100dvh - 110px);overflow:auto;font-size:15px;background:#141414}
+label{display:block;margin:12px 0}
+input:checked+span{text-decoration:line-through;color:#999}
+hr{border:0;border-top:1px solid #383838;margin:24px 0}
+aside button{background:none;width:100%;text-align:left;padding:10px;border-color:transparent;font:inherit}
+aside small{font-size:12px}
+#problem{padding:18px 0;border-bottom:1px solid #383838}
+#equation{text-align:center;font:25px Georgia,serif;margin:16px auto 6px}
+.frac{display:inline-grid;vertical-align:middle;margin-left:8px}
+.frac span:first-child{border-bottom:1px solid;padding:0 8px 4px}
+#toggle{display:none}
+@media(max-width:1260px){#toggle{display:block}aside{display:none;top:58px;padding:18px;border:1px solid #444;border-radius:14px;width:290px;box-shadow:0 14px 44px #0009}aside.open{display:block}}
+@media(max-width:540px){body{font-size:15px}header{gap:6px}button{padding:7px 9px}header small{display:none}#equation{font-size:21px}}
+</style>
+<header>
+  <strong id="brand">Manta</strong><button id="back" hidden>← Orchestrator</button>
+  <small>Interactive demo</small><div class="right"></div>
+  <button id="toggle">Today &amp; queue</button>
+  <div class="row" id="actions" hidden><button id="pause">Pause</button><button class="blue" id="finish">Finish ✓</button></div>
+</header>
+<main>
+  <section id="problem" hidden><small id="goal"></small><strong id="question"></strong><div id="equation"></div></section>
+  <div id="chat"></div>
+  <small id="role"></small>
+  <form><input type="text" aria-label="Message" autocomplete="off"><button class="blue" aria-label="Send">↑</button></form>
+</main>
+<aside>
+  <small>TODAY</small>
+  <label><input type="checkbox" checked> <span>Review limit laws</span></label>
+  <label><input type="checkbox"> <span>Practice limits for Quiz 2</span></label>
+  <label><input type="checkbox"> <span>Submit assignment 3</span></label>
+  <hr><small>STUDY QUEUE</small><div id="queue"></div>
+  <hr><details><summary id="count"></summary><div id="done"></div></details>
+</aside>
+<script>
+const $ = s => document.querySelector(s)
+const blocks = [
+  {title:'Factoring limits', time:'12 min', started:true, question:'Evaluate the limit without direct substitution.', math:'lim<sub>x→−2</sub> <span class="frac"><span>x³ + 8</span><span>x² − 4</span></span>',
+   chat:'Both expressions become zero at −2. What common factor can you find?<div class="mine">I think it’s x + 2.</div>Exactly. The numerator is a sum of cubes. Once you cancel the common factor, what expression remains?',
+   next:'Why can you cancel x + 2 near −2, even though it vanishes at −2?'},
+  {title:'Rationalizing radicals',time:'~15 min',question:'Evaluate this limit using a conjugate.',math:'lim<sub>x→0</sub> <span class="frac"><span>√(1 + x) − 1</span><span>x</span></span>',chat:'What would you multiply the numerator and denominator by?',next:'What happens to the radical when you multiply by its conjugate?'},
+  {title:'One-sided limits',time:'~20 min',question:'Does the two-sided limit exist?',math:'lim<sub>x→0</sub> <span class="frac"><span>|x|</span><span>x</span></span>',chat:'Start with a small negative value of x. What sign do you get?',next:'How does that compare with the limit from the right?'}
+]
+const home = {chat:'<div class="mine">I have about 45 minutes. Can we work on limits for my quiz?</div>Let’s pick up where you left off with factoring. Then we’ll try radicals and one-sided limits, depending on how the first block goes.'}
+let current = home
+const input = $('form input'), chat = $('#chat')
+function render(){
+  const planning = current === home
+  $('#brand').hidden = $('aside').hidden = $('#toggle').hidden = !planning
+  $('#back').hidden = $('#actions').hidden = $('#problem').hidden = planning
+  $('aside').classList.remove('open')
+  $('#role').textContent = planning ? 'Orchestrator' : 'Tutor · '+current.title
+  input.placeholder = planning ? 'Message Orchestrator…' : 'Answer or ask a question…'
+  input.value = current.draft || ''
+  chat.innerHTML = '<small>'+(planning?'ORCHESTRATOR':'TUTOR')+'</small>'+current.chat
+  if(planning){
+    const pending = blocks.filter(b=>!b.done)
+    $('#queue').replaceChildren()
+    for(const b of pending){
+      const btn = document.createElement('button')
+      btn.innerHTML = `<small>${b.started?'● In progress':b===pending[0]?'Up next':'Queued'} · ${b.time}</small>${b.title} →`
+      if(b===pending[0]) btn.className='blue'
+      btn.onclick = ()=>openBlock(b)
+      $('#queue').append(btn)
+    }
+    $('#count').textContent = `Completed today (${1+blocks.length-pending.length})`
+    $('#done').innerHTML = ['Limit laws',...blocks.filter(b=>b.done).map(b=>b.title)].map(t=>`<p>✓ ${t}</p>`).join('')
+    const b = pending[0]
+    if(b){
+      chat.insertAdjacentHTML('beforeend',`<div class="card"><small>CALCULUS I / LIMITS · ${b.time}</small><strong>${b.title}</strong><br><button class="blue">${b.started?'Resume':'Start'} block →</button></div>`)
+      $('.card button').onclick = ()=>openBlock(b)
+    }
+  }else{
+    $('#goal').textContent = 'CALCULUS I / '+current.title
+    $('#question').textContent = current.question
+    $('#equation').innerHTML = current.math
+  }
+  chat.scrollTop = current.scroll ?? chat.scrollHeight
+}
+function openBlock(b){home.draft=input.value; home.scroll=chat.scrollTop; current=b; b.started=true; render()}
+function leave(finish){
+  current.draft=input.value; current.scroll=chat.scrollTop
+  if(finish){
+    current.done=true
+    home.chat+=`<hr><small>✓ FINISHED · ${current.title}</small>Work saved. We’ll check this skill again later with a fresh question.`
+    home.scroll=null
+  }
+  current=home;render()
+}
+$('#toggle').onclick=()=>$('aside').classList.toggle('open')
+$('#back').onclick=$('#pause').onclick=()=>leave(false)
+$('#finish').onclick=()=>leave(true)
+$('form').onsubmit=e=>{
+  e.preventDefault(); if(!input.value.trim()) return
+  const msg=document.createElement('div'); msg.className='mine'; msg.textContent=input.value
+  current.chat+=msg.outerHTML+(current===home?'Use the study queue to choose a block.':current.next)
+  current.draft=''; current.scroll=null; render()
+}
+render()
+</script>
+</html>
