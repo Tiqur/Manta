@@ -37,7 +37,9 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
     row.assistanceUsed === 1 ||
     !!db
       .prepare(
-        `SELECT 1 FROM turns WHERE blockId=? AND ordinal<? AND (intent='hint' OR status!='complete') LIMIT 1`,
+        // A normal reply can give away a method just as easily as Hint. Until
+        // cues have reliable scopes, a prior reply is not proof of a cold attempt.
+        `SELECT 1 FROM turns WHERE blockId=? AND ordinal<? AND (intent='hint' OR status!='complete' OR tutorText IS NOT NULL) LIMIT 1`,
       )
       .get(row.blockId, row.ordinal)
   let staged: Finding[] | undefined

@@ -14,24 +14,34 @@ These are implementation instructions for later slices. Use the [study plan](../
 ```ts
 type Target = { id: string; action: string; countsWhen: string }
 type Attempt = {
-  id: string; blockId: string; promptAsShown: string; intended: string[]
-  submittedAt: number; originalRefs: string[]; helpRefs: string[]; revisions: string[][]
+  id: string
+  blockId: string
+  promptAsShown: string
+  intended: string[]
+  submittedAt: number
+  originalRefs: string[]
+  helpRefs: string[]
+  revisions: string[][]
 }
 type FailureMode = 'recall' | 'recognition' | 'execution' | 'proof_gap' | 'variation' | 'pacing'
 type Observation = {
-  attemptId: string; targetId: string; revision: number; sourceRef: string
-  outcome: 'correct'|'partial'|'missed'|'unclear'
-  help: 'independent'|'assisted'|'unknown'
+  attemptId: string
+  targetId: string
+  revision: number
+  sourceRef: string
+  outcome: 'correct' | 'partial' | 'missed' | 'unclear'
+  help: 'independent' | 'assisted' | 'unknown'
   failureMode?: FailureMode
   reason: string
 }
 ```
 
-References point to saved messages, hints, page versions or regions on that attempt, not arbitrary generated filenames. Preserve timing, aids, mode, recent exposure, familiarity and assessment provenance when known. Revision 0 is the original submission. Save it before evaluation. Keep unresolved work pending for retry. Use `failureMode` when an attempt is missed, partial, or assisted to distinguish *forgot statement/hypothesis* (`recall`) from *couldn't identify the method* (`recognition`), *algebra/step slip* (`execution`), *missing logical step* (`proof_gap`), *failed modified assumption* (`variation`), or *correct but too slow* (`pacing`) so M11 picks the right drill format.
+References point to saved messages, hints, page versions or regions on that attempt, not arbitrary generated filenames. Preserve timing, aids, mode, recent exposure, familiarity and assessment provenance when known. Revision 0 is the original submission. Save it before evaluation. Keep unresolved work pending for retry. Use `failureMode` when an attempt is missed, partial, or assisted to distinguish _forgot statement/hypothesis_ (`recall`) from _couldn't identify the method_ (`recognition`), _algebra/step slip_ (`execution`), _missing logical step_ (`proof_gap`), _failed modified assumption_ (`variation`), or _correct but too slow_ (`pacing`) so M11 picks the right drill format.
 
 **M8b H design, M adapter:** the tutor returns observations alongside feedback, using scoped target IDs. Validate IDs, source references, chronology and actual cues server-side. Reject invented references. Unreadable work is unclear. Never infer independence from missing help data. Stage validated observations in memory. Commit them only in the same transaction that wins turn completion. Stop, interruption or replay must never grant extra credit. Use target-specific help records ordered against submitted steps; ambiguous scope means unknown help. Group by attempt and target, distinguishing first performance from repairs. One effective assessment per attempt; replacing or disputing a verdict updates derived views without rewriting originals. No separate agent for routine tagging.
 
-**M8c M tests:** an eigenvalue exercise with correct cofactor expansion, later sign hint for factoring, and independent null-space step must not mark every target assisted. A triangular shortcut earns no expansion credit. A valid different proof earns credit only for observed skills. Resubmitting the same assessment doubles nothing. Click a disputed observation → inspect original line → correct it → see affected dates recompute.
+M8c correction contract (src/server/evidence.ts): replace one current observation by ID within its attempt, preserving original evidence time, help, source and other observations in an atomic replacement assessment. Reject stale IDs and pending repairs. Dispute via unclear; only effective outcomes count in M9.
+**M8c verified offline:** correct or dispute a grade in the stream; see the prior verdict after reload. Stale edits, duplicate edits and edits during a pending repair cannot change evidence. Unscoped earlier tutor replies—including ordinary replies, not just Hint—keep later independence uncertain. Earlier observations are preserved. Step-level attribution after an unscoped cue and real-model mathematical judgment still need review; recomputing affected dates belongs to M9.
 
 M8b implementation contract: grade only explicitly targeted submissions. Bind tool input to the current saved turn/revision, intended target IDs and attached sources. Stage one batch; only the winning complete transition writes an assessment. A repair copies earlier observations into the new effective assessment without changing their original sources. Prior unscoped help prevents independent credit; no retroactive changes after Scratch. Test Stop after staging and replay. See `src/server/{evidence,study-store,chat,runtime}.ts`.
 
@@ -54,7 +64,7 @@ early practice or immediate repetition → log; keep the existing delayed check
 ## M10 · Course coverage & history recall
 
 - **M10a M:** sections reference shared target IDs through `section_targets`. Seed lazily from studied sections or assigned pages when needed (plus quick manual add during a session), preserving source and conventions. Store unresolved synonyms as notes, not new obligations. A tree is for navigation; no mandatory graph build.
-- **M10b L UI / M queries:** per-course overview page/panel sliceable **by chapter/section** or **by type** (definitions, theorems, procedures, problem families, proofs, and connections). Show untested, assisted, first independent, and delayed evidence, a separate `Due` filter, and the last `failureMode` when missed. Deduplicate course counts. Link each item to its canonical course PDF source page and original attempts, with quick actions (*Add to Today*, *Quick Check* for definitions/theorems). Lock/hide during M12 strict exams.
+- **M10b L UI / M queries:** per-course overview page/panel sliceable **by chapter/section** or **by type** (definitions, theorems, procedures, problem families, proofs, and connections). Show untested, assisted, first independent, and delayed evidence, a separate `Due` filter, and the last `failureMode` when missed. Deduplicate course counts. Link each item to its canonical course PDF source page and original attempts, with quick actions (_Add to Today_, _Quick Check_ for definitions/theorems). Lock/hide during M12 strict exams.
 - **M10c M:** optional directed links `(from, relation, to, conditions, source)`. A link suggests a diagnostic, never a passed check. Test that knowing prime and maximal definitions does not certify explaining the implication. Cross-course evidence may suggest a prerequisite; only matching in-scope work counts for an exam.
 - **M10d M (History retrieval):** mirror `search_files`/`read_pages` with SQLite FTS5 tools—`search_history(query, courseId?, limit?)`, `read_block(blockId, turnRange?)`, and `get_target_history(targetId)`—over past blocks, checkpoints, parked questions, and M8 observations so the tutor and planner can recall prior work across semesters without bloating active context. Disable history tools for cold attempts, Scratch, demo and strict exams through unaided extension. Keep worked examples out of cold-start context, including checkpoints and task titles.
 
@@ -62,9 +72,9 @@ early practice or immediate repetition → log; keep the existing delayed check
 
 Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by section rather than nesting a cold problem under a worked lesson. Only the M7 detour nests one level. Return checkpoints, validated evidence and task/review changes to Today instead of copying transcripts.
 
-- **M11a M:** keep two main modes (**Planner / Today** and **Focused Study Block**) plus M7 Scratch/Detour inside one Pi runtime—no multi-agent runtime. Deterministic server code ranks candidate work within the declared time, device budget, and optional conversational energy/brain state (*fresh* vs *fried*) using deadlines, due checks, recurring losses (`failureMode`), coverage, and a little older work. Opt-in recommendations; a pasted problem wins. Persist reasons at selection, combine reviews, and prevent warmup spoilers. Test a 15-minute phone session versus a 90-minute written session, low-energy planning, a missed day, and competing exams.
+- **M11a M:** keep two main modes (**Planner / Today** and **Focused Study Block**) plus M7 Scratch/Detour inside one Pi runtime—no multi-agent runtime. Deterministic server code ranks candidate work within the declared time, device budget, and optional conversational energy/brain state (_fresh_ vs _fried_) using deadlines, due checks, recurring losses (`failureMode`), coverage, and a little older work. Opt-in recommendations; a pasted problem wins. Persist reasons at selection, combine reviews, and prevent warmup spoilers. Test a 15-minute phone session versus a 90-minute written session, low-energy planning, a missed day, and competing exams.
 - **M11b M:** let the tutor shape the actual exercise from allowed materials, validate a reference answer, and label generated questions. Offer cold starts, blank-page recall (rubric hidden, distinguishing incorrect / omitted / not requested), fluency, construction, stress tests, and 5-minute **Quick Checks** for definition/theorem recall and recognition. Phone-only and Quick Check answers never certify written proofs. End with the next check and a clear stopping point.
-- **M11c M (Right-hand collaborative task list & rollover):** persistent, collapsible right-hand task panel with no hard item cap (grouped/collapsible by course or chapter, with a collapsed *Due / Suggested* drawer underneath). Each task is either criteria-backed (linked to a block/target with `countsWhen`) or a manual/admin item (e.g., cheat sheet update). Planner collaborates via propose-then-accept (e.g., offering a follow-up check after an assisted attempt) rather than silently piling up tasks; server code auto-completes criteria-backed tasks only when validated M8 evidence satisfies `countsWhen`. Manual completion never grants credit. On opening a new study day (configurable `studyDayStartHour`, default `5` AM local), lazy rollover leaves active work, drafts and in-flight turns alone. It surfaces unfinished tasks in a *"Carry over from yesterday?"* strip (plus an optional 30-second end-of-day wrap-up).
+- **M11c M (Right-hand collaborative task list & rollover):** persistent, collapsible right-hand task panel with no hard item cap (grouped/collapsible by course or chapter, with a collapsed _Due / Suggested_ drawer underneath). Each task is either criteria-backed (linked to a block/target with `countsWhen`) or a manual/admin item (e.g., cheat sheet update). Planner collaborates via propose-then-accept (e.g., offering a follow-up check after an assisted attempt) rather than silently piling up tasks; server code auto-completes criteria-backed tasks only when validated M8 evidence satisfies `countsWhen`. Manual completion never grants credit. On opening a new study day (configurable `studyDayStartHour`, default `5` AM local), lazy rollover leaves active work, drafts and in-flight turns alone. It surfaces unfinished tasks in a _"Carry over from yesterday?"_ strip (plus an optional 30-second end-of-day wrap-up).
 - **M11d L/M (Compact learner profile):** tiny, user-editable global + per-course learner profile (hard-capped ~300 tokens total) injected into the prompt and treated as testable hypotheses rather than fixed truth. Tutor proposes a profile update only after repeated observations, never silently rewriting it every turn.
 
 ## M12 · Realistic exams
@@ -80,6 +90,7 @@ Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by s
 ## M14 · Installable PWA (last milestone)
 
 **M14a L/M:** package Manta as an installable Progressive Web App so one centrally updated web app works cleanly on iPad, Android, and desktop without native builds or App Store distribution:
+
 - Add web app manifest (`name`, `short_name`, `start_url`, `display: "standalone"`, theme/background colors, 192px/512px icons, iOS touch icon/meta tags).
 - Add a minimal service worker for static app-shell assets only—never cache stale `/api/*`, auth, SSE streams, or exam-cutoff responses. Handle app updates cleanly without losing unsent drafts.
 - Document and verify a private HTTPS serving/tunneling path (e.g., Tailscale HTTPS or private reverse proxy, required by iOS Safari for service workers and standalone install; keep single-user server unexposed to the public internet).

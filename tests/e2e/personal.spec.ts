@@ -20,6 +20,7 @@ async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
+  let grading: { targetId: string; turnId: string } | undefined
   registerChat(
     app,
     store,
@@ -33,6 +34,21 @@ async function setup() {
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (grading && toolKit?.assessment) {
+        await toolKit.assessment.execute('grade', {
+          observations: [
+            {
+              targetId: grading.targetId,
+              sourceRef: `turn:${grading.turnId}`,
+              outcome: 'partial',
+              help: 'unknown',
+              reason: 'Missing justification',
+            },
+          ],
+        })
+        emit('Here is my assessment.')
+        return
+      }
       if (last.includes('stop-visual')) {
         emit('working')
         onVisual?.({
@@ -71,8 +87,62 @@ async function setup() {
     },
     lib,
   )
-  return { app, prompts, url: await app.listen({ host: '127.0.0.1', port: 0 }) }
+  return {
+    app,
+    prompts,
+    grade: (input: typeof grading) => {
+      grading = input
+    },
+    url: await app.listen({ host: '127.0.0.1', port: 0 }),
+  }
 }
+
+test('correct a grade and inspect the old verdict after reload', async ({ page }) => {
+  const { app, grade, url } = await setup()
+  try {
+    const target = await app.inject({
+      method: 'POST',
+      url: '/api/targets',
+      payload: {
+        kind: 'proof',
+        title: 'Justify a cancellation',
+        action: 'Write the justification',
+        countsWhen: 'Justifies cancellation',
+      },
+    })
+    const targetId = target.json().id as string
+    await page.route('**/api/chat', (route) => {
+      grade({ targetId, turnId: route.request().postDataJSON().turnId })
+      return route.continue()
+    })
+    await page.goto(url)
+    await page.getByLabel('Assess this submission').selectOption(targetId)
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('The factor is nonzero, so cancellation is valid.')
+    await draft.press('Enter')
+    await page
+      .getByText('Justify a cancellation · partial · help uncertain', { exact: true })
+      .click()
+    await page.getByRole('button', { name: 'Correct or dispute' }).click()
+    await page.getByLabel('Verdict').selectOption('correct')
+    await page
+      .getByLabel('Reason', { exact: true })
+      .fill('The work explicitly states the factor is nonzero.')
+    await page.getByRole('button', { name: 'Save verdict' }).click()
+    const updated = page.getByText('Justify a cancellation · correct · help uncertain', {
+      exact: true,
+    })
+    await expect(updated).toBeVisible()
+    await page.reload()
+    await updated.click()
+    await page.getByRole('button', { name: 'Grading history' }).click()
+    await expect(page.getByText('partial: Missing justification')).toBeVisible()
+    await expect(page.getByText('The factor is nonzero, so cancellation is valid.')).toBeVisible()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
 
 test('personal composer: Stop, reload, retry and Hint use durable turns only', async ({ page }) => {
   const { app, prompts, url } = await setup()

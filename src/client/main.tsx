@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AssessmentFeedback } from './AssessmentFeedback.tsx'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp,
@@ -181,11 +182,13 @@ function Turns({
   onVisualAsk,
   onOpenCitation,
   onOpenNotebook,
+  refreshGrades,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
+  refreshGrades?: () => Promise<void>
 }) {
   return messages.map((m, i) =>
     m.role === 'user' ? (
@@ -220,15 +223,12 @@ function Turns({
         )}
         {m.text && <Prose text={m.text} />}
         {m.feedback?.map((f) => (
-          <details className="reason" key={f.title + f.sourceRef}>
-            <summary>
-              {f.title} · {f.outcome} · {f.help === 'unknown' ? 'help uncertain' : f.help}
-            </summary>
-            <Prose text={f.reason} />
-            <small>
-              {f.failureMode?.replace('_', ' ')} · {f.sourceRef}
-            </small>
-          </details>
+          <AssessmentFeedback
+            key={f.id}
+            feedback={f}
+            refresh={refreshGrades}
+            openPage={onOpenNotebook}
+          />
         ))}
       </div>
     ),
@@ -932,6 +932,7 @@ function App() {
                     </div>
                     <Turns
                       messages={personal.viewing.messages}
+                      refreshGrades={personal.reloadGrades}
                       onOpenCitation={openViewer}
                       onOpenNotebook={setNotebookFileId}
                     />
@@ -941,6 +942,7 @@ function App() {
                     {personal.active?.problem && <Prose text={personal.active.problem} />}
                     <Turns
                       messages={personal.messages}
+                      refreshGrades={personal.reloadGrades}
                       onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
                       onOpenCitation={openViewer}
                       onOpenNotebook={setNotebookFileId}

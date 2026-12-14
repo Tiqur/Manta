@@ -72,7 +72,7 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
-test.each(['complete', 'stop', 'invalid', 'hint'])(
+test.each(['complete', 'stop', 'invalid', 'hint', 'prior reply'])(
   'M8b: scoped assessment %s',
   async (scenario) => {
     let targetId = '',
@@ -105,13 +105,24 @@ test.each(['complete', 'stop', 'invalid', 'hint'])(
           countsWhen: 'Without cues',
         })
       ).json().id
-      if (scenario === 'hint') {
-        a.store.begin({ ...request, turnId: 'cue', intent: 'hint', text: 'Hint' })
-        a.store.finish('cue', 'stopped')
+      const priorReply = scenario === 'prior reply'
+      if (scenario === 'hint' || priorReply) {
+        if (priorReply) {
+          a.store.begin({ ...request, turnId: 'cue' })
+          a.store.finish('cue', 'complete', 'Use cofactor expansion.')
+          await a.app.inject({
+            method: 'PATCH',
+            url: '/api/blocks/b',
+            payload: { action: 'edit', revision: 1, draft: request.text },
+          })
+        } else {
+          a.store.begin({ ...request, turnId: 'cue', intent: 'hint', text: 'Hint' })
+          a.store.finish('cue', 'stopped')
+        }
       }
       const payload = {
         ...request,
-        revision: scenario === 'hint' ? 1 : 0,
+        revision: priorReply ? 2 : scenario === 'hint' ? 1 : 0,
         evidence: { targetIds: [targetId] },
       }
       await a.post('chat', payload)
@@ -125,7 +136,10 @@ test.each(['complete', 'stop', 'invalid', 'hint'])(
       } else {
         expect(attempt.assessments).toHaveLength(1)
         expect(replay.feedback).toMatchObject([
-          { help: scenario === 'hint' ? 'unknown' : 'independent', reason: 'Correct expansion' },
+          {
+            help: scenario === 'hint' || priorReply ? 'unknown' : 'independent',
+            reason: 'Correct expansion',
+          },
         ])
       }
     } finally {
@@ -133,6 +147,105 @@ test.each(['complete', 'stop', 'invalid', 'hint'])(
     }
   },
 )
+test('M8c: correcting a verdict preserves original and repair evidence without promoting help', async () => {
+  let targetId = '',
+    sourceRef = 'turn:one'
+  const a = setup(async (_, _chat, _signal, emit, _summary, _visual, kit) => {
+    await kit?.assessment?.execute('grade', {
+      observations: [
+        {
+          targetId,
+          sourceRef,
+          help: 'assisted',
+          outcome: 'partial',
+          reason: 'Missing justification',
+          failureMode: 'proof_gap',
+        },
+      ],
+    })
+    emit('Feedback')
+  })
+  const attempt = async () => (await a.app.inject('/api/blocks/b/attempts')).json()[0]
+  const change = (observationId: string, outcome = 'correct') =>
+    a.post('attempts/one/override', { observationId, outcome, reason: 'The line is justified.' })
+  try {
+    await a.post('blocks', initial)
+    targetId = (
+      await a.post('targets', {
+        kind: 'proof',
+        title: 'Proof',
+        action: 'Justify the implication',
+        countsWhen: 'Use a valid argument',
+      })
+    ).json().id
+    await a.post('chat', { ...request, evidence: { targetIds: [targetId] } })
+    const original = (await attempt()).assessments[0]
+    const draftRepair = async (revision: number) => {
+      const response = await a.app.inject({
+        method: 'PATCH',
+        url: '/api/blocks/b',
+        payload: { revision, action: 'edit', draft: request.text },
+      })
+      expect(response.statusCode).toBe(200)
+      return response.json().revision as number
+    }
+    const repair = {
+      ...request,
+      turnId: 'repair',
+      revision: await draftRepair(1),
+      evidence: { repairOf: 'one' },
+    }
+    sourceRef = 'turn:repair'
+    await a.post('chat', repair)
+    const repaired = (await attempt()).assessments[1]
+    const current = repaired.observations.find((o: { revision: number }) => o.revision === 0)
+    expect((await change(original.observations[0].id)).statusCode).toBe(409)
+    expect((await change(current.id, 'invented')).statusCode).toBe(400)
+    a.store.begin({
+      ...repair,
+      turnId: 'pending-repair',
+      revision: await draftRepair(repair.revision + 1),
+    })
+    expect((await change(current.id)).statusCode).toBe(409)
+    a.store.finish('pending-repair', 'stopped')
+    expect((await change(current.id, 'unclear')).json().assessmentStatus).toBe('disputed')
+    expect((await change(current.id)).statusCode).toBe(409)
+    const disputed = (await attempt()).assessments[2]
+    expect(
+      (
+        await change(disputed.observations.find((o: { revision: number }) => o.revision === 0).id)
+      ).json().assessmentStatus,
+    ).toBe('assessed')
+    const { assessments, revisions } = await attempt()
+    expect(revisions).toEqual([['turn:one'], ['turn:repair'], ['turn:pending-repair']])
+    expect(assessments.filter((x: { effective: boolean }) => x.effective)).toHaveLength(1)
+    expect(assessments[0]).toEqual({ ...original, effective: false })
+    expect(assessments[3].observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          revision: 0,
+          sourceRef: 'turn:one',
+          help: 'assisted',
+          outcome: 'correct',
+          failureMode: null,
+          createdAt: current.createdAt,
+        }),
+        expect.objectContaining({
+          revision: 1,
+          sourceRef: 'turn:repair',
+          outcome: 'partial',
+          failureMode: 'proof_gap',
+        }),
+      ]),
+    )
+    expect((await a.app.inject('/api/turns/one')).json().feedback[0]).toMatchObject({
+      outcome: 'correct',
+      help: 'assisted',
+    })
+  } finally {
+    await a.app.close()
+  }
+})
 test('commit, stale replay, hint privacy, provider failure, restart and retry context', async () => {
   const prompts: string[][] = []
   const run: typeof tutor = async (_, chat, signal, emit) => {

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
-import { targetKinds } from '../shared/evidence.ts'
+import { outcomes, targetKinds } from '../shared/evidence.ts'
 
 export const EVIDENCE_SQL = `CREATE TABLE IF NOT EXISTS targets (
   id TEXT PRIMARY KEY,
@@ -195,7 +195,74 @@ export function snapshotFiles(db: DatabaseSync, turnId: string) {
   ).run(turnId, turnId)
 }
 
-export function registerEvidence(app: FastifyInstance, db: DatabaseSync, clock: () => number) {
+export function registerEvidence(
+  app: FastifyInstance,
+  db: DatabaseSync,
+  clock: () => number,
+  atomic: <T>(fn: () => T) => T,
+) {
+  app.post<{ Params: { id: string } }>('/api/attempts/:id/override', async (req, res) => {
+    const attemptId = field(req.params.id, 128)
+    const body = object(req.body)
+    const observationId = field(body.observationId, 128)
+    const outcome = field(body.outcome)
+    const reason = field(body.reason)
+    if (Object.keys(body).length !== 3 || !outcomes.some((value) => value === outcome))
+      invalid('Expected an observation, verdict and reason')
+    return atomic(() => {
+      if (!db.prepare('SELECT 1 FROM attempts WHERE id=?').get(attemptId))
+        return res.code(404).send({ error: 'Unknown attempt' })
+      const current = db
+        .prepare(
+          `SELECT o.assessmentId FROM observations o
+        JOIN assessments a ON a.id=o.assessmentId AND a.effective=1
+        WHERE o.id=? AND o.attemptId=?`,
+        )
+        .get(observationId, attemptId)
+      if (!current)
+        return res.code(409).send({ error: 'This assessment has changed. Reload before editing.' })
+      if (
+        db
+          .prepare(
+            `SELECT 1 FROM attempt_work w JOIN turns t ON t.id=w.turnId
+        WHERE w.attemptId=? AND t.status='pending' LIMIT 1`,
+          )
+          .get(attemptId)
+      )
+        return res.code(409).send({ error: 'Wait for the current attempt to finish.' })
+      const assessmentId = randomUUID()
+      db.prepare('UPDATE assessments SET effective=0 WHERE id=?').run(current.assessmentId)
+      db.prepare(
+        `INSERT INTO assessments(id,attemptId,source,effective,supersedesId,createdAt)
+        VALUES(?,?,'user_override',1,?,?)`,
+      ).run(assessmentId, attemptId, current.assessmentId, clock())
+      db.prepare(
+        `INSERT INTO observations(id,attemptId,assessmentId,targetId,revision,sourceRef,outcome,help,failureMode,reason,createdAt)
+        SELECT lower(hex(randomblob(16))),attemptId,?,targetId,revision,sourceRef,
+          CASE WHEN id=? THEN ? ELSE outcome END,help,
+          CASE WHEN id=? THEN NULL ELSE failureMode END,
+          CASE WHEN id=? THEN ? ELSE reason END,createdAt
+        FROM observations WHERE assessmentId=?`,
+      ).run(
+        assessmentId,
+        observationId,
+        outcome,
+        observationId,
+        observationId,
+        reason,
+        current.assessmentId,
+      )
+      const disputed = db
+        .prepare("SELECT 1 FROM observations WHERE assessmentId=? AND outcome='unclear' LIMIT 1")
+        .get(assessmentId)
+      const assessmentStatus = disputed ? 'disputed' : 'assessed'
+      db.prepare('UPDATE attempts SET assessmentStatus=? WHERE id=?').run(
+        assessmentStatus,
+        attemptId,
+      )
+      return { assessmentId, assessmentStatus }
+    })
+  })
   app.post('/api/targets', async (req) => {
     const b = object(req.body),
       kind = field(b.kind),
@@ -260,16 +327,14 @@ export function registerEvidence(app: FastifyInstance, db: DatabaseSync, clock: 
       .prepare('SELECT * FROM attempts WHERE blockId=? ORDER BY submittedAt,rowid')
       .all(key)
       .map((a) => {
-        const steps = work
-          .all(a.id)
-          .map((w) => ({
-            ...w,
-            refs: [
-              `turn:${w.turnId}`,
-              ...JSON.parse(String(w.files)).map((f: string) => `file:${f}`),
-            ],
-            helpRefs: help.all(key, w.ordinal, key, w.ordinal).map((h) => h.ref),
-          }))
+        const steps = work.all(a.id).map((w) => ({
+          ...w,
+          refs: [
+            `turn:${w.turnId}`,
+            ...JSON.parse(String(w.files)).map((f: string) => `file:${f}`),
+          ],
+          helpRefs: help.all(key, w.ordinal, key, w.ordinal).map((h) => h.ref),
+        }))
         return {
           ...a,
           intended: JSON.parse(String(a.intended)),

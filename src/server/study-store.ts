@@ -142,13 +142,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     .get()
     ?.sql?.toString()
     .includes('fts5')
-  registerEvidence(app, db, clock)
+  registerEvidence(app, db, clock, atomic)
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
   const feedbackFor = db.prepare(
-    `SELECT g.title,o.outcome,o.help,o.reason,o.sourceRef,o.failureMode FROM attempt_work w JOIN assessments a ON a.attemptId=w.attemptId AND a.effective=1 JOIN observations o ON o.assessmentId=a.id AND o.revision=w.revision JOIN targets g ON g.id=o.targetId WHERE w.turnId=?`,
+    `SELECT o.id,o.attemptId,t.blockId,o.targetId,o.revision,g.title,o.outcome,o.help,o.reason,o.sourceRef,o.failureMode FROM attempt_work w JOIN turns t ON t.id=w.turnId JOIN assessments a ON a.attemptId=w.attemptId AND a.effective=1 JOIN observations o ON o.assessmentId=a.id AND o.revision=w.revision JOIN targets g ON g.id=o.targetId WHERE w.turnId=?`,
   )
   function turnOut(row: Record<string, unknown>): Turn {
     const {

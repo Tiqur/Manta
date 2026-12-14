@@ -27,7 +27,7 @@ type Snapshot = {
   parked: Parked[]
 }
 export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'offline' | 'conflict'
-type Viewing = { title: string; status: string; turns: Turn[] }
+type Viewing = { id: string; title: string; status: string; turns: Turn[] }
 
 function isConflict(e: unknown) {
   const body = (e as { body?: { current?: unknown } })?.body
@@ -291,9 +291,9 @@ export function usePersonal(
         { revision: active.revision, action: 'finish' },
         'PATCH',
       )) as Active
-      setViewing({ title: b.title, status: b.status, turns })
+      setViewing({ id: active.id, title: b.title, status: b.status, turns })
       await load()
-      setViewing({ title: b.title, status: b.status, turns })
+      setViewing({ id: active.id, title: b.title, status: b.status, turns })
     } catch {
       fail('Could not finish this session.')
       await load().catch(() => {})
@@ -303,7 +303,7 @@ export function usePersonal(
     if (demo) return
     try {
       const b = (await api('blocks/' + id)) as Active & { turns: Turn[] }
-      setViewing({ title: b.title, status: b.status, turns: b.turns })
+      setViewing({ id, title: b.title, status: b.status, turns: b.turns })
     } catch {
       fail('Could not open that session.')
     }
@@ -508,5 +508,13 @@ export function usePersonal(
     restore,
     discardLocal,
     reload: load,
+    reloadGrades: async () => {
+      if (!viewing) {
+        await load()
+        return
+      }
+      const { turns } = (await api('blocks/' + encodeURIComponent(viewing.id))) as { turns: Turn[] }
+      setViewing((current) => (current?.id === viewing.id ? { ...current, turns } : current))
+    },
   }
 }

@@ -155,6 +155,11 @@ export type Submission = Choice & {
   intent: 'message' | 'hint'
 }
 export type Feedback = {
+  id: string
+  attemptId: string
+  blockId: string
+  targetId: string
+  revision: number
   title: string
   outcome: string
   help: string
