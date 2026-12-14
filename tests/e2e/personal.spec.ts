@@ -1483,6 +1483,10 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
         )
         .run(`d-${id}`, `c-${id}`, id, pageNum)
     }
+    await page.route('**/api/files/pagefile2/original', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await route.continue()
+    })
     await page.goto(url)
     const composer = page.getByLabel('Message tutor')
     await composer.fill('check both pages')
@@ -1497,12 +1501,42 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
     await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
     await expect(popover).toContainText('Check this line')
     await expect(popover).toContainText('Key step')
+    await expect(popover.locator('.pagePopoverMark.correction')).toHaveCount(1)
+    const previewBox = popover.locator('.pagePopoverPreview')
+    const beforeBox = (await previewBox.boundingBox())!
+    await page.evaluate(() => {
+      const w = window as unknown as { __skeletonHits: number; __skeletonObs: MutationObserver }
+      w.__skeletonHits = 0
+      const obs = new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes)
+            if (
+              node instanceof HTMLElement &&
+              (node.matches('.pagePopoverSkeletonFrame') ||
+                node.querySelector('.pagePopoverSkeletonFrame'))
+            )
+              w.__skeletonHits++
+      })
+      obs.observe(document.body, { childList: true, subtree: true })
+      w.__skeletonObs = obs
+    })
     await page.keyboard.press('ArrowRight')
     await expect(popover.locator('.pagePopoverTitle')).toContainText('Algebra.note · p.4')
     await expect(popover.locator('.pagePopoverTitle')).toContainText('2 / 2')
     await expect(popover.locator('.pagePopoverNav')).toContainText('Page 2 of 2')
     await expect(popover).toContainText('Check second page')
     await expect(popover).not.toContainText('Check this line')
+    await expect(popover.locator('.pagePopoverSkeletonFrame')).toHaveCount(0)
+    const afterBox = (await previewBox.boundingBox())!
+    expect(Math.abs(afterBox.height - beforeBox.height)).toBeLessThan(1)
+    await expect(popover.locator('.pagePopoverMark.hint')).toHaveCount(1)
+    expect(
+      await page.evaluate(() => {
+        const w = window as unknown as { __skeletonHits: number; __skeletonObs: MutationObserver }
+        w.__skeletonObs.disconnect()
+        return w.__skeletonHits
+      }),
+    ).toBe(0)
     await popover.getByRole('button', { name: 'Next annotated page' }).click()
     await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
     await popover.getByRole('button', { name: 'Previous annotated page' }).click()

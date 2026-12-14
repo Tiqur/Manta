@@ -448,41 +448,93 @@ function PageAnnotationPopover({
   const [index, setIndex] = useState(0)
   const page = pages[Math.min(index, pages.length - 1)]
   const canvas = useRef<HTMLCanvasElement>(null)
+  const cache = useRef(new Map<string, { img: HTMLImageElement; revoke: string }>())
+  const inflight = useRef(new Map<string, Promise<HTMLImageElement>>())
   const dark = useDarkPages()
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [hasImage, setHasImage] = useState(false)
   const [active, setActive] = useState(-1)
   const [selected, select] = useState(-1)
+  const pageIdsKey = pages.map((item) => item.fileId).join('|')
+  function loadPage(fileId: string) {
+    const cached = cache.current.get(fileId)
+    if (cached) return Promise.resolve(cached.img)
+    const existing = inflight.current.get(fileId)
+    if (existing) return existing
+    const pending = (async () => {
+      const res = await fetch(`/api/files/${fileId}/original`, {
+        headers: { 'x-manta': '1' },
+      })
+      if (!res.ok) throw Error()
+      const revoke = URL.createObjectURL(await res.blob())
+      const img = new Image()
+      img.src = revoke
+      try {
+        await img.decode()
+      } catch (error) {
+        URL.revokeObjectURL(revoke)
+        throw error
+      }
+      cache.current.set(fileId, { img, revoke })
+      return img
+    })()
+    inflight.current.set(fileId, pending)
+    void pending.finally(() => inflight.current.delete(fileId)).catch(() => {})
+    return pending
+  }
+  function paint(img: HTMLImageElement) {
+    const c = canvas.current
+    if (!c) return false
+    c.width = img.naturalWidth
+    c.height = img.naturalHeight
+    const ctx = c.getContext('2d')
+    if (!ctx) return false
+    ctx.drawImage(img, 0, 0)
+    if (dark) tintDarkCanvas(c)
+    return true
+  }
   useEffect(() => {
+    for (const fileId of pageIdsKey.split('|').filter(Boolean)) {
+      if (cache.current.has(fileId) || inflight.current.has(fileId)) continue
+      void loadPage(fileId).catch(() => {})
+    }
+  }, [pageIdsKey])
+  useEffect(() => {
+    return () => {
+      for (const { revoke } of cache.current.values()) URL.revokeObjectURL(revoke)
+      cache.current.clear()
+    }
+  }, [])
+  useLayoutEffect(() => {
     let cancelled = false
-    let revoke = ''
-    setState('loading')
     setActive(-1)
     select(-1)
-    void (async () => {
-      try {
-        const res = await fetch(`/api/files/${page.fileId}/original`, {
-          headers: { 'x-manta': '1' },
-        })
-        if (!res.ok) throw Error()
-        revoke = URL.createObjectURL(await res.blob())
-        const img = new Image()
-        img.src = revoke
-        await img.decode()
-        if (cancelled) return
-        const c = canvas.current
-        if (!c) return
-        c.width = img.naturalWidth
-        c.height = img.naturalHeight
-        c.getContext('2d')?.drawImage(img, 0, 0)
-        if (dark) tintDarkCanvas(c)
+    const cached = cache.current.get(page.fileId)
+    if (cached) {
+      if (paint(cached.img)) {
+        setHasImage(true)
         setState('ready')
-      } catch {
-        if (!cancelled) setState('error')
+      } else {
+        setState('error')
       }
-    })()
+      return
+    }
+    setState('loading')
+    void loadPage(page.fileId)
+      .then((img) => {
+        if (cancelled) return
+        if (paint(img)) {
+          setHasImage(true)
+          setState('ready')
+        } else {
+          setState('error')
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setState('error')
+      })
     return () => {
       cancelled = true
-      if (revoke) URL.revokeObjectURL(revoke)
     }
   }, [page.fileId, dark])
   const step = (delta: number) => {
@@ -550,11 +602,11 @@ function PageAnnotationPopover({
         </div>
       )}
       <div className="pagePopoverPreview">
-        {state === 'loading' && (
+        {state === 'loading' && !hasImage && (
           <div className="pagePopoverSkeletonFrame" role="status" aria-label="Loading page" />
         )}
-        {state === 'error' && <small>Page preview unavailable.</small>}
-        <span className="pagePopoverImage" hidden={state !== 'ready'}>
+        {state === 'error' && !hasImage && <small>Page preview unavailable.</small>}
+        <span className="pagePopoverImage" hidden={!hasImage}>
           <canvas ref={canvas} className="pagePopoverCanvas" aria-hidden />
           {state === 'ready' &&
             page.marks.map((m, i) => {

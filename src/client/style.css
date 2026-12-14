@@ -874,6 +874,9 @@ textarea::placeholder {
   display: block;
   line-height: 0;
 }
+.pagePopoverImage[hidden] {
+  display: none;
+}
 .pagePopoverCanvas {
   display: block;
   width: 100%;
