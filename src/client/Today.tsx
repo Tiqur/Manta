@@ -77,11 +77,7 @@ export function Today({
     }
   }
   return (
-    <section
-      className="scratch"
-      aria-label="Today planner"
-      style={{ overflowY: 'auto', display: 'block', padding: 18 }}
-    >
+    <section id="today-plan" className="planPanel" aria-label="Today planner">
       <div className="row between">
         <h2>Today</h2>
         <button onClick={close}>Close</button>

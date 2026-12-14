@@ -8,7 +8,7 @@ test('preview, math, sidebar navigation and finish preserve the prior block', as
   await page.getByRole('button', { name: 'Hint', exact: true }).click()
   await expect(page.getByText(/Compare the two arrows/)).toBeVisible()
   await page.getByRole('button', { name: 'Finish' }).click()
-  await page.locator('summary').click()
+  await page.locator('summary').first().click()
   await expect(page.getByText(/Compare the two arrows/)).toBeVisible()
   await expect(page.getByText(/Mastered/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Null space & rank', exact: true }).click()

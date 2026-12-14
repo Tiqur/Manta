@@ -58,20 +58,25 @@ export function usePersonal(
   const pending = state?.turns.at(-1)?.status === 'pending' ? state.turns.at(-1)!.id : undefined
   const activeId = state?.active?.id
 
-  function applySnapshot(snapshot: Snapshot) {
+  function applySnapshot(snapshot: Snapshot, preserveDraft = false) {
+    const keep = preserveDraft && activeRef.current?.id === snapshot.active?.id
     stateRef.current = snapshot
     set(snapshot)
     activeRef.current = snapshot.active
     syncedRef.current = snapshot.active?.draft ?? ''
-    draftRef.current = syncedRef.current
-    type(syncedRef.current)
+    if (!keep) editDraft(syncedRef.current)
     elapsedBase.current = { ms: snapshot.active?.elapsedMs ?? 0, at: performance.now() }
     loadedRef.current = true
     check(undefined)
-    if (!conflictRef.current) setSaveStatus('saved')
+    if (!conflictRef.current)
+      setSaveStatus(draftRef.current === syncedRef.current ? 'saved' : 'unsaved')
   }
-  async function load() {
-    applySnapshot((await api('workspace')) as Snapshot)
+  function editDraft(value: string) {
+    draftRef.current = value
+    type(value)
+  }
+  async function load(preserveDraft = false) {
+    applySnapshot((await api('workspace')) as Snapshot, preserveDraft)
   }
   useEffect(() => {
     if (!demo) void load().catch(() => fail('Cannot load session. Reload to try again.'))
@@ -84,7 +89,10 @@ export function usePersonal(
       checking = true
       try {
         const t: Turn = await api('turns/' + pending)
-        if (t.status !== 'pending') await load()
+        if (t.status !== 'pending') {
+          await load(true)
+          void flush()
+        }
       } catch {
         fail('Cannot check turn. Reload to reconnect.')
       } finally {
@@ -417,8 +425,7 @@ export function usePersonal(
           }),
         (revision) => {
           if (intent === 'message') {
-            type('')
-            draftRef.current = ''
+            if (draftRef.current === draftText) editDraft('')
             syncedRef.current = ''
           }
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
@@ -442,17 +449,15 @@ export function usePersonal(
         includePages() ? { 'x-manta-attachments': '1' } : { 'x-manta-attachments': '0' },
       )
       if (!result) throw Error('Stream interrupted.')
-      submittingRef.current = false
-      await load()
+      await load(true)
     } catch (e) {
-      submittingRef.current = false
       if (!dispatched) {
         fail('Draft save failed. Copy your draft before reloading.')
         return
       }
       try {
         await api('turns/' + turnId)
-        await load()
+        await load(true)
       } catch (error) {
         if ((error as Error).message.includes('(404)')) fail((e as Error).message)
         else {
@@ -464,6 +469,7 @@ export function usePersonal(
       submittingRef.current = false
       show([])
       stop(undefined)
+      if (draftRef.current !== syncedRef.current) void flush()
     }
   }
   const toMessages = (turns: Turn[]): Message[] =>
@@ -483,6 +489,7 @@ export function usePersonal(
     ])
   const lastTurn = state?.turns.at(-1)
   return {
+    editDraft,
     ready: demo || (!!state && !pending && !uncertain && !viewing),
     loaded: !!state,
     active: state?.active,

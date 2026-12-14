@@ -147,6 +147,7 @@ test('correct a grade and inspect the old verdict after reload', async ({ page }
       return route.continue()
     })
     await page.goto(url)
+    await page.getByRole('button', { name: 'Plan', exact: true }).click() // collapse default-open Plan
     await page.getByLabel('Assess this submission').selectOption(targetId)
     const draft = page.getByLabel('Message tutor')
     await draft.fill('The factor is nonzero, so cancellation is valid.')
@@ -183,9 +184,18 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
     await draft.fill('question')
     await draft.press('Enter')
     await expect(page.getByText('partial answer')).toBeVisible()
+    await expect(draft).toBeFocused()
+    await draft.fill('next message')
+    await draft.press('Enter')
+    await expect(page.getByText('partial answer')).toBeVisible()
     await page.getByRole('button', { name: 'Stop' }).click()
     await expect(page.getByText('Turn stopped.')).toBeVisible()
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveValue('next message')
+    await expect(page.getByText('Draft saved')).toBeVisible()
     await page.reload()
+    await expect(draft).toHaveValue('next message')
+    await draft.fill('')
     await page.getByRole('button', { name: 'Retry' }).click()
     await expect(page.getByText('saved answer')).toBeVisible()
     await page.getByTitle('Scratch chat (Ctrl+J)').click()
@@ -242,6 +252,7 @@ test('recovery: autosave, switch, park, finish, view and two-tab conflict', asyn
   const { app, url } = await setup()
   try {
     await page.goto(url)
+    await page.getByRole('button', { name: 'Plan', exact: true }).click() // collapse default-open Plan
     const draft = page.getByLabel('Message tutor')
     await draft.fill('first draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
@@ -361,7 +372,12 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await page.goto(url)
     await page.getByLabel('Message tutor').fill('keep my draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
+    const planner = page.getByLabel('Today planner')
+    await expect(planner).toBeVisible() // Plan is open by default, top right
     await page.getByRole('button', { name: 'Plan', exact: true }).click()
+    await expect(planner).toHaveCount(0) // collapses
+    await page.getByRole('button', { name: 'Plan', exact: true }).click()
+    await expect(planner).toBeVisible() // and reopens
     await page.getByText('New assessment target').click()
     await page.getByPlaceholder('Target title').fill('Continuity')
     await page.getByPlaceholder('Skill to demonstrate').fill('State definition')
@@ -372,6 +388,23 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('relay button opens the relay drawer, not Settings', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByRole('button', { name: /Relay/ }).click()
+    await expect(page.getByRole('dialog', { name: 'Relay' })).toBeVisible()
+    await expect(page.getByText(/is not configured on this server/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Relay' })).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -405,7 +438,7 @@ test('coverage: course panel lists targets by section with untested status', asy
     await expect(page.getByText('Chapter 3')).toBeVisible()
     await expect(page.getByText(/Diagonalize a matrix · procedure · Untested/)).toBeVisible()
     await page.getByLabel('Coverage grouping').selectOption('type')
-    await expect(page.getByText('procedure', { exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Courses' }).getByText('procedure', { exact: true })).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

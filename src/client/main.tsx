@@ -121,6 +121,15 @@ function ArtifactView({
     </details>
   )
 }
+type RelayStatus = {
+  enabled: boolean
+  phase: string
+  room: string | null
+  receiverId: string
+  lastError: string | null
+  lastDeliveryAt: number | null
+  receipts: Record<string, number>
+}
 type StagedReceipt = {
   room: string
   deliveryId: string
@@ -261,10 +270,21 @@ function App() {
   const [mobile, setMobile] = useState(false)
   const [hidden, hide] = useState(false)
   const [panel, show] = useState<
-    'Settings' | 'Notebook' | 'Parked questions' | 'Linear Algebra' | 'Courses' | 'Document' | null
+    | 'Settings'
+    | 'Notebook'
+    | 'Parked questions'
+    | 'Linear Algebra'
+    | 'Courses'
+    | 'Document'
+    | 'Relay'
+    | null
   >(null)
   const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
-  const [relayStatus, setRelayStatus] = useState<{ enabled: boolean; phase: string }>()
+  const [relayStatus, setRelayStatus] = useState<RelayStatus>()
+  const loadRelay = () =>
+    void api('relay/status')
+      .then((s) => setRelayStatus(s as RelayStatus))
+      .catch(() => {})
   const includePagesRef = useRef(true)
   const [includeArmed, setIncludeArmed] = useState(true)
   const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
@@ -292,7 +312,7 @@ function App() {
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
-  const [planning, plan] = useState(false)
+  const [planning, plan] = useState(true)
   useEffect(() => {
     if (!demo)
       void api('targets')
@@ -458,10 +478,7 @@ function App() {
   }, [])
   useEffect(() => {
     if (demo) return
-    const load = () =>
-      void api('relay/status')
-        .then((s) => setRelayStatus(s as { enabled: boolean; phase: string }))
-        .catch(() => {})
+    const load = loadRelay
     load()
     loadReceipts()
     const timer = setInterval(() => {
@@ -681,12 +698,12 @@ function App() {
         }}
       >
         <textarea
-          disabled={!personal.ready || busy}
+          disabled={(!personal.loaded && !demo) || !!personal.viewing}
           rows={1}
           maxLength={16000}
           value={text}
           onChange={(e) => {
-            ;(temp ? noteSet : type)(e.target.value)
+            ;(temp ? noteSet : personal.editDraft)(e.target.value)
             e.target.style.height = 'auto'
             e.target.style.height = e.target.scrollHeight + 'px'
           }}
@@ -738,7 +755,8 @@ function App() {
           </div>
           <button
             aria-label={busy ? 'Stop' : 'Send'}
-            className="primary send"
+            className="send"
+            onMouseDown={(e) => e.preventDefault()}
             disabled={!personal.ready || (!busy && !text.trim())}
           >
             {busy ? <Square size={14} /> : <ArrowUp />}
@@ -866,15 +884,16 @@ function App() {
           {!demo && (
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
-                disabled={busy || !!detour || !personal.ready}
+                aria-expanded={planning}
+                aria-controls="today-plan"
                 onClick={() => plan(!planning)}
               >
                 Plan
               </button>
               <button
                 type="button"
-                title="Notebook relay connection — open Settings"
-                onClick={() => show('Settings')}
+                title="Notebook relay — status and controls"
+                onClick={() => show('Relay')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -910,350 +929,376 @@ function App() {
             </span>
           )}
         </header>
-        <main
-          ref={timeline}
-          onScroll={(e) => {
-            const t = e.currentTarget
-            pinned.current = t.scrollHeight - t.scrollTop - t.clientHeight < 44
-          }}
-        >
-          <div className="column">
-            {history.map((b, i) => (
-              <details className="summary" key={i}>
-                <summary className="row">
-                  {b.done ? <Check /> : <CirclePause />}
-                  {(lessons[b.id] ?? general).title}
-                  <span className="mono">
-                    {b.done ? 'Finished' : 'Paused'} · {format(b.elapsed)}
-                  </span>
-                  <ChevronDown />
-                </summary>
-                <Lesson item={b} />
-              </details>
-            ))}
-            <article className={l === general ? '' : 'focused'}>
-              {l !== general && (
-                <div className="row blockTitle">
-                  <h1>{l.title}</h1>
-                  <span className="timer mono">
-                    <Clock3 size={14} />
-                    {format(current.elapsed)} / {l.time}m
-                  </span>
-                </div>
-              )}
-              {!demo ? (
-                personal.viewing ? (
-                  <>
-                    <div className="row actions">
-                      <span>
-                        {personal.viewing.title} · {personal.viewing.status}
+        <div className="workspaceBody">
+          <div className="chatPane">
+            <main
+              ref={timeline}
+              onScroll={(e) => {
+                const t = e.currentTarget
+                pinned.current = t.scrollHeight - t.scrollTop - t.clientHeight < 44
+              }}
+            >
+              <div className="column">
+                {history.map((b, i) => (
+                  <details className="summary" key={i}>
+                    <summary className="row">
+                      {b.done ? <Check /> : <CirclePause />}
+                      {(lessons[b.id] ?? general).title}
+                      <span className="mono">
+                        {b.done ? 'Finished' : 'Paused'} · {format(b.elapsed)}
                       </span>
-                      <button disabled={busy} onClick={() => personal.back()}>
-                        Back to Today
-                      </button>
+                      <ChevronDown />
+                    </summary>
+                    <Lesson item={b} />
+                  </details>
+                ))}
+                <article className={l === general ? '' : 'focused'}>
+                  {l !== general && (
+                    <div className="row blockTitle">
+                      <h1>{l.title}</h1>
+                      <span className="timer mono">
+                        <Clock3 size={14} />
+                        {format(current.elapsed)} / {l.time}m
+                      </span>
                     </div>
-                    <Turns
-                      messages={personal.viewing.messages}
-                      refreshGrades={personal.reloadGrades}
-                      onOpenCitation={openViewer}
-                      onOpenNotebook={setNotebookFileId}
-                    />
-                  </>
-                ) : (
-                  <>
-                    {personal.active?.problem && <Prose text={personal.active.problem} />}
-                    <Turns
-                      messages={personal.messages}
-                      refreshGrades={personal.reloadGrades}
-                      onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
-                      onOpenCitation={openViewer}
-                      onOpenNotebook={setNotebookFileId}
-                    />
-                    <div className="row actions">
-                      {personal.active &&
-                        (personal.active.problem?.trim() ||
-                          personal.messages.length > 0 ||
-                          draft.trim()) && (
+                  )}
+                  {!demo ? (
+                    personal.viewing ? (
+                      <>
+                        <div className="row actions">
+                          <span>
+                            {personal.viewing.title} · {personal.viewing.status}
+                          </span>
+                          <button disabled={busy} onClick={() => personal.back()}>
+                            Back to Today
+                          </button>
+                        </div>
+                        <Turns
+                          messages={personal.viewing.messages}
+                          refreshGrades={personal.reloadGrades}
+                          onOpenCitation={openViewer}
+                          onOpenNotebook={setNotebookFileId}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {personal.active?.problem && <Prose text={personal.active.problem} />}
+                        <Turns
+                          messages={personal.messages}
+                          refreshGrades={personal.reloadGrades}
+                          onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
+                          onOpenCitation={openViewer}
+                          onOpenNotebook={setNotebookFileId}
+                        />
+                        <div className="row actions">
+                          {personal.active &&
+                            (personal.active.problem?.trim() ||
+                              personal.messages.length > 0 ||
+                              draft.trim()) && (
+                              <button
+                                disabled={busy || !personal.ready}
+                                onClick={() => void send('Give me one small hint.', false, 'hint')}
+                              >
+                                <Lightbulb />
+                                Hint
+                              </button>
+                            )}
+                          {!demo &&
+                            personal.active &&
+                            (personal.active.problem?.trim() ||
+                              personal.messages.length > 0 ||
+                              draft.trim()) && (
+                              <button
+                                disabled={busy || !!detour || !personal.active || demo}
+                                title={
+                                  detour
+                                    ? 'A detour is already running (no nesting)'
+                                    : 'Park the current step for a 5-minute prerequisite detour'
+                                }
+                                onClick={() => {
+                                  setDetourTopicInput('')
+                                  setDetourArming(true)
+                                }}
+                              >
+                                Detour
+                              </button>
+                            )}
+                          {retry && (
+                            <button
+                              disabled={
+                                busy ||
+                                !personal.ready ||
+                                (retry.intent === 'message' && !!draft && draft !== retry.userText)
+                              }
+                              onClick={() => void send(retry.userText, false, retry.intent)}
+                            >
+                              <RotateCcw />
+                              Retry
+                            </button>
+                          )}
+                          {personal.active &&
+                            (personal.active.problem?.trim() ||
+                              personal.messages.length > 0 ||
+                              draft.trim()) && (
+                              <button
+                                className="finish"
+                                disabled={busy || !personal.ready}
+                                onClick={() => void personal.finishBlock()}
+                              >
+                                Finish <Check />
+                              </button>
+                            )}
+                        </div>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <Lesson item={current} />
+                      {l === general ? (
+                        <div className="row actions">
+                          {lessons.map((lesson, id) => {
+                            const prior = history.findLast((b) => b.id === id)
+                            if (prior?.done || (!prior && lesson.group !== 'Review due'))
+                              return null
+                            return (
+                              <button key={id} disabled={busy} onClick={() => navigate(id)}>
+                                {prior ? 'Resume' : 'Review'} · {lesson.title} <ArrowRight />
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <div className="row actions">
                           <button
-                            disabled={busy || !personal.ready}
-                            onClick={() => void send('Give me one small hint.', false, 'hint')}
+                            disabled={busy}
+                            onClick={() => {
+                              if (live) void send('Give me one small hint.', false, 'hint')
+                              else add({ role: 'assistant', text: l.hint })
+                            }}
                           >
                             <Lightbulb />
                             Hint
                           </button>
-                        )}
-                      {!demo &&
-                        personal.active &&
-                        (personal.active.problem?.trim() ||
-                          personal.messages.length > 0 ||
-                          draft.trim()) && (
                           <button
-                            disabled={busy || !!detour || !personal.active || demo}
-                            title={
-                              detour
-                                ? 'A detour is already running (no nesting)'
-                                : 'Park the current step for a 5-minute prerequisite detour'
-                            }
-                            style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
-                            onClick={() => {
-                              setDetourTopicInput('')
-                              setDetourArming(true)
-                            }}
+                            disabled={busy}
+                            onClick={() => add({ role: 'assistant', text: l.review })}
                           >
-                            Detour
+                            Show explanation
                           </button>
-                        )}
-                      {retry && (
-                        <button
-                          disabled={
-                            busy ||
-                            !personal.ready ||
-                            (retry.intent === 'message' && !!draft && draft !== retry.userText)
-                          }
-                          onClick={() => void send(retry.userText, false, retry.intent)}
-                        >
-                          <RotateCcw />
-                          Retry
-                        </button>
-                      )}
-                      {personal.active &&
-                        (personal.active.problem?.trim() ||
-                          personal.messages.length > 0 ||
-                          draft.trim()) && (
                           <button
                             className="finish"
-                            disabled={busy || !personal.ready}
-                            onClick={() => void personal.finishBlock()}
+                            disabled={busy}
+                            onClick={() => navigate(-1, true)}
                           >
                             Finish <Check />
                           </button>
-                        )}
-                    </div>
-                  </>
-                )
-              ) : (
-                <>
-                  <Lesson item={current} />
-                  {l === general ? (
-                    <div className="row actions">
-                      {lessons.map((lesson, id) => {
-                        const prior = history.findLast((b) => b.id === id)
-                        if (prior?.done || (!prior && lesson.group !== 'Review due')) return null
-                        return (
-                          <button key={id} disabled={busy} onClick={() => navigate(id)}>
-                            {prior ? 'Resume' : 'Review'} · {lesson.title} <ArrowRight />
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="row actions">
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          if (live) void send('Give me one small hint.', false, 'hint')
-                          else add({ role: 'assistant', text: l.hint })
-                        }}
-                      >
-                        <Lightbulb />
-                        Hint
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => add({ role: 'assistant', text: l.review })}
-                      >
-                        Show explanation
-                      </button>
-                      <button className="finish" disabled={busy} onClick={() => navigate(-1, true)}>
-                        Finish <Check />
-                      </button>
-                    </div>
+                        </div>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </article>
-          </div>
-        </main>
-        <footer>
-          <div className="column">
-            <div className="row between bar">
-              <span>
-                {demo
-                  ? l === general
-                    ? 'Today'
-                    : `Practice · ${l.section}`
-                  : personal.active?.problem?.trim() || personal.messages.length > 0 || draft.trim()
-                    ? `Session elapsed ${format(personal.elapsedSec)}${personal.active?.assistanceUsed ? ' · assistance used' : ''}`
-                    : personal.active?.assistanceUsed
-                      ? 'Assistance used'
-                      : 'Today'}
-              </span>
-              {demo ? (
-                <button
-                  onClick={() => {
-                    park([...parked, draft])
-                    type('')
-                    show('Parked questions')
-                  }}
-                  disabled={!draft.trim() || busy}
-                >
-                  <Bookmark />
-                  Park question
-                </button>
-              ) : (
-                <>
-                  <small>
-                    {personal.saveStatus === 'saved' && personal.active && draft.trim()
-                      ? 'Draft saved'
-                      : personal.saveStatus === 'unsaved'
-                        ? 'Unsaved changes'
-                        : personal.saveStatus === 'saving'
-                          ? 'Saving…'
-                          : personal.saveStatus === 'offline'
-                            ? 'Not saved · retrying'
-                            : ''}
-                  </small>
-                  {draft.trim() && (
+                </article>
+              </div>
+            </main>
+            <footer>
+              <div className="column">
+                <div className="row between bar">
+                  <span>
+                    {demo
+                      ? l === general
+                        ? 'Today'
+                        : `Practice · ${l.section}`
+                      : personal.active?.problem?.trim() ||
+                          personal.messages.length > 0 ||
+                          draft.trim()
+                        ? `Session elapsed ${format(personal.elapsedSec)}${personal.active?.assistanceUsed ? ' · assistance used' : ''}`
+                        : personal.active?.assistanceUsed
+                          ? 'Assistance used'
+                          : 'Today'}
+                  </span>
+                  {demo ? (
                     <button
-                      onClick={() => void personal.park()}
-                      disabled={!personal.active || busy}
+                      onClick={() => {
+                        park([...parked, draft])
+                        type('')
+                        show('Parked questions')
+                      }}
+                      disabled={!draft.trim() || busy}
                     >
                       <Bookmark />
                       Park question
                     </button>
+                  ) : (
+                    <>
+                      <small>
+                        {personal.saveStatus === 'saved' && personal.active && draft.trim()
+                          ? 'Draft saved'
+                          : personal.saveStatus === 'unsaved'
+                            ? 'Unsaved changes'
+                            : personal.saveStatus === 'saving'
+                              ? 'Saving…'
+                              : personal.saveStatus === 'offline'
+                                ? 'Not saved · retrying'
+                                : ''}
+                      </small>
+                      {draft.trim() && (
+                        <button
+                          onClick={() => void personal.park()}
+                          disabled={!personal.active || busy}
+                        >
+                          <Bookmark />
+                          Park question
+                        </button>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </div>
-            {error && <p role="alert">{error}</p>}
-            {!demo && !personal.loaded && (
-              <button onClick={() => location.reload()}>Try again</button>
-            )}
-            {!demo && personal.saveStatus === 'conflict' && (
-              <p role="alert">
-                This session changed in another tab. Your text is still here.{' '}
-                <button type="button" onClick={() => void navigator.clipboard?.writeText(draft)}>
-                  Copy my text
-                </button>{' '}
-                <button type="button" onClick={() => void personal.discardLocal()}>
-                  Use saved version
-                </button>
-              </p>
-            )}
-            {!demo && stagedReceipts.length > 0 && (
-              <div
-                className="row"
-                style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
-                aria-label="Staged notebook pages"
-              >
-                {personal.active && (
-                  <button
-                    type="button"
-                    title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
-                    onClick={() => {
-                      includePagesRef.current = !includePagesRef.current
-                      setIncludeArmed(includePagesRef.current)
-                    }}
-                    style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
-                  >
-                    Pages: {includeArmed ? 'on' : 'off'} (
-                    {stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id).length}{' '}
-                    attached)
-                  </button>
+                </div>
+                {error && <p role="alert">{error}</p>}
+                {!demo && !personal.loaded && (
+                  <button onClick={() => location.reload()}>Try again</button>
                 )}
-                {stagedReceipts.map((r) => {
-                  let box: Bbox | null = null
-                  try {
-                    box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
-                  } catch {}
-                  return (
-                    <span
-                      key={`${r.room}:${r.deliveryId}`}
-                      style={{
-                        display: 'flex',
-                        position: 'relative',
-                        flexShrink: 0,
-                      }}
+                {!demo && personal.saveStatus === 'conflict' && (
+                  <p role="alert">
+                    This session changed in another tab. Your text is still here.{' '}
+                    <button
+                      type="button"
+                      onClick={() => void navigator.clipboard?.writeText(draft)}
                     >
+                      Copy my text
+                    </button>{' '}
+                    <button type="button" onClick={() => void personal.discardLocal()}>
+                      Use saved version
+                    </button>
+                  </p>
+                )}
+                {!demo && stagedReceipts.length > 0 && (
+                  <div
+                    className="row"
+                    style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
+                    aria-label="Staged notebook pages"
+                  >
+                    {personal.active && (
                       <button
                         type="button"
-                        title="Delete staged page"
-                        aria-label="Delete staged page"
-                        onClick={async (e) => {
-                          e.stopPropagation()
-                          try {
-                            await api(
-                              `relay/receipts/${r.room}/${r.deliveryId}`,
-                              undefined,
-                              'DELETE',
-                            )
-                            loadReceipts()
-                          } catch {
-                            fail('Could not delete that page.')
-                          }
+                        title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
+                        onClick={() => {
+                          includePagesRef.current = !includePagesRef.current
+                          setIncludeArmed(includePagesRef.current)
                         }}
-                        style={{
-                          position: 'absolute',
-                          top: 2,
-                          right: 2,
-                          zIndex: 1,
-                          fontSize: 11,
-                          lineHeight: 1,
-                          padding: '2px 5px',
-                          background: '#222',
-                          color: '#e6e6e6',
-                        }}
+                        style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
                       >
-                        ×
+                        Pages: {includeArmed ? 'on' : 'off'} (
+                        {
+                          stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id)
+                            .length
+                        }{' '}
+                        attached)
                       </button>
-                      <button
-                        type="button"
-                        title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}
-                        onClick={() => r.fileId && setNotebookFileId(r.fileId)}
-                        style={{ padding: 0, lineHeight: 0 }}
-                      >
-                        {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
-                      </button>
-                      <span style={{ position: 'absolute', right: 2, bottom: 2 }}>
-                        {personal.active ? (
-                          r.targetBlockId === personal.active.id ? (
-                            <span
-                              title="Associated with this session"
-                              aria-label="Associated with this session"
-                              style={{ color: '#3fbf72', background: '#222' }}
-                            >
-                              ✓
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              title="Associate page with this session"
-                              aria-label="Associate page with this session"
-                              style={{ fontSize: 12, padding: '1px 4px', background: '#222' }}
-                              onClick={async () => {
-                                try {
-                                  await api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
-                                    blockId: personal.active!.id,
-                                  })
-                                  loadReceipts()
-                                } catch {
-                                  fail('Could not attach that page.')
-                                }
-                              }}
-                            >
-                              +
-                            </button>
-                          )
-                        ) : null}
-                      </span>
-                    </span>
-                  )
-                })}
+                    )}
+                    {stagedReceipts.map((r) => {
+                      let box: Bbox | null = null
+                      try {
+                        box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
+                      } catch {}
+                      return (
+                        <span
+                          key={`${r.room}:${r.deliveryId}`}
+                          style={{
+                            display: 'flex',
+                            position: 'relative',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            title="Delete staged page"
+                            aria-label="Delete staged page"
+                            onClick={async (e) => {
+                              e.stopPropagation()
+                              try {
+                                await api(
+                                  `relay/receipts/${r.room}/${r.deliveryId}`,
+                                  undefined,
+                                  'DELETE',
+                                )
+                                loadReceipts()
+                              } catch {
+                                fail('Could not delete that page.')
+                              }
+                            }}
+                            style={{
+                              position: 'absolute',
+                              top: 2,
+                              right: 2,
+                              zIndex: 1,
+                              fontSize: 11,
+                              lineHeight: 1,
+                              padding: '2px 5px',
+                              background: '#222',
+                              color: '#e6e6e6',
+                            }}
+                          >
+                            ×
+                          </button>
+                          <button
+                            type="button"
+                            title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}
+                            onClick={() => r.fileId && setNotebookFileId(r.fileId)}
+                            style={{ padding: 0, lineHeight: 0 }}
+                          >
+                            {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
+                          </button>
+                          <span style={{ position: 'absolute', right: 2, bottom: 2 }}>
+                            {personal.active ? (
+                              r.targetBlockId === personal.active.id ? (
+                                <span
+                                  title="Associated with this session"
+                                  aria-label="Associated with this session"
+                                  style={{ color: '#3fbf72', background: '#222' }}
+                                >
+                                  ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  title="Associate page with this session"
+                                  aria-label="Associate page with this session"
+                                  style={{ fontSize: 12, padding: '1px 4px', background: '#222' }}
+                                  onClick={async () => {
+                                    try {
+                                      await api(
+                                        `relay/receipts/${r.room}/${r.deliveryId}/associate`,
+                                        {
+                                          blockId: personal.active!.id,
+                                        },
+                                      )
+                                      loadReceipts()
+                                    } catch {
+                                      fail('Could not attach that page.')
+                                    }
+                                  }}
+                                >
+                                  +
+                                </button>
+                              )
+                            ) : null}
+                          </span>
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
+                {composer()}
               </div>
-            )}
-            {composer()}
+            </footer>
           </div>
-        </footer>
+          {!demo && planning && (
+            <Today
+              close={() => plan(false)}
+              flush={async () => !busy && !detour && personal.ready && personal.flush()}
+              reload={personal.reload}
+            />
+          )}
+        </div>
       </div>
       {(detourArming || detour) && (
         <div
@@ -1349,20 +1394,13 @@ function App() {
                 <button type="button" onClick={() => void finishDetour('escalate')}>
                   Escalate prerequisite
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void finishDetour('gotit')}
-                  style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
-                >
+                <button type="button" onClick={() => void finishDetour('gotit')}>
                   Got it — back to task
                 </button>
               </div>
             </>
           )}
         </div>
-      )}
-      {planning && (
-        <Today close={() => plan(false)} flush={personal.flush} reload={personal.reload} />
       )}
       {scratch && (
         <div className="scratch">
@@ -1628,6 +1666,113 @@ function App() {
                     void personal.viewBlock(blockId)
                   }}
                 />
+              )}
+              {panel === 'Relay' && (
+                <>
+                  <p role="status">
+                    {!relayStatus?.enabled
+                      ? 'Relay receiver is not configured on this server. Start Manta with MANTA_RELAY=1 plus MANTA_RELAY_URL and MANTA_RELAY_TOKEN, then restart.'
+                      : relayStatus.phase === 'polling'
+                        ? 'Connected — listening for notebook pages.'
+                        : relayStatus.phase === 'checking'
+                          ? 'Connecting…'
+                          : relayStatus.phase === 'conflict'
+                            ? 'Room busy — another receiver owns this room. Connect to take over.'
+                            : relayStatus.phase === 'error'
+                              ? 'Connection error.'
+                              : 'Disconnected.'}
+                  </p>
+                  {relayStatus?.enabled && (
+                    <p className="mono">
+                      Room {relayStatus.room} · receiver {relayStatus.receiverId}
+                    </p>
+                  )}
+                  {relayStatus?.lastError && <p role="alert">{relayStatus.lastError}</p>}
+                  {relayStatus?.lastDeliveryAt && (
+                    <p>
+                      Last page received {new Date(relayStatus.lastDeliveryAt).toLocaleString()}
+                    </p>
+                  )}
+                  <div className="row">
+                    <button
+                      disabled={!relayStatus?.enabled || relayStatus?.phase === 'polling'}
+                      onClick={async () => {
+                        try {
+                          await api('relay/start', { force: true })
+                          loadRelay()
+                        } catch {
+                          fail('Relay request failed.')
+                        }
+                      }}
+                    >
+                      Connect
+                    </button>
+                    <button
+                      disabled={
+                        !relayStatus?.enabled ||
+                        relayStatus?.phase === 'stopped' ||
+                        relayStatus?.phase === 'disabled'
+                      }
+                      onClick={async () => {
+                        try {
+                          await api('relay/stop', {})
+                          loadRelay()
+                        } catch {
+                          fail('Relay request failed.')
+                        }
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                  {relayStatus && Object.keys(relayStatus.receipts).length > 0 && (
+                    <p>
+                      {Object.entries(relayStatus.receipts)
+                        .map(([state, n]) => `${state}: ${n}`)
+                        .join(' · ')}
+                    </p>
+                  )}
+                  <h3>Received pages</h3>
+                  <p>
+                    Staged pages wait here until you send them with a message. Sent pages stay
+                    available in Notebook previews.
+                  </p>
+                  {allReceipts.length === 0 ? (
+                    <p>No pages received yet.</p>
+                  ) : (
+                    allReceipts.slice(0, 10).map((r) => (
+                      <div
+                        className="row between"
+                        key={r.room + r.deliveryId}
+                        style={{ paddingBlock: 6 }}
+                      >
+                        <span>
+                          {r.noteName ?? r.payloadType} · {r.state} ·{' '}
+                          {new Date(r.createdAt).toLocaleString()}
+                        </span>
+                        {r.state === 'staged' && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await api(
+                                  `relay/receipts/${r.room}/${r.deliveryId}`,
+                                  undefined,
+                                  'DELETE',
+                                )
+                                loadReceipts()
+                                loadRelay()
+                              } catch {
+                                fail('Could not delete that page.')
+                              }
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </>
               )}
               {panel === 'Document' &&
                 (viewer ? (
