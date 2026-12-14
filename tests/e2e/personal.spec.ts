@@ -17,6 +17,7 @@ async function setup(holdVisual?: Promise<void>) {
     login: 'idle',
   }))
   const prompts: string[][] = []
+  const modelsSeen: { provider: string; model: string; topic: string; scratch: boolean }[] = []
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
@@ -28,6 +29,12 @@ async function setup(holdVisual?: Promise<void>) {
       typeof tutorModels
     >,
     async (_, chat, signal, emit, summary, onVisual, toolKit, _images, _notebook, _ids, diagnostics) => {
+      modelsSeen.push({
+        provider: chat.provider,
+        model: chat.model,
+        topic: chat.topic,
+        scratch: !!chat.scratch,
+      })
       if (chat.scratch) {
         emit('side answer')
         return
@@ -145,6 +152,7 @@ async function setup(holdVisual?: Promise<void>) {
   return {
     app,
     prompts,
+    modelsSeen,
     grade: (input: typeof grading) => {
       grading = input
     },
@@ -573,6 +581,10 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await composer.press('Enter')
     await expect(page.getByRole('checkbox', { name: 'review limits' })).toBeVisible()
     await expect(composer).toHaveValue('')
+    await composer.fill('add new task to do laundry')
+    await composer.press('Enter')
+    await expect(page.getByRole('checkbox', { name: 'do laundry' })).toBeVisible()
+    await expect(composer).toHaveValue('')
     await page.getByLabel('Message tutor').fill('keep my draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
     const planner = page.getByLabel('Today planner')
@@ -685,6 +697,102 @@ test('lesson and problem study cards return to the main draft and reopen after r
     await expect(page.getByText('Study block conversation', { exact: true })).toHaveCount(0)
     await expect(page.getByLabel('Study recap: Prove uniqueness of limits')).toContainText('Active study time')
     await expect(page.getByText(/^I just finished the problem/)).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('model overrides apply per role and persist across reload', async ({
+  page,
+}) => {
+  const { app, url, modelsSeen } = await setup()
+  try {
+    await page.route('**/api/providers', (route) =>
+      route.fulfill({
+        json: {
+          catalog: {
+            'openai-codex': {
+              connected: true,
+              models: ['base-model', 'lesson-model', 'practice-model', 'scratch-model', 'detour-model'],
+              environment: false,
+            },
+            openrouter: { connected: false, models: [], environment: false },
+          },
+          login: 'idle',
+        },
+      }),
+    )
+    await page.goto(url)
+    await page.getByText('Settings').click()
+    const setRole = async (label: string, model: string) => {
+      await page.getByLabel(`Custom model for ${label}`).check()
+      await page.getByLabel(`${label} model`).fill(model)
+      await page.getByLabel(`${label} model`).press('Enter')
+      await expect(page.getByLabel(`${label} model`)).toHaveValue(model)
+    }
+    await setRole('Lessons', 'lesson-model')
+    await setRole('Problems & Quick Checks', 'practice-model')
+    await setRole('Scratch', 'scratch-model')
+    await setRole('Detour', 'detour-model')
+    await page.keyboard.press('Escape')
+
+    await page.reload()
+    await page.getByText('Settings').click()
+    await expect(page.getByLabel('Custom model for Lessons')).toBeChecked()
+    await expect(page.getByLabel('Lessons model')).toHaveValue('lesson-model')
+    await expect(page.getByLabel('Custom model for Scratch')).toBeChecked()
+    await expect(page.getByLabel('Scratch model')).toHaveValue('scratch-model')
+    await page.keyboard.press('Escape')
+
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('Plan my session')
+    await composer.press('Enter')
+    await expect(page.getByText('saved answer', { exact: true })).toBeVisible()
+    expect(modelsSeen.at(-1)?.model).toBe('base-model')
+
+    await composer.fill('start lesson: Compactness')
+    await composer.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested lesson: Compactness' })
+    await offer.getByRole('button', { name: 'Start lesson' }).click()
+    await expect(page.locator('.activeStudyCard')).toContainText(
+      'Lesson opener: try an open cover of a closed interval.',
+    )
+    expect(modelsSeen.at(-1)?.model).toBe('lesson-model')
+    await composer.fill('question in lesson')
+    await composer.press('Enter')
+    await expect(page.locator('.activeStudyCard')).toContainText('saved answer')
+    expect(modelsSeen.at(-1)?.model).toBe('lesson-model')
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
+    expect(modelsSeen.at(-1)?.model).toBe('base-model')
+
+    await composer.fill('start problem: Prove uniqueness of limits')
+    await composer.press('Enter')
+    const problemOffer = page.getByRole('article', {
+      name: 'Suggested problem: Prove uniqueness of limits',
+    })
+    await problemOffer.getByRole('button', { name: 'Start problem' }).click()
+    await expect(page.locator('.activeStudyCard')).toContainText('Prove uniqueness of limits')
+    await composer.fill('my proof')
+    await composer.press('Enter')
+    await expect(page.locator('.activeStudyCard')).toContainText('saved answer')
+    expect(modelsSeen.at(-1)?.model).toBe('practice-model')
+
+    await page.getByTitle('Scratch chat (Ctrl+J)').click()
+    await page.getByLabel('Scratch message').fill('side question')
+    await page.getByLabel('Scratch message').press('Enter')
+    await expect(page.locator('.scratch')).toContainText('side answer')
+    expect(modelsSeen.at(-1)).toMatchObject({ model: 'scratch-model', scratch: true })
+    await page.getByText('Discard').click()
+
+    await page.getByRole('button', { name: 'Detour', exact: true }).click()
+    await page.getByText('Start 5-minute detour').click()
+    const detourDialog = page.getByRole('dialog', { name: 'Prerequisite detour' })
+    await detourDialog.getByLabel('Detour message').fill('Explain the lemma')
+    await detourDialog.getByText('Send', { exact: true }).click()
+    await expect(detourDialog).toContainText('side answer')
+    expect(modelsSeen.at(-1)).toMatchObject({ model: 'detour-model', scratch: true })
   } finally {
     app.server.closeAllConnections()
     await app.close()

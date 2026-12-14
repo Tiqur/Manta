@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api, defaultModel, type Status } from './api.ts'
-import { providers, type Choice, type Provider } from '../shared/chat.ts'
+import {
+  modelRoles,
+  providers,
+  type Choice,
+  type ModelRole,
+  type Provider,
+  type RoleOverrides,
+} from '../shared/chat.ts'
+import { isChoiceAvailable, modelRoleLabels } from './model-choice.ts'
 
 function fuzzyModelMatches(models: string[], query: string): string[] {
   const q = query.trim().toLowerCase()
@@ -31,20 +39,96 @@ function fuzzyModelMatches(models: string[], query: string): string[] {
   }
   return scored.sort((a, b) => b.score - a.score).map((x) => x.m)
 }
+function ModelPicker({
+  choice,
+  options,
+  onChange,
+  ariaLabel,
+}: {
+  choice: Choice
+  options: string[]
+  onChange: (model: string) => void
+  ariaLabel: string
+}) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const matches = fuzzyModelMatches(options, query)
+  return (
+    <span className="modelPicker">
+      <input
+        value={open ? query : choice.model}
+        placeholder="Search models…"
+        onFocus={() => {
+          setQuery('')
+          setOpen(true)
+        }}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setOpen(true)
+        }}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Enter') {
+            const first = matches[0]
+            if (first) {
+              onChange(first)
+              setOpen(false)
+            }
+          }
+        }}
+        style={{ width: '100%', boxSizing: 'border-box' }}
+        aria-label={ariaLabel}
+      />
+      {open && (
+        <div className="modelMenu">
+          {matches.slice(0, 80).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                onChange(m)
+                setOpen(false)
+                setQuery('')
+              }}
+              style={{
+                display: 'block',
+                width: '100%',
+                textAlign: 'left',
+                padding: '6px 10px',
+                fontSize: 13,
+                background: m === choice.model ? 'var(--line)' : 'transparent',
+              }}
+            >
+              {m}
+            </button>
+          ))}
+          {matches.length === 0 && (
+            <p style={{ margin: 0, padding: '6px 10px', fontSize: 13 }}>No models match.</p>
+          )}
+        </div>
+      )}
+    </span>
+  )
+}
+
 export function Settings({
   status,
   choice,
   choose,
   refresh,
+  roleOverrides,
+  onRoleChange,
 }: {
   status: Status
   choice: Choice
   choose: (c: Choice) => void
   refresh: () => Promise<void>
+  roleOverrides: RoleOverrides
+  onRoleChange: (role: ModelRole, choice: Choice | null) => void
 }) {
   const [key, setKey] = useState('')
-  const [modelQuery, setModelQuery] = useState('')
-  const [modelOpen, setModelOpen] = useState(false)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
@@ -159,77 +243,12 @@ export function Settings({
       </label>
       <label>
         Model
-        <span style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-          <input
-            value={modelOpen ? modelQuery : choice.model}
-            placeholder="Search models…"
-            onFocus={() => {
-              setModelQuery('')
-              setModelOpen(true)
-            }}
-            onChange={(e) => {
-              setModelQuery(e.target.value)
-              setModelOpen(true)
-            }}
-            onBlur={() => setModelOpen(false)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setModelOpen(false)
-              if (e.key === 'Enter') {
-                const first = fuzzyModelMatches(catalog[choice.provider].models, modelQuery)[0]
-                if (first) {
-                  choose({ ...choice, model: first })
-                  setModelOpen(false)
-                }
-              }
-            }}
-            style={{ width: '100%', boxSizing: 'border-box' }}
-            aria-label="Search and select model"
-          />
-          {modelOpen && (
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: 'calc(100% + 2px)',
-                background: 'var(--raised)',
-                border: '1px solid var(--edge)',
-                borderRadius: 6,
-                maxHeight: 220,
-                overflowY: 'auto',
-                zIndex: 5,
-              }}
-            >
-              {fuzzyModelMatches(catalog[choice.provider].models, modelQuery)
-                .slice(0, 80)
-                .map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      choose({ ...choice, model: m })
-                      setModelOpen(false)
-                      setModelQuery('')
-                    }}
-                    style={{
-                      display: 'block',
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '6px 10px',
-                      fontSize: 13,
-                      background: m === choice.model ? 'var(--line)' : 'transparent',
-                    }}
-                  >
-                    {m}
-                  </button>
-                ))}
-              {fuzzyModelMatches(catalog[choice.provider].models, modelQuery).length === 0 && (
-                <p style={{ margin: 0, padding: '6px 10px', fontSize: 13 }}>No models match.</p>
-              )}
-            </div>
-          )}
-        </span>
+        <ModelPicker
+          choice={choice}
+          options={catalog[choice.provider]?.models ?? []}
+          onChange={(model) => choose({ ...choice, model })}
+          ariaLabel="Search and select model"
+        />
       </label>
       <label>
         Reasoning effort (when supported)
@@ -242,10 +261,7 @@ export function Settings({
           <option value="high">High</option>
         </select>
       </label>
-      <label
-        className="row"
-        style={{ alignItems: 'center', gap: 8, cursor: 'pointer' }}
-      >
+      <label className="row checkRow">
         <input
           type="checkbox"
           checked={smoothStream}
@@ -278,6 +294,93 @@ export function Settings({
         Uses your selected provider for typed messages once configured. Account limits apply.
         Credentials stay on this computer.
       </p>
+      <h3>Models by role</h3>
+      <p className="roleHelp">
+        Each role uses the Tutor default unless overridden. Unavailable overrides fall back to
+        the Tutor default.
+      </p>
+      <div className="roleSettings">
+        {modelRoles.map((role) => {
+          const label = modelRoleLabels[role]
+          const override = roleOverrides[role]
+          const roleOptions = override
+            ? catalog[override.provider]?.models ?? []
+            : []
+          const unavailable = !!override && !isChoiceAvailable(override, catalog)
+          return (
+            <div className="roleSetting" key={role}>
+              <label className="roleToggle">
+                <input
+                  type="checkbox"
+                  aria-label={`Custom model for ${label}`}
+                  checked={!!override}
+                  onChange={(e) => {
+                    if (!e.target.checked) {
+                      onRoleChange(role, null)
+                      return
+                    }
+                    const options = catalog[choice.provider]?.models ?? []
+                    const model =
+                      choice.model && options.includes(choice.model)
+                        ? choice.model
+                        : defaultModel(choice.provider, options)
+                    onRoleChange(role, { ...choice, model })
+                  }}
+                />
+                <strong>{label}</strong>
+              </label>
+              {override ? (
+                <>
+                  <div className="roleModelRow">
+                    <select
+                      aria-label={`${label} provider`}
+                      value={override.provider}
+                      onChange={(e) => {
+                        const provider = e.target.value as Provider
+                        onRoleChange(role, {
+                          ...override,
+                          provider,
+                          model: defaultModel(provider, catalog[provider]?.models ?? []),
+                        })
+                      }}
+                    >
+                      {providers.map((p) => (
+                        <option key={p} value={p}>
+                          {p === 'openrouter' ? 'OpenRouter' : 'ChatGPT · Codex'}
+                        </option>
+                      ))}
+                    </select>
+                    <ModelPicker
+                      choice={override}
+                      options={roleOptions}
+                      onChange={(model) => onRoleChange(role, { ...override, model })}
+                      ariaLabel={`${label} model`}
+                    />
+                    <select
+                      aria-label={`${label} reasoning effort`}
+                      value={override.effort}
+                      onChange={(e) =>
+                        onRoleChange(role, { ...override, effort: e.target.value as Choice['effort'] })
+                      }
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
+                  </div>
+                  {unavailable && (
+                    <p className="roleWarning" role="status">
+                      Unavailable or disconnected — using the Tutor default.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <span className="roleInherit">Using Tutor default</span>
+              )}
+            </div>
+          )
+        })}
+      </div>
       <h3>Notebook relay</h3>
       {relay?.enabled ? (
         <div className="row between">
@@ -323,10 +426,7 @@ export function Settings({
           restart.
         </p>
       )}
-      <label
-        className="row"
-        style={{ alignItems: 'center', gap: 8, marginTop: 8, cursor: 'pointer' }}
-      >
+      <label className="row checkRow">
         <input
           type="checkbox"
           checked={darkPages}

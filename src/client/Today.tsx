@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ListTodo, X } from 'lucide-react'
+import { ListTodo, X } from 'lucide-react'
 import { api } from './api.ts'
 
 type Task = {
@@ -108,7 +108,6 @@ export function Today({
                     disabled={busy}
                     onChange={() => void toggle(task)}
                   />
-                  <Check aria-hidden="true" />
                 </label>
               )}
               <span className={task.complete ? 'doneTask' : undefined}>{task.title}</span>

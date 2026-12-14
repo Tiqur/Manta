@@ -40,9 +40,16 @@ import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Co
 import { Notebook } from './Notebook.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, defaultModel, stream, type Status } from './api.ts'
-import { DEFAULT_OPENROUTER_MODEL } from '../shared/chat.ts'
+import {
+  DEFAULT_OPENROUTER_MODEL,
+  type Choice,
+  type Message,
+  type ModelRole,
+  type RoleOverrides,
+} from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
-import type { Message, Choice } from '../shared/chat.ts'
+import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
+import { parseAddTaskCommand } from './local-command.ts'
 
 function Prose({ text, className }: { text: string; className?: string }) {
   return (
@@ -363,6 +370,17 @@ function App() {
         effort: 'medium',
       },
   )
+  const [roleOverrides, setRoleOverrides] = useState<RoleOverrides>(() =>
+    parseRoleOverrides(localStorage.getItem('manta-role-models')),
+  )
+  function changeRole(role: ModelRole, next: Choice | null) {
+    setRoleOverrides((current) => {
+      const copy = { ...current }
+      if (next) copy[role] = next
+      else delete copy[role]
+      return copy
+    })
+  }
   const [mobile, setMobile] = useState(false)
   const [hidden, hide] = useState(false)
   const [panel, show] = useState<
@@ -512,6 +530,10 @@ function App() {
       detour.parentId !== personal.active?.id
     )
       return
+    if (!roleLive('detour')) {
+      show('Settings')
+      return
+    }
     const input = detourInput.trim()
     const user: Message = { role: 'user', text: input }
     const controller = new AbortController()
@@ -525,7 +547,7 @@ function App() {
       await markHelp(detour.parentId)
       await stream(
         {
-          ...choice,
+          ...resolvedChoice('detour'),
           messages: [...detour.base, ...detour.messages, user]
             .slice(-16)
             .map((m) => ({ role: m.role as 'user' | 'assistant', text: m.text })),
@@ -631,7 +653,20 @@ function App() {
     }
   }, [personal.active?.id, personal.active?.problem, personal.activeCard?.blockId, personal.viewing])
   const l = lessons[current.id] ?? general
-  const live = status?.catalog[choice.provider].connected
+  const resolvedChoice = (role: ModelRole) =>
+    resolveRoleChoice(role, choice, roleOverrides, status?.catalog).choice
+  const roleLive = (role: ModelRole) => {
+    if (!status) return false
+    const selected = resolvedChoice(role)
+    return status.catalog[selected.provider]?.connected === true
+  }
+  const activeRole = (): ModelRole => {
+    if (!personal.inCard) return 'orchestrator'
+    if (personal.activeCard?.kind === 'lesson') return 'lesson'
+    if (personal.activeCard?.kind === 'problem' || personal.activeCard?.kind === 'check')
+      return 'practice'
+    return 'orchestrator'
+  }
   async function refresh() {
     try {
       const data: Status = await api('providers')
@@ -685,6 +720,9 @@ function App() {
   useEffect(() => {
     localStorage.setItem('choice', JSON.stringify(choice))
   }, [choice])
+  useEffect(() => {
+    localStorage.setItem('manta-role-models', JSON.stringify(roleOverrides))
+  }, [roleOverrides])
   useEffect(() => {
     if (status?.login !== 'waiting') return
     const t = setInterval(refresh, 1500)
@@ -763,12 +801,12 @@ function App() {
       !temp &&
       intent === 'message' &&
       !target &&
-      /^add\s+(.+?)\s+to (?:my |the )?(?:to[- ]?do list|plan)[.!]?$/i.exec(input.trim())
+      parseAddTaskCommand(input)
     if (addTask) {
       setAddingTask(true)
       fail('')
       try {
-        await api('today', { action: 'add', title: addTask[1] })
+        await api('today', { action: 'add', title: addTask })
         personal.clearDraftIf(input)
         refreshPlan((n) => n + 1)
       } catch {
@@ -778,7 +816,8 @@ function App() {
       }
       return
     }
-    if (!live) {
+    const role: ModelRole = temp ? 'scratch' : activeRole()
+    if (!roleLive(role)) {
       show('Settings')
       return
     }
@@ -788,7 +827,7 @@ function App() {
       pinned.current = true
       try {
         await personal.submit(
-          choice,
+          resolvedChoice(role),
           input,
           intent,
           intent === 'message' ? input : draft,
@@ -838,8 +877,8 @@ function App() {
       if (temp) await markHelp(personal.active?.id)
       await stream(
         {
-          ...choice,
-          messages: messages.slice(-16).map(({ role, text }) => ({ role, text })),
+          ...resolvedChoice(role),
+          messages: messages.slice(-16).map(({ role: messageRole, text }) => ({ role: messageRole, text })),
           topic: demo ? l.title : (personal.active?.title ?? 'Study session'),
           scratch: temp,
         },
@@ -1227,17 +1266,17 @@ function App() {
                           key={personal.active?.id}
                           messages={personal.messages}
                           onEdit={!busy && personal.ready ? (text) => {
-                            if (!live) { show('Settings'); return false }
+                            if (!roleLive(activeRole())) { show('Settings'); return false }
                             if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and resend this edit?')) return false
                             void send(text, false, 'message', true)
                             return true
                           } : undefined}
                           onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? (text) => {
-                            if (!live) return show('Settings')
+                            if (!roleLive('orchestrator')) return show('Settings')
                             if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and retry as a new turn?')) return
                             fail('')
                             wait(true)
-                            void personal.submit(choice, text, 'message', text, undefined, undefined, undefined, true).finally(() => wait(false))
+                            void personal.submit(resolvedChoice('orchestrator'), text, 'message', text, undefined, undefined, undefined, true).finally(() => wait(false))
                           } : undefined}
                           orchestrator={!personal.inCard}
                           between={(index) =>
@@ -1351,10 +1390,10 @@ function App() {
                                   void personal
                                     .startCard(offer)
                                     .then(async (started) => {
-                                      if (!started || offer.kind !== 'lesson' || !live) return
+                                      if (!started || offer.kind !== 'lesson' || !roleLive('lesson')) return
                                       wait(true)
                                       try {
-                                        await personal.openLesson(choice)
+                                        await personal.openLesson(resolvedChoice('lesson'))
                                       } finally {
                                         wait(false)
                                       }
@@ -1418,10 +1457,10 @@ function App() {
                                   } catch {
                                     fail('Study block saved, but the recap could not be opened.')
                                   }
-                                  if (live) {
+                                  if (roleLive('orchestrator')) {
                                     wait(true)
                                     try {
-                                      await personal.recapCard(choice, id)
+                                      await personal.recapCard(resolvedChoice('orchestrator'), id)
                                     } finally {
                                       wait(false)
                                     }
@@ -1469,7 +1508,7 @@ function App() {
                           <button
                             disabled={busy}
                             onClick={() => {
-                              if (live) void send('Give me one small hint.', false, 'hint')
+                              if (roleLive(activeRole())) void send('Give me one small hint.', false, 'hint')
                               else add({ role: 'assistant', text: l.hint })
                             }}
                           >
@@ -2047,7 +2086,14 @@ function App() {
               </button>
             </div>
             {status ? (
-              <Settings status={status} choice={choice} choose={choose} refresh={refresh} />
+              <Settings
+                status={status}
+                choice={choice}
+                choose={choose}
+                refresh={refresh}
+                roleOverrides={roleOverrides}
+                onRoleChange={changeRole}
+              />
             ) : (
               <p>Waiting for local server…</p>
             )}

@@ -44,6 +44,16 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
   await page.getByText('Settings').click()
   const smooth = page.getByLabel('Smooth streamed replies')
   await expect(smooth).toBeChecked()
+  expect(
+    await smooth.evaluate((el) => {
+      const label = el.closest('label')!
+      return {
+        display: getComputedStyle(label).display,
+        appearance: getComputedStyle(el).appearance,
+        width: getComputedStyle(el).width,
+      }
+    }),
+  ).toEqual({ display: 'flex', appearance: 'none', width: '16px' })
   await smooth.uncheck()
   await page.getByLabel('OpenRouter API key').fill('fixture-not-real')
   await page.getByText('Save key').click()
