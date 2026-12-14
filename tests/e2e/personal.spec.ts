@@ -34,6 +34,13 @@ async function setup() {
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'start topology lesson') {
+        if (!toolKit?.offerStudyCard) throw Error('Study card offer not enabled')
+        summary('Provider-supplied study planning summary')
+        toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Topology' })
+        emit('Open the card to start.')
+        return
+      }
       if (last === 'show thinking') {
         summary('Provider-supplied thinking preview')
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
@@ -240,6 +247,26 @@ test('streamed thinking is animated and collapsed until opened', async ({ page }
     await thinking.click()
     await expect(trace).toBeVisible()
     await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('tutor can offer a study card and thinking can reopen after reload', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('start topology lesson')
+    await composer.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested lesson: Topology' })
+    await expect(offer.getByRole('button', { name: 'Start lesson' })).toBeEnabled()
+    await page.reload()
+    await page.getByText('Thinking details', { exact: true }).click()
+    await expect(page.getByText('Provider-supplied study planning summary')).toBeVisible()
+    await offer.getByRole('button', { name: 'Start lesson' }).click()
+    await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

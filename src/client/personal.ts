@@ -510,14 +510,17 @@ export function usePersonal(
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
+        summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text,
         feedback: t.feedback,
       },
       ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
-      ...(t.artifacts ?? []).map<Message>((artifact) => ({
-        role: 'assistant',
-        text: '',
-        artifact,
-      })),
+      ...(t.artifacts ?? [])
+        .filter((artifact) => artifact.type !== 'thinking')
+        .map<Message>((artifact) => ({
+          role: 'assistant',
+          text: '',
+          artifact,
+        })),
     ])
   const lastTurn = state?.turns.at(-1)
   const cards = state?.cards ?? []

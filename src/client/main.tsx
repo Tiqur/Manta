@@ -76,12 +76,36 @@ function ArtifactView({
   artifact,
   onOpen,
   onOpenNotebook,
+  onStartCard,
 }: {
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
+  onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
 }) {
   if (!artifact) return null
+  if (artifact.type === 'thinking')
+    return (
+      <details className="reason">
+        <summary>Thinking details</summary>
+        <Prose text={artifact.text} />
+      </details>
+    )
+  if (artifact.type === 'study-card')
+    return (
+      <article className="studyCard" aria-label={`Suggested ${artifact.kind}: ${artifact.topic}`}>
+        <div>
+          <small>{artifact.kind === 'lesson' ? 'Lesson' : 'Problem'}</small>
+          <div>{artifact.topic}</div>
+        </div>
+        <button
+          disabled={!onStartCard}
+          onClick={() => onStartCard?.(artifact.kind, artifact.topic)}
+        >
+          Start {artifact.kind}
+        </button>
+      </article>
+    )
   if (artifact.type === 'search')
     return (
       <details className="reason">
@@ -195,6 +219,7 @@ function Turns({
   onOpenNotebook,
   refreshGrades,
   between,
+  onStartCard,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
@@ -202,6 +227,7 @@ function Turns({
   onOpenNotebook?: (pageId: string) => void
   refreshGrades?: () => Promise<void>
   between?: (index: number) => ReactNode
+  onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
 }) {
   const rows = messages.map((m, i) =>
     m.role === 'user' ? (
@@ -216,6 +242,7 @@ function Turns({
             artifact={m.artifact}
             onOpen={onOpenCitation}
             onOpenNotebook={onOpenNotebook}
+            onStartCard={onStartCard}
           />
         )}
         {m.summary ? (
@@ -1069,6 +1096,16 @@ function App() {
                           }
                           refreshGrades={personal.reloadGrades}
                           onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
+                          onStartCard={
+                            !busy && !startingCard && personal.ready && !personal.inCard
+                              ? (kind, topic) => {
+                                  setStartingCard(true)
+                                  void personal
+                                    .startCard(kind, topic)
+                                    .finally(() => setStartingCard(false))
+                                }
+                              : undefined
+                          }
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
                         />

@@ -32,11 +32,21 @@ export type ToolArtifact =
       excerpts: { page: number; text: string }[]
     }
   | { type: 'marks'; pageId: string; marks: PageMark[] }
+  | { type: 'study-card'; kind: 'lesson' | 'problem'; topic: string }
+  | { type: 'thinking'; text: string }
 export function isToolArtifact(value: unknown): value is ToolArtifact {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
   const id = (x: unknown) => str(x, 128)
+  if (v.type === 'study-card')
+    return (
+      (v.kind === 'lesson' || v.kind === 'problem') &&
+      typeof v.topic === 'string' &&
+      !!v.topic.trim() &&
+      v.topic.length <= 4000
+    )
+  if (v.type === 'thinking') return str(v.text, 12000)
   if (v.type === 'search')
     return (
       str(v.query, 500) &&

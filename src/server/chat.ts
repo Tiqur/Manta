@@ -170,6 +170,7 @@ export function registerChat(
       if (!res.raw.destroyed) res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
     }
     let answer = ''
+    let thinking = ''
     const visuals: VisualSpec[] = []
     const artifacts: ToolArtifact[] = []
     try {
@@ -198,7 +199,10 @@ export function registerChat(
           answer += text
           send({ text })
         },
-        (summary) => send({ summary }),
+        (summary) => {
+          thinking += summary.slice(0, Math.max(0, 12000 - thinking.length))
+          send({ summary })
+        },
         id
           ? (spec) => {
               if (isVisualSpec(spec) && visuals.length < 4) {
@@ -214,6 +218,17 @@ export function registerChat(
               readPages: lib.readPages,
               // Scratch/demo never receive a tool kit.
               historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
+              offerStudyCard:
+                !!accepted &&
+                !coldStart() &&
+                !!store.db
+                  .prepare(
+                    `
+                SELECT 1 FROM blocks WHERE id=? AND mode='learn'
+                AND NOT EXISTS (SELECT 1 FROM study_cards WHERE blockId=blocks.id)
+              `,
+                  )
+                  .get(accepted.blockId),
               coursesNote:
                 lib.courseNote() +
                 (accepted &&
@@ -236,6 +251,8 @@ export function registerChat(
         notebookPageIds,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
+      if (thinking.trim() && artifacts.length < 8)
+        artifacts.push({ type: 'thinking', text: thinking })
       const turn = id
         ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit)
         : undefined
