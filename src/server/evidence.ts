@@ -201,6 +201,20 @@ export function captureWork(db: DatabaseSync, turnId: string, input?: unknown) {
     )
     .get(turnId)!
   if (input === undefined && t.mode !== 'practice') return
+  // Both typed and relay submissions reach here after saving the original turn.
+  // Older focused cards predate card_links and only have the task association.
+  if (t.mode === 'practice') {
+    const link = db.prepare(`SELECT coalesce(l.targetIds,json_array(k.targetId)) AS ids
+      FROM study_cards c LEFT JOIN card_links l ON l.blockId=c.blockId
+      LEFT JOIN focus f ON f.blockId=c.blockId LEFT JOIN tasks k ON k.id=f.taskId
+      WHERE c.blockId=? AND (l.blockId IS NOT NULL OR k.targetId IS NOT NULL)`).get(t.blockId)
+    const ids = link && JSON.parse(String(link.ids))
+    if (ids?.length) {
+      const prior = db.prepare(`SELECT id FROM attempts WHERE blockId=?
+        AND json_array_length(intended)>0 ORDER BY rowid LIMIT 1`).get(t.blockId)
+      input = prior ? { repairOf: prior.id } : { targetIds: ids }
+    }
+  }
   const spec = input === undefined ? { targetIds: [] } : object(input)
   if (Object.keys(spec).length !== 1) invalid('Expected targetIds or repairOf')
   let attemptId = turnId,
@@ -214,7 +228,8 @@ export function captureWork(db: DatabaseSync, turnId: string, input?: unknown) {
       .get(attemptId, t.blockId)
     if (typeof prior?.last !== 'number') invalid('Unknown attempt in this block')
     revision = prior.last + 1
-    db.prepare("UPDATE attempts SET assessmentStatus='pending' WHERE id=?").run(attemptId)
+    // A repair has its own turn status. Keep the effective grade (including
+    // disputes) until a replacement assessment actually commits.
   } else {
     const ids = spec.targetIds
     if (!Array.isArray(ids) || ids.length > 32 || new Set(ids).size !== ids.length)

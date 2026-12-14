@@ -1,6 +1,6 @@
 # What to work on
 
-**M11e.1 implemented offline — next: independent 57+ review.** Schema 12 adds `card_links`; Today credit requires the exact scheduled target. See `docs/learning.md` and `tests/unit/chat.test.ts`. Verify live tutor offers separately. After review: semester dossier (43+/55+), daily rollover (52+/57+), briefs and part tracker (41+/52+), M10e vision (43+/55+) then extraction and representative exercises (47+/57+), prerequisite stack (52+/60+).
+**M11e.1 reviewed offline.** Schema 12 adds `card_links`; Today credit requires the exact scheduled target. Typed and relay work share target resolution. Stopped or ungraded repairs preserve the effective grade. See `docs/learning.md`, `tests/unit/chat.test.ts` and `tests/unit/relay.test.ts`. Verify live tutor offers separately. Next: semester dossier (43+/55+), daily rollover (52+/57+), briefs and part tracker (41+/52+), M10e vision (43+/55+) then extraction and representative exercises (47+/57+), prerequisite stack (52+/60+).
 
 **Next: M11 follow-up and 55+ review.** Today shows a minimal checklist on the chat background, pinned top right on wide screens and a toggleable popup on narrow ones, with no admin forms. Add a manual task from the composer with “Add … to my to-do list”; this is a local command, not a model tool. Existing recall tasks can still open a Quick Check. Task, profile and suggestion APIs remain available. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
 

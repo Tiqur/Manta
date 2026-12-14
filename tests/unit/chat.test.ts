@@ -100,6 +100,10 @@ test.each([true, false])('linked problem credits only the exact Today target: %s
     a.store.begin({ ...request, turnId: 'two', revision: 2 })
     expect(a.store.db.prepare('SELECT attemptId,revision FROM attempt_work WHERE turnId=?').get('two'))
       .toEqual({ attemptId: 'one', revision: 1 })
+    a.store.finish('two', 'stopped')
+    expect(a.store.db.prepare('SELECT assessmentStatus FROM attempts WHERE id=?').get('one'))
+      .toEqual({ assessmentStatus: 'assessed' })
+    expect((await task()).complete).toBe(match)
   } finally { await a.app.close() }
 })
 test.each(['complete', 'stop', 'invalid', 'hint', 'prior reply'])(

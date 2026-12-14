@@ -242,8 +242,14 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
     },
   })
   const calls: { chat: Chat; images?: ImageContent[] }[] = []
-  const run: typeof tutor = async (_m, chat, _sig, emit, _s, _v, _tk, images) => {
+  const run: typeof tutor = async (_m, chat, _sig, emit, _s, _v, kit, images) => {
     calls.push({ chat, images })
+    if (images?.length && kit?.assessment) {
+      const file = store.db.prepare('SELECT fileId FROM relay_receipts WHERE turnId IS NOT NULL').get()!
+      await kit.assessment.execute('grade', { observations: [{
+        targetId, sourceRef: `file:${file.fileId}`, outcome: 'correct', help: 'independent', reason: 'Correct roots',
+      }] })
+    }
     emit('Checked your step.')
   }
   const chatCtrl = registerChat(app, store, models, run, lib)
@@ -259,12 +265,18 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
     rmSync(dir, { recursive: true })
   })
 
+  const targetId = (await app.inject({ method: 'POST', url: '/api/targets', payload: {
+    title: 'Eigenvalues', kind: 'procedure', action: 'Solve', countsWhen: 'Without cues',
+  } })).json().id
+  await app.inject({ method: 'POST', url: '/api/today', payload: { action: 'add', targetId } })
+  const task = async () => (await app.inject('/api/today')).json().tasks[0]
   await app.inject({
     method: 'POST',
     url: '/api/blocks',
     payload: {
       id: 'blk1',
       title: 'Eigenvalues',
+      cardKind: 'problem', parent: null, parentRevision: null, taskId: (await task()).id, format: 'written',
       mode: 'practice',
       problem: 'Find eigenvalues of A.',
       draft: 'unsent private draft',
@@ -294,6 +306,7 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
 
   const ws = await app.inject('/api/workspace').then((r) => r.json())
   expect(ws.active.draft).toBe('unsent private draft')
+  expect((await task()).complete).toBe(true)
   expect(ws.turns[0]).toMatchObject({
     blockId: 'blk1',
     userText: 'Check my handwriting on this page.',
@@ -332,6 +345,8 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
       intent: 'message',
     },
   })
+  expect(store.db.prepare('SELECT attemptId,revision FROM attempt_work WHERE turnId=?').get('typed-2'))
+    .toEqual({ attemptId: ws.turns[0].id, revision: 1 })
   expect(nextRes.statusCode).toBe(200)
   expect(calls).toHaveLength(2)
   expect(calls[1].images).toBeUndefined()

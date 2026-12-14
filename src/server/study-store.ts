@@ -565,12 +565,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
         .get(s.blockId)
       // A follow-up recaps finished work; it is never a graded attempt.
-      if (s.intent === 'message' && !automatic) {
-        const links = b.mode === 'practice' && db.prepare('SELECT targetIds FROM card_links WHERE blockId=?').get(s.blockId)
-        const targetIds = links ? JSON.parse(String(links.targetIds)) : task ? [task.targetId] : []
-        const prior = targetIds.length && db.prepare('SELECT id FROM attempts WHERE blockId=? ORDER BY rowid LIMIT 1').get(s.blockId)
-        captureWork(db, s.turnId, prior ? { repairOf: prior.id } : targetIds.length ? { targetIds } : s.evidence)
-      }
+      if (s.intent === 'message' && !automatic) captureWork(db, s.turnId, s.evidence)
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' && !automatic ? '' : b.draft,

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { assessmentFor } from './assessment.ts'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ImageContent } from '@earendil-works/pi-ai'
@@ -346,6 +347,7 @@ export function registerRelay(
       const visuals: VisualSpec[] = []
       const artifacts: ToolArtifact[] = []
       try {
+        const assessment = submit.lib ? assessmentFor(db, turnId) : undefined
         await submit.run(
           submit.models,
           chat,
@@ -360,6 +362,7 @@ export function registerRelay(
           submit.lib
             ? {
                 searchFiles: submit.lib.searchFiles,
+                assessment: assessment?.tool,
                 readPages: submit.lib.readPages,
                 coursesNote: submit.lib.courseNote(),
                 onArtifact: (artifact: ToolArtifact) => {
@@ -372,7 +375,7 @@ export function registerRelay(
           notebookIds.length ? notebookIds : undefined,
         )
         if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
-        if (!closing) store.finish(turnId, 'complete', answer, visuals, artifacts)
+        if (!closing) store.finish(turnId, 'complete', answer, visuals, artifacts, assessment?.commit)
       } catch {
         if (!closing) {
           try {
