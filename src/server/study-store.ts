@@ -685,7 +685,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           status,
           answer,
           visuals?.length ? JSON.stringify(visuals.slice(0, 4)) : null,
-          artifacts?.length ? JSON.stringify(artifacts.slice(0, 8)) : null,
+          artifacts?.length ? JSON.stringify(artifacts.slice(0, 9)) : null,
           id(key),
         )
       else

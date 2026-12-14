@@ -7,6 +7,8 @@ export type Catalog = Record<
   { connected: boolean; models: string[]; environment: boolean }
 >
 export type Message = {
+  usage?: TurnUsage
+  retryText?: string
   feedback?: Feedback[]
   role: 'user' | 'assistant'
   text: string
@@ -14,6 +16,23 @@ export type Message = {
   visual?: VisualSpec
   visualPending?: true
   artifact?: ToolArtifact
+}
+export type TurnUsage = {
+  type: 'usage'
+  input: number
+  output: number
+  context: number
+  limit: number
+  seconds: number
+  usd: number | null
+  billed: boolean
+}
+export type ContextSnapshot = {
+  system: string
+  messages: { role: 'assistant' | 'user' | 'toolResult'; text: string }[]
+  tools: { name: string; description: string; parameters: unknown }[]
+  images: number
+  limit: number
 }
 export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
 export type MarkKind = 'correction' | 'hint' | 'key'
@@ -35,6 +54,7 @@ export type ToolArtifact =
   | { type: 'marks'; pageId: string; marks: PageMark[] }
   | { type: 'study-card'; kind: 'lesson' | 'problem'; topic: string }
   | { type: 'thinking'; text: string }
+  | TurnUsage
 export function isToolArtifact(value: unknown): value is ToolArtifact {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
@@ -48,6 +68,11 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
       v.topic.length <= 4000
     )
   if (v.type === 'thinking') return str(v.text, 12000)
+  if (v.type === 'usage') {
+    const nonnegative = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
+    return [v.input, v.output, v.context, v.limit, v.seconds].every(nonnegative) &&
+      (v.usd === null || nonnegative(v.usd)) && typeof v.billed === 'boolean'
+  }
   if (v.type === 'search')
     return (
       str(v.query, 500) &&
@@ -114,7 +139,7 @@ export function parseArtifacts(value: unknown): ToolArtifact[] | undefined {
   if (typeof value !== 'string') return undefined
   try {
     const parsed: unknown = JSON.parse(value)
-    if (!Array.isArray(parsed) || parsed.length > 8) return undefined
+    if (!Array.isArray(parsed) || parsed.length > 9) return undefined
     return parsed.every(isToolArtifact) ? (parsed as ToolArtifact[]) : undefined
   } catch {
     return undefined

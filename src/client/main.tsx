@@ -11,6 +11,8 @@ import {
   ChevronRight,
   CirclePause,
   Clock3,
+  Copy,
+  Pencil,
   Lightbulb,
   MessageSquareDashed,
   PanelLeft,
@@ -83,7 +85,7 @@ function ArtifactView({
   onOpenNotebook?: (pageId: string) => void
   onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
 }) {
-  if (!artifact) return null
+  if (!artifact || artifact.type === 'usage') return null
   if (artifact.type === 'thinking')
     return (
       <details className="reason">
@@ -221,6 +223,8 @@ function Turns({
   between,
   onStartCard,
   orchestrator = false,
+  onEdit,
+  onRetry,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
@@ -230,11 +234,18 @@ function Turns({
   between?: (index: number) => ReactNode
   onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
   orchestrator?: boolean
+  onEdit?: (text: string) => void
+  onRetry?: (text: string) => void
 }) {
+  const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {})
   const rows = messages.map((m, i) =>
     m.role === 'user' ? (
-      <div key={i} className="user">
-        {m.text}
+      <div key={i} className="userTurn">
+        <div className="user">{m.text}</div>
+        <div className="turnActions userTurnActions">
+          <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
+          {onEdit && <button aria-label="Edit in composer" title="Edit in composer" onClick={() => onEdit(m.text)}><Pencil /></button>}
+        </div>
       </div>
     ) : (
       <div key={i}>
@@ -266,6 +277,19 @@ function Turns({
           )
         )}
         {m.text && <Prose text={m.text} />}
+        {(m.text || m.usage) && <div className="turnActions">
+          {m.text && <button aria-label="Copy response" title="Copy response" onClick={() => copy(m.text)}><Copy /></button>}
+          {onRetry && m.retryText && <button aria-label="Retry" title="Retry as a new turn" onClick={() => onRetry(m.retryText!)}><RotateCcw /></button>}
+          {m.usage && <details className="turnMetrics">
+            <summary>Response stats</summary>
+            <dl>
+              <dt>Output speed</dt><dd>{m.usage.seconds > 0 ? (m.usage.output / m.usage.seconds).toFixed(1) + ' tok/s end-to-end' : 'Unavailable'}</dd>
+              <dt>Input / output</dt><dd>{m.usage.input.toLocaleString()} / {m.usage.output.toLocaleString()} tokens</dd>
+              <dt>Context (last model call)</dt><dd>{m.usage.context.toLocaleString()} / {m.usage.limit.toLocaleString()} tokens</dd>
+              <dt>Message cost</dt><dd>{m.usage.usd === null ? 'Unavailable' : `$${m.usage.usd.toFixed(6)} ${m.usage.billed ? 'reported' : 'estimated'}`}</dd>
+            </dl>
+          </details>}
+        </div>}
         {m.feedback?.map((f) => (
           <AssessmentFeedback
             key={f.id}
@@ -324,6 +348,7 @@ function App() {
     | 'Courses'
     | 'Document'
     | 'Relay'
+    | 'Context window'
     | null
   >(null)
   const [viewer, setViewer] = useState<{ fileId: string; page: number }>()
@@ -915,6 +940,7 @@ function App() {
                 <Library />
                 Courses
               </button>
+              <button onClick={() => show('Context window')}><BookOpen /> Context window</button>
               {personal.blocks.map((b) => (
                 <button
                   key={b.id}
@@ -1145,6 +1171,16 @@ function App() {
                         {personal.active?.problem && <Prose text={personal.active.problem} />}
                         <Turns
                           messages={personal.messages}
+                          onEdit={!busy ? (text) => {
+                            if (!draft.trim() || draft === text || window.confirm('Replace the current draft with this message?')) personal.editDraft(text)
+                          } : undefined}
+                          onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? (text) => {
+                            if (!live) return show('Settings')
+                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and retry as a new turn?')) return
+                            fail('')
+                            wait(true)
+                            void personal.submit(choice, text, 'message', text, undefined, undefined, undefined, true).finally(() => wait(false))
+                          } : undefined}
                           orchestrator={!personal.inCard}
                           between={(index) =>
                             personal.cards
@@ -1962,6 +1998,14 @@ function App() {
                   <X />
                 </button>
               </div>
+              {panel === 'Context window' && (personal.context ? (
+                <div className="contextSnapshot">
+                  <p>Context sent on the latest model call in this block · {personal.context.limit.toLocaleString()} token limit. Image bytes and provider reasoning are omitted.</p>
+                  <details><summary>System instructions</summary><pre>{personal.context.system}</pre></details>
+                  <details open><summary>Messages ({personal.context.messages.length})</summary>{personal.context.messages.map((m, i) => <div key={i}><strong>{m.role}</strong><pre>{m.text}</pre></div>)}</details>
+                  <details><summary>Tools ({personal.context.tools.length}) · {personal.context.images} image attachments</summary><pre>{JSON.stringify(personal.context.tools, null, 2)}</pre></details>
+                </div>
+              ) : <p>Send a message in this block to inspect the context it uses. Snapshots are kept only in this tab.</p>)}
               {panel === 'Linear Algebra' && (
                 <>
                   <p>Practice topics · sample course</p>

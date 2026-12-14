@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, stream } from './api.ts'
-import type { Choice, Message, Submission, Turn } from '../shared/chat.ts'
+import type { Choice, ContextSnapshot, Message, Submission, Turn } from '../shared/chat.ts'
 import { lessonOpening } from '../shared/chat.ts'
 
 const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
@@ -407,6 +407,7 @@ export function usePersonal(
     evidence?: Submission['evidence'],
     followupCard?: string,
     openLesson?: true,
+    withoutPages = false,
   ) {
     const automatic = followupCard || openLesson
     const turnId = crypto.randomUUID(),
@@ -487,10 +488,11 @@ export function usePersonal(
           if (artifact.type !== 'study-card')
             show((rows) => [...rows, { role: 'assistant', text: '', artifact }])
         },
-        { 'x-manta-attachments': !automatic && includePages() ? '1' : '0' },
+        { 'x-manta-attachments': !automatic && !withoutPages && includePages() ? '1' : '0' },
         (pending) => show((rows) => pending
           ? rows.some((m) => m.visualPending) ? rows : [...rows, { role: 'assistant', text: '', visualPending: true }]
           : rows.filter((m) => !m.visualPending)),
+        (snapshot) => setContext({ blockId: b.id, snapshot }),
       )
       if (!result) throw Error('Stream interrupted.')
       await load(true)
@@ -521,6 +523,7 @@ export function usePersonal(
     }
   }
   const cards = state?.cards ?? []
+  const [context, setContext] = useState<{ blockId: string; snapshot: ContextSnapshot }>()
   const toMessages = (turns: Turn[]): Message[] =>
     turns.flatMap<Message>((t) => [
       ...(t.userText === recapPrompt || t.userText === lessonOpening ? [] : [{ role: 'user' as const, text: t.userText }]),
@@ -529,10 +532,12 @@ export function usePersonal(
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
         summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text,
         feedback: t.feedback,
+        usage: t.artifacts?.find((artifact) => artifact.type === 'usage'),
+        retryText: t.intent === 'message' && t.status !== 'pending' && t.userText !== recapPrompt && t.userText !== lessonOpening && !t.feedback?.length ? t.userText : undefined,
       },
       ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
       ...(t.artifacts ?? [])
-        .filter((artifact) => artifact.type !== 'thinking')
+        .filter((artifact) => artifact.type !== 'thinking' && artifact.type !== 'usage')
         .filter(
           (artifact) =>
             artifact.type !== 'study-card' ||
@@ -552,6 +557,7 @@ export function usePersonal(
     ])
   const lastTurn = state?.turns.at(-1)
   return {
+    context: context?.blockId === activeId ? context?.snapshot : undefined,
     editDraft,
     clearDraftIf: (value: string) => {
       if (draftRef.current === value) editDraft('')

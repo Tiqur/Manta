@@ -922,6 +922,36 @@ h3 {
   text-transform: uppercase;
   letter-spacing: 0.09em;
 }
+.turnActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.55rem;
+  margin-top: 0.35rem;
+  font: 0.75rem var(--chrome);
+}
+.turnActions button { padding: 0.15rem 0.35rem; }
+.turnActions button svg { width: 0.95rem; height: 0.95rem; }
+.userTurn { margin: 20px 0; }
+.userTurn > .user { margin-block: 0; }
+.userTurnActions { justify-content: flex-end; }
+@media (hover: hover) {
+  .userTurnActions { opacity: 0; }
+  .userTurn:hover .userTurnActions, .userTurn:focus-within .userTurnActions { opacity: 1; }
+}
+.turnMetrics summary { cursor: pointer; }
+.turnMetrics dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.35rem 0.75rem;
+}
+.turnMetrics dd { margin: 0; }
+.contextSnapshot pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.8rem var(--chrome);
+}
+.contextSnapshot details { margin-block: 0.7rem; }
 .orchestratorRole,
 .orchestratorTurn {
   border-inline-start: 1px solid color-mix(in srgb, #bb7142 28%, transparent);

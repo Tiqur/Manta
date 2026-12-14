@@ -180,6 +180,7 @@ export function registerChat(
     let thinking = ''
     const visuals: VisualSpec[] = []
     const artifacts: ToolArtifact[] = []
+    let usage: ToolArtifact | undefined
     try {
       res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       if (accepted) send({ accepted: true, ...accepted })
@@ -255,10 +256,15 @@ export function registerChat(
         images,
         notebookImages,
         notebookPageIds,
+        id ? {
+          usage: (value) => { usage = value },
+          context: (context) => send({ context }),
+        } : undefined,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
       if (thinking.trim() && artifacts.length < 8)
         artifacts.push({ type: 'thinking', text: thinking })
+      if (usage) artifacts.push(usage)
       const turn = id
         ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit)
         : undefined

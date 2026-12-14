@@ -1,4 +1,4 @@
-import type { Chat, Catalog, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
+import type { Chat, Catalog, ContextSnapshot, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
 
 export function defaultModel(provider: Provider, models: string[]) {
   const preferred = 'deepseek/deepseek-v4.1-flash'
@@ -36,6 +36,7 @@ export async function stream(
   onTool?: (artifact: ToolArtifact) => void,
   headers?: Record<string, string>,
   onVisualPending?: (pending: boolean) => void,
+  onContext?: (context: ContextSnapshot) => void,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
@@ -64,6 +65,7 @@ export async function stream(
       if (event.accepted) accepted?.(event.revision)
       if (event.visual) onVisual?.(event.visual)
       if (typeof event.visualPending === 'boolean') onVisualPending?.(event.visualPending)
+      if (event.context) onContext?.(event.context)
       if (event.tool) onTool?.(event.tool)
       if (event.done) return event.turn
       if (event.text) append(event.text, 'text')

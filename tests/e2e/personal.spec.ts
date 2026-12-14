@@ -27,13 +27,19 @@ async function setup(holdVisual?: Promise<void>) {
     { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
       typeof tutorModels
     >,
-    async (_, chat, signal, emit, summary, onVisual, toolKit) => {
+    async (_, chat, signal, emit, summary, onVisual, toolKit, _images, _notebook, _ids, diagnostics) => {
       if (chat.scratch) {
         emit('side answer')
         return
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'inspect this response') {
+        diagnostics?.context({ system: 'Fixture instructions', messages: chat.messages, tools: [], images: 0, limit: 32000 })
+        diagnostics?.usage({ type: 'usage', input: 300, output: 80, context: 300, limit: 32000, seconds: 2, usd: 0.002, billed: false })
+        emit('Response with stats.')
+        return
+      }
       if (last === 'spin an Earth widget') {
         toolKit?.onVisualPending?.(true)
         await holdVisual
@@ -403,6 +409,37 @@ test('recovery: autosave, switch, park and two-tab conflict', async ({ page }) =
     await expect(page.getByText('saved answer')).toBeVisible()
     const afterDemo = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(afterDemo)).not.toContain('demo only question')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('response diagnostics, context, edit and retry', async ({ page }) => {
+  const { app, url, prompts } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('inspect this response')
+    await composer.press('Enter')
+    await page.getByText('Response stats', { exact: true }).click()
+    await expect(page.getByText('40.0 tok/s end-to-end')).toBeVisible()
+    await expect(page.getByText('$0.002000 estimated')).toBeVisible()
+    await page.getByRole('button', { name: 'Context window' }).click()
+    await page.getByText('System instructions', { exact: true }).click()
+    await expect(page.getByText('Fixture instructions')).toBeVisible()
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.locator('.userTurnActions')).toHaveCSS('opacity', '0')
+    await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
+    await page.locator('.userTurn > .user').hover()
+    await expect(page.locator('.userTurnActions')).toHaveCSS('opacity', '1')
+    await page.getByRole('button', { name: 'Edit in composer' }).click()
+    await expect(composer).toHaveValue('inspect this response')
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByText('Response with stats.', { exact: true })).toHaveCount(2)
+    expect(prompts).toHaveLength(2)
+    await page.reload()
+    await expect(page.getByText('Response stats', { exact: true })).toHaveCount(2)
   } finally {
     app.server.closeAllConnections()
     await app.close()

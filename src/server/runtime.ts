@@ -6,6 +6,8 @@ import {
   isVisualSpec,
   isToolArtifact,
   type Chat,
+  type ContextSnapshot,
+  type TurnUsage,
   type SearchHit,
   type ToolArtifact,
   type VisualSpec,
@@ -54,12 +56,15 @@ export async function tutor(
   // the notebook/annotation guidance below is for those, never generic images.
   notebookImages = false,
   notebookPageIds?: string[],
+  diagnostics?: { usage: (usage: TurnUsage) => void; context: (context: ContextSnapshot) => void },
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
   const turns = chat.messages.slice(0, -1)
   const generateUi = toolKit?.allowGeneratedUi ? onVisual : undefined
   let reasoningSource: 'summary' | 'thinking' | undefined
+  const started = performance.now()
+  let input = 0, output = 0, context = 0, usd = 0, calls = 0, priced = true, billed = true
   const availableTools = [
     ...(toolKit?.assessment ? [toolKit.assessment.name] : []),
     ...(toolKit?.historyTools ?? []).map((tool) => tool.name),
@@ -82,7 +87,32 @@ export async function tutor(
         summary(event.delta)
       }
     },
-    streamFn: models.streamSimple.bind(models),
+    streamFn: (selected, context, options) => {
+      if (diagnostics) {
+        let images = 0
+        const system = context.messages.filter((message) => message.role === 'system')
+        const messages = context.messages.filter((message) => message.role !== 'system').map(({ role, content }) => ({
+          role,
+          text: typeof content === 'string' ? content : content.map((part) => {
+            if (part.type === 'image') {
+              images++
+              return '[Image attachment]'
+            }
+            if (part.type === 'text') return part.text
+            if (part.type === 'toolCall') return `${part.name}(${JSON.stringify(part.arguments)})`
+            return '[Provider reasoning omitted]'
+          }).join('\n'),
+        }))
+        diagnostics.context({
+          system: system.map((message) => [typeof message.content === 'string' ? message.content : message.content.map((part) => part.text).join('\n'), ...Object.values(message.sections ?? {})].filter(Boolean).join('\n')).join('\n\n'),
+          messages,
+          tools: system.flatMap((message) => (message.toolsAdded ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? '', parameters }))),
+          images,
+          limit: selected.contextWindow,
+        })
+      }
+      return models.streamSimple(selected, context, options)
+    },
     initialState: {
       model,
       thinkingLevel: model.reasoning ? chat.effort : 'off',
@@ -423,6 +453,16 @@ export async function tutor(
   signal.throwIfAborted()
   signal.addEventListener('abort', abort, { once: true })
   agent.subscribe((event) => {
+    if (event.type === 'message_end' && event.message.role === 'assistant') {
+      const u = event.message.usage
+      context = u.input + u.cacheRead + u.cacheWrite
+      input += context
+      output += u.output
+      usd += u.cost.total
+      calls++
+      billed &&= u.cost.totalFromProvider === true
+      priced &&= u.cost.totalFromProvider === true || u.cost.total > 0 || Object.values(model.cost).some((value) => typeof value === 'number' && value > 0)
+    }
     if (event.type !== 'message_update') return
     const delta = event.assistantMessageEvent
     if (generateUi && (delta.type === 'toolcall_start' || delta.type === 'toolcall_delta')) {
@@ -442,6 +482,7 @@ export async function tutor(
     const last = agent.state.messages.at(-1)
     if (agent.state.errorMessage || last?.role !== 'assistant' || last.stopReason !== 'stop')
       throw Error('Incomplete response')
+    if (calls) diagnostics?.usage({ type: 'usage', input, output, context, limit: model.contextWindow, seconds: (performance.now() - started) / 1000, usd: priced ? usd : null, billed })
   } finally {
     signal.removeEventListener('abort', abort)
   }
