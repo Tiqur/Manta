@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M11 follow-up and 55+ review.** Today shows a minimal checklist on the chat background, with no admin forms. Add a manual task from the composer with “Add … to my to-do list”; this is a local command, not a model tool. Existing recall tasks can still open a Quick Check. Task, profile and suggestion APIs remain available. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
+**Next: M11 follow-up and 55+ review.** Today shows a minimal checklist on the chat background, pinned top right on wide screens and a toggleable popup on narrow ones, with no admin forms. Add a manual task from the composer with “Add … to my to-do list”; this is a local command, not a model tool. Existing recall tasks can still open a Quick Check. Task, profile and suggestion APIs remain available. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
 
 Handwriting receiver setup: `MANTA_RELAY=1` + `MANTA_RELAY_URL`/`TOKEN`/`ROOM` (optional `MANTA_RELAY_MODEL`). M6 rectangle actions attach the full page rather than a crop; marks only exist on notebook-image turns. M7 Scratch inherits a frozen context and its memory-only images clear on discard, close or reload. Only an assistance marker persists by default. Detours run with a checkpointed parent draft and reload-persistent five-minute timer; Got It resumes without credit. Detours cannot nest.
 

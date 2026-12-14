@@ -685,23 +685,52 @@ h3 {
     transition: none !important;
   }
 }
+.todayToggle {
+  display: inline-flex;
+}
+.closePlan {
+  display: inline-flex;
+  background: none;
+  border: 0;
+  padding: 2px;
+}
 .planPanel {
-  flex: none;
-  order: -1;
-  width: min(100%, 740px);
-  margin-inline: auto;
-  max-height: 23dvh;
+  position: fixed;
+  top: 56px;
+  right: 10px;
+  z-index: 5;
+  width: min(330px, calc(100vw - 20px));
+  max-height: min(60dvh, calc(100dvh - 76px));
   overflow: auto;
-  padding: 12px 24px 4px;
+  padding: 14px 16px;
   color: var(--sub);
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  box-shadow: 0 18px 52px #0009;
+  animation: enter 0.16s ease-out;
+}
+.planPanel[data-open='false'] {
+  display: none;
 }
 @container (min-width: 1140px) {
-  .planPanel {
+  .planPanel,
+  .planPanel[data-open='false'] {
+    display: block;
     position: absolute;
     inset: 22px max(16px, calc((100% - 1340px) / 2)) auto auto;
     width: 176px;
     max-height: calc(100% - 44px);
     padding: 0;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
+  }
+  .todayToggle,
+  .closePlan {
+    display: none;
   }
 }
 .planPanel h2 {
@@ -712,7 +741,10 @@ h3 {
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--muted);
-  margin: 0 0 8px;
+  margin: 0;
+}
+.planPanel .row {
+  margin-bottom: 8px;
 }
 .planPanel h2 svg {
   width: 13px;

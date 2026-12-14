@@ -22,6 +22,7 @@ import {
   NotebookPen,
   Plus,
   Library,
+  ListTodo,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import math from 'remark-math'
@@ -313,6 +314,7 @@ function App() {
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
   const [planRevision, refreshPlan] = useState(0)
+  const [planOpen, openPlan] = useState(false)
   const [addingTask, setAddingTask] = useState(false)
   useEffect(() => {
     if (!demo)
@@ -906,6 +908,17 @@ function App() {
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
+                className="todayToggle"
+                aria-label="Today's tasks"
+                aria-expanded={planOpen}
+                aria-controls="today-plan"
+                onClick={() => openPlan((open) => !open)}
+              >
+                <ListTodo />
+                Today
+              </button>
+              <button
+                type="button"
                 title="Notebook relay — status and controls"
                 onClick={() => show('Relay')}
                 style={{
@@ -1307,6 +1320,8 @@ function App() {
           </div>
           {!demo && (
             <Today
+              open={planOpen}
+              close={() => openPlan(false)}
               revision={`${planRevision}:${busy}`}
               flush={async () => !busy && !detour && personal.ready && personal.flush()}
               reload={personal.reload}

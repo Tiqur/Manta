@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ListTodo } from 'lucide-react'
+import { Check, ListTodo, X } from 'lucide-react'
 import { api } from './api.ts'
 
 type Task = {
@@ -12,10 +12,14 @@ type Task = {
 }
 
 export function Today({
+  open,
+  close,
   flush,
   reload,
   revision,
 }: {
+  open: boolean
+  close: () => void
   flush: () => Promise<boolean>
   reload: () => Promise<void>
   revision: string
@@ -68,6 +72,7 @@ export function Today({
         parent: active?.id ?? null,
         parentRevision: active?.revision ?? null,
       })
+      close()
       await reload()
     } catch {
       fail('Could not start the check.')
@@ -77,10 +82,15 @@ export function Today({
   }
 
   return (
-    <section id="today-plan" className="planPanel" aria-label="Today planner">
-      <h2>
-        <ListTodo aria-hidden="true" /> Today
-      </h2>
+    <section id="today-plan" className="planPanel" aria-label="Today planner" data-open={open}>
+      <div className="row between">
+        <h2>
+          <ListTodo aria-hidden="true" /> Today
+        </h2>
+        <button type="button" className="closePlan" aria-label="Close Today" onClick={close}>
+          <X />
+        </button>
+      </div>
       {error && <p role="alert">{error}</p>}
       {tasks?.length === 0 && <small>No tasks yet.</small>}
       {!!tasks?.length && (

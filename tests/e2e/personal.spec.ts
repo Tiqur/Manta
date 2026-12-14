@@ -416,6 +416,38 @@ test('Today saves the draft and starts a private focused recall check', async ({
   }
 })
 
+test('narrow screens show Today as a popup without shifting the chat', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/today',
+      payload: { action: 'add', title: 'review limits' },
+    })
+    await page.setViewportSize({ width: 480, height: 800 })
+    await page.goto(url)
+    const planner = page.getByLabel('Today planner')
+    const toggle = page.getByRole('button', { name: "Today's tasks" })
+    await expect(toggle).toBeVisible()
+    await expect(planner).toBeHidden()
+    const column = (await page.locator('footer .column').boundingBox())!
+    await toggle.click()
+    await expect(planner).toBeVisible()
+    const box = (await planner.boundingBox())!
+    expect(box.x + box.width).toBeGreaterThan(480 - 20)
+    expect(box.y).toBeLessThan(120)
+    const shifted = (await page.locator('footer .column').boundingBox())!
+    expect(shifted.x).toBeCloseTo(column.x, 0)
+    expect(shifted.width).toBeCloseTo(column.width, 0)
+    await expect(page.getByRole('button', { name: 'Close Today' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close Today' }).click()
+    await expect(planner).toBeHidden()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('relay button opens the relay drawer, not Settings', async ({ page }) => {
   const { app, url } = await setup()
   try {
