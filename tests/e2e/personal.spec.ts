@@ -69,6 +69,12 @@ async function setup(holdVisual?: Promise<void>) {
         return
       }
       if (last.startsWith('Begin the lesson on this block')) {
+        if (!toolKit?.adaptiveLesson) throw Error('Missing in-block tutor')
+        if (chat.messages.some(m => m.text === 'Factor removable limits')) {
+          toolKit.onArtifact?.({ type: 'study-step', kind: 'check', text: 'Factor $x^2-4$.' })
+          emit('Start with a difference of squares.')
+          return
+        }
         if (toolKit?.offerStudyCard) throw Error('Study card offers must not be enabled inside a card')
         if (toolKit?.offerTask) throw Error('Task offers must not be enabled inside a card')
         if (toolKit?.proposeProfileUpdate)
@@ -76,6 +82,17 @@ async function setup(holdVisual?: Promise<void>) {
         toolKit?.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Nested offer should stay hidden' })
         summary('Lesson opener thinking preview')
         emit('Lesson opener: try an open cover of a closed interval.')
+        return
+      }
+      if (last === '(x-2)(x+2)' && toolKit?.adaptiveLesson) {
+        if (!chat.messages.some(m => m.text.includes('Factor $x^2-4$.'))) throw Error('Missing previous question')
+        toolKit.onArtifact?.({ type: 'study-step', kind: 'problem', text: 'Evaluate the limit at two.' })
+        emit('Correct. Now apply it.')
+        return
+      }
+      if (last === 'four' && toolKit?.adaptiveLesson) {
+        toolKit.onArtifact?.({ type: 'study-step', kind: 'wrap', text: 'Factoring and cancellation covered.' })
+        emit('Finish or try another.')
         return
       }
       if (last.startsWith('Debrief the study block')) {
@@ -776,7 +793,39 @@ test('lesson and problem study cards return to the main draft and reopen after r
   }
 })
 
-test('practice set offers start one cold part at a time with tracker, shared header and rich briefs', async ({
+test('one skill stays in one adaptive block through checks, practice, reload and a single debrief', async ({ page }) => {
+  const { app, url, prompts } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    const send = async (text: string) => {
+      await composer.fill(text)
+      await composer.press('Enter')
+    }
+    await send('start lesson: Factor removable limits')
+    await page.getByRole('button', { name: 'Start lesson', exact: true }).click()
+    const pin = page.getByRole('region', { name: 'Current problem' })
+    await expect(pin.locator('.katex')).toBeVisible()
+    await send('(x-2)(x+2)')
+    await expect(pin).toContainText('Evaluate the limit')
+    await page.reload()
+    await expect(pin).toContainText('Evaluate the limit')
+    await send('four')
+    await expect(pin).toContainText('Factoring and cancellation')
+    await expect(page.getByLabel('Tutor step')).toHaveCount(3)
+    expect((await app.inject('/api/workspace')).json().cards).toHaveLength(1)
+    expect(prompts).toHaveLength(4)
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(page.getByText('Study debrief received.')).toBeVisible()
+    expect(prompts).toHaveLength(5)
+    expect(prompts.at(-1)?.join('\n')).toContain('"prompt":"Factor $x^2-4$."')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('legacy practice set offers start one cold part at a time with tracker, shared header and rich briefs', async ({
   page,
 }) => {
   const { app, url, prompts, grade } = await setup()

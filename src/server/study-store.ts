@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import {
   lessonOpening,
+  legacyOpening,
   parseArtifacts,
   parseVisuals,
   type Submission,
@@ -705,10 +706,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       )
       const history = db
         .prepare(
-          "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
+          "SELECT userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
         )
         .all(s.blockId)
         .reverse()
+        .map(({ userText, tutorText, artifacts }) => {
+          const step = parseArtifacts(artifacts)?.find(a => a.type === 'study-step')
+          return { userText, tutorText: step ? `${tutorText}\n[${step.kind}] ${step.text}` : tutorText }
+        })
       const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
       const recentRows =
         s.intent === 'message' && !task && !automatic && s.evidence === undefined
@@ -736,13 +741,20 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.blockId=?
           `).get(s.followupCard),
           brief: finishedBrief,
+          // Keep the sequence of tutor prompts separate from learner work and grades.
+          steps: db.prepare(`SELECT ordinal, artifacts FROM turns WHERE blockId=? AND status='complete'
+            AND artifacts LIKE '%"study-step"%' ORDER BY ordinal DESC LIMIT 24`)
+            .all(s.followupCard).reverse().flatMap(({ ordinal, artifacts }) => {
+              const step = parseArtifacts(artifacts)?.find(a => a.type === 'study-step')
+              return step ? [{ ordinal, kind: step.kind, prompt: step.text.slice(0, 300) }] : []
+            }),
           exchanges: db.prepare(`
             SELECT intent,status,
-              CASE WHEN userText=? THEN 'lesson_opening' ELSE 'learner_turn' END AS source,
-              CASE WHEN userText<>? THEN substr(userText,1,600) END AS learner,
+              CASE WHEN userText IN (?,?) THEN 'lesson_opening' ELSE 'learner_turn' END AS source,
+              CASE WHEN userText NOT IN (?,?) THEN substr(userText,1,600) END AS learner,
               substr(tutorText,1,600) AS tutor
             FROM turns WHERE blockId=? ORDER BY ordinal DESC LIMIT 4
-          `).all(lessonOpening, lessonOpening, s.followupCard).reverse(),
+          `).all(lessonOpening, legacyOpening, lessonOpening, legacyOpening, s.followupCard).reverse(),
         } : undefined,
         recentStudy: recentRows.map((row) => ({
           ...row,

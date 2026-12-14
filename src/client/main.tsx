@@ -277,6 +277,11 @@ function ArtifactView({
   onTaskChanged?: () => void
 }) {
   if (!artifact || artifact.type === 'usage') return null
+  if (artifact.type === 'study-step')
+    return <section className="studyCard" aria-label="Tutor step">
+      <small>{artifact.kind === 'wrap' ? 'Ready to finish' : artifact.kind === 'check' ? 'Check' : 'Practice'}</small>
+      <Prose text={artifact.text} />
+    </section>
   if (artifact.type === 'task-change') return <TaskChangeCard change={artifact} refresh={onTaskChanged} />
   if (artifact.type === 'profile-offer')
     return <ProfileOfferCard offer={artifact} onSaveProfile={onSaveProfile} />
@@ -1511,7 +1516,7 @@ function App() {
                                   ? 'Lesson'
                                   : 'Problem'
                             }
-                            prompt={personal.active?.problem ? <Prose text={personal.active.problem} /> : undefined}
+                            prompt={personal.active?.problem ? <Prose text={personal.currentStep?.text ?? personal.active.problem} /> : undefined}
                             meta={
                               personal.activeAssignment
                                 ? `Practice set: ${personal.activeAssignment.title} · Part ${
@@ -1521,7 +1526,7 @@ function App() {
                                   } of ${personal.activeAssignment.total} · ${
                                     personal.activeAssignment.verified
                                   } of ${personal.activeAssignment.total} verified`
-                                : undefined
+                                : personal.currentStep ? personal.active?.title : undefined
                             }
                             timer={format(personal.elapsedSec)}
                           />

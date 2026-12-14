@@ -9,7 +9,7 @@ import type {
   Submission,
   Turn,
 } from '../shared/chat.ts'
-import { lessonOpening } from '../shared/chat.ts'
+import { lessonOpening, legacyOpening } from '../shared/chat.ts'
 
 const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
 
@@ -560,14 +560,14 @@ export function usePersonal(
   const [context, setContext] = useState<{ blockId: string; snapshot: ContextSnapshot }>()
   const toMessages = (turns: Turn[]): Message[] =>
     turns.flatMap<Message>((t) => [
-      ...(t.userText === recapPrompt || t.userText === lessonOpening ? [] : [{ role: 'user' as const, text: t.userText }]),
+      ...([recapPrompt, lessonOpening, legacyOpening].includes(t.userText) ? [] : [{ role: 'user' as const, text: t.userText }]),
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
         summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text,
         feedback: t.feedback,
         usage: t.artifacts?.find((artifact) => artifact.type === 'usage'),
-        retryText: t.intent === 'message' && t.status !== 'pending' && t.userText !== recapPrompt && t.userText !== lessonOpening && !t.feedback?.length ? t.userText : undefined,
+        retryText: t.intent === 'message' && t.status !== 'pending' && ![recapPrompt, lessonOpening, legacyOpening].includes(t.userText) && !t.feedback?.length ? t.userText : undefined,
       },
       ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
       ...(t.artifacts ?? [])
@@ -617,6 +617,7 @@ export function usePersonal(
     blocks: state?.blocks ?? [],
     parked: state?.parked ?? [],
     messages: [...toMessages(state?.turns ?? []), ...preview],
+    currentStep: state?.turns.flatMap(t => t.artifacts ?? []).filter(a => a.type === 'study-step').at(-1),
     cards: cards
       .filter((c) => c.parentId === activeId)
       .map((c) => ({

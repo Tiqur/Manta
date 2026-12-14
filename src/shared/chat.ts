@@ -152,6 +152,7 @@ export type ProfileOffer = {
   note: string
 }
 export type ToolArtifact =
+  | { type: 'study-step'; kind: 'check' | 'problem' | 'wrap'; text: string }
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
       type: 'read'
@@ -174,6 +175,9 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
   const id = (x: unknown) => str(x, 128)
   const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
+  if (v.type === 'study-step')
+    return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&
+      typeof v.text === 'string' && !!v.text.trim() && v.text.length <= 4000
   if (v.type === 'study-card') {
     const targetsOk = (list: unknown) =>
       list === undefined ||
@@ -378,7 +382,8 @@ export function parseVisuals(value: unknown): VisualSpec[] | undefined {
   }
 }
 export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
-export const lessonOpening = 'Begin the lesson on this block’s topic. Teach the first idea with a concrete worked example, then ask a short check for understanding. Keep the rest of the lesson interactive in this block. Do not present the check as evidence of independent mastery.'
+export const legacyOpening = 'Begin the lesson on this block’s topic. Teach the first idea with a concrete worked example, then ask a short check for understanding. Keep the rest of the lesson interactive in this block. Do not present the check as evidence of independent mastery.'
+export const lessonOpening = 'Begin the lesson on this block’s topic. For practice, ask just the first problem without hints. For learning, teach one idea with a concrete example and ask a short check. Use set_study_step for the question.'
 export type Submission = Choice & {
   evidence?: { targetIds: string[] } | { repairOf: string }
   /** A finished study block this Orchestrator message follows up on. */

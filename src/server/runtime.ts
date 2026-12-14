@@ -43,6 +43,7 @@ export type TutorToolKit = {
   dossier?: string
   historyTools?: AgentTool[]
   offerStudyCard?: (offer: ToolArtifact) => void
+  adaptiveLesson?: boolean
   offerTask?: (offer: ToolArtifact) => void
   taskChange?: AgentTool
   proposeProfileUpdate?: (offer: ToolArtifact) => void
@@ -163,7 +164,10 @@ export async function tutor(
   let reasoningSource: 'summary' | 'thinking' | undefined
   const started = performance.now()
   let input = 0, output = 0, context = 0, usd = 0, calls = 0, priced = true, billed = true
+  let stepSet = false
+  let cardOffered = false
   const availableTools = [
+    ...(toolKit?.adaptiveLesson ? ['set_study_step'] : []),
     ...(toolKit?.assessment ? [toolKit.assessment.name] : []),
     ...(toolKit?.historyTools ?? []).map((tool) => tool.name),
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
@@ -221,7 +225,10 @@ export async function tutor(
         instructions +
         '\nFor worked math, put key equations and matrices in centered display blocks using $$ on their own lines. Prefer short section headings and separate explanatory paragraphs; keep inline math short.' +
         (toolKit?.offerStudyCard
-          ? '\nCall offer_study_card when the learner asks for a lesson or problem, including a next block requested in the originating conversation once a learner_clicked_finish event arrives. Finish satisfies “after I finish”; do not require additional confirmation or a correct solution unless the learner explicitly asked for that. Report absent evidence briefly, then continue the requested plan. The tool creates a button, not a block switch. For a cold problem put only the question in the card, never an answer. For a multi-problem assignment use kind problem with 2–12 parts (one cold problem each); include parts only when the learner asked for a set or the plan calls for several practice problems.'
+          ? '\nYou are the Orchestrator. Keep the broad plan here. Break broad requests into realistic blocks by prerequisite and skill. Offer ONLY the next block via offer_study_card kind lesson: one isolated, achievable objective with a concrete stopping check, relevant constraints and any count for that skill. Example: for ten sections on limits, start with evaluating removable limits by factoring, not all ten sections. Never pass the whole plan or generate a list of exercises. The block tutor chooses and adapts each question. Reserve problem/check for a single standalone cold question (question only). On learner_clicked_finish debrief the entire block briefly, distinguish tutor help from learner work and use gaps to choose the next goal in the requested plan. Finish satisfies “after I finish”.'
+          : '') +
+        (toolKit?.adaptiveLesson
+          ? '\nYou are the tutor responsible for this entire study goal. Stay in this block across explanations, checks and exercises. For practice start directly with one question. Respect any requested problem count; otherwise adapt to understanding. Wait for learner work. Respond to it, clarify ambiguous input, scaffold sticking points and revisit them with fresh examples. Use set_study_step once when posing a new problem or check; keep the current one for hints and follow-ups. The tool displays the prompt, so do not repeat it in prose. When the requested work is done or understanding is demonstrated, use wrap to summarize what was covered, support given and unresolved gaps, and invite Finish or more practice. Only the learner ends the block. Never treat steps as grades or independent mastery.'
           : '') +
         (toolKit?.offerTask
           ? '\nCall offer_task when the learner asks you to add, create or schedule one or more tasks, or a study plan. Build 1–12 concrete task titles with a short reason; use only targetIds from the dossier and YYYY-MM-DD deadlines. The tool shows a proposal card for the learner to accept; nothing is saved until they click Add. Never say tasks were added before the learner accepts. Existing tasks cannot be edited, completed or deleted with this tool. Current Today/carryover tasks are already in the dossier.'
@@ -247,13 +254,31 @@ export async function tutor(
           ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}`
           : ''),
       tools: [
+        ...(toolKit?.adaptiveLesson ? [{
+          name: 'set_study_step', label: 'Update study step',
+          description: 'Pin one new question in this block or suggest wrapping up. Does not finish or grade.',
+          parameters: {
+            type: 'object', properties: {
+              kind: { type: 'string', enum: ['check', 'problem', 'wrap'] },
+              text: { type: 'string', minLength: 1, maxLength: 4000 },
+            }, required: ['kind', 'text'], additionalProperties: false,
+          },
+          execute: async (_id: string, input: unknown) => {
+            const { kind, text } = input as Record<string, unknown>
+            const step = { type: 'study-step', kind, text }
+            if (stepSet || !isToolArtifact(step)) throw Error('Supply one valid step per reply')
+            toolKit.onArtifact?.(step)
+            stepSet = true
+            return { content: [{ type: 'text' as const, text: 'Step displayed. Wait for the learner.' }], details: {} }
+          },
+        }] : []),
         ...(toolKit?.offerStudyCard
           ? [
               {
                 name: 'offer_study_card',
                 label: 'Offer study card',
                 description:
-                  'Offer a lesson, written problem, recall check (definition/theorem), or multi-part problem practice set. Link known targetIds and matching taskId for practice. For a practice set use kind problem with 2-12 cold part topics (no taskId or top-level targetIds); each part may link targetIds. Never invent IDs; omit unknown links. Lessons cannot complete tasks.',
+                  'Delegate one achievable skill and stopping check for adaptive learning or practice. Keep other sections here. Alternatively offer one standalone cold problem/check. Never invent IDs. Lessons cannot complete tasks.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -262,38 +287,13 @@ export async function tutor(
                     taskId: { type: 'string' },
                     targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
                     topic: { type: 'string', minLength: 1, maxLength: 4000 },
-                    parts: {
-                      type: 'array',
-                      minItems: 2,
-                      maxItems: 12,
-                      description:
-                        'Optional multi-part practice set (kind problem only): each item is one cold sibling problem. Include targetIds per part only when known from the dossier.',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          topic: { type: 'string', minLength: 1, maxLength: 4000 },
-                          targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
-                        },
-                        required: ['topic'],
-                        additionalProperties: false,
-                      },
-                    },
                   },
                   required: ['kind', 'topic'],
                   additionalProperties: false,
                 },
                 execute: async (_id, input) => {
                   const args = (input ?? {}) as Record<string, unknown>
-                  const parts = Array.isArray(args.parts)
-                    ? args.parts.map((raw) => {
-                        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
-                        const p = raw as Record<string, unknown>
-                        return {
-                          topic: p.topic,
-                          ...(p.targetIds !== undefined ? { targetIds: p.targetIds } : {}),
-                        }
-                      })
-                    : undefined
+                  if (cardOffered || args.parts !== undefined) throw Error('Delegate one goal per reply')
                   const artifact = {
                     type: 'study-card' as const,
                     kind: args.kind,
@@ -301,10 +301,10 @@ export async function tutor(
                     courseId: args.courseId,
                     taskId: args.taskId,
                     targetIds: args.targetIds,
-                    ...(parts !== undefined ? { parts } : {}),
                   }
                   if (!isToolArtifact(artifact)) throw Error('Invalid study card')
                   toolKit.offerStudyCard!(artifact)
+                  cardOffered = true
                   toolKit.onArtifact?.(artifact)
                   return {
                     content: [

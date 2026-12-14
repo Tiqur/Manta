@@ -253,6 +253,9 @@ export function registerChat(
         id && lib
           ? {
               dossier,
+              adaptiveLesson: !!accepted && !!store.db.prepare(
+                "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",
+              ).get(accepted.blockId),
               searchFiles: lib.searchFiles,
               assessment: assessment?.tool,
               readPages: lib.readPages,
@@ -293,6 +296,7 @@ export function registerChat(
                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
+                if (artifact.type === 'study-step' && artifacts.length >= 8) throw Error('Turn artifact limit')
                 if (artifacts.length < 8) {
                   artifacts.push(artifact)
                   send({ tool: artifact })
@@ -308,7 +312,7 @@ export function registerChat(
           context: (context) => send({ context }),
         } : undefined,
       )
-      if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
+      if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
       if (thinking.trim() && artifacts.length < 8)
         artifacts.push({ type: 'thinking', text: thinking })
       if (usage) artifacts.push(usage)
