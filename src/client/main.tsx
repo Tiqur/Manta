@@ -1511,7 +1511,7 @@ function App() {
                                   ? 'Lesson'
                                   : 'Problem'
                             }
-                            title={personal.active?.problem}
+                            prompt={personal.active?.problem ? <Prose text={personal.active.problem} /> : undefined}
                             meta={
                               personal.activeAssignment
                                 ? `Practice set: ${personal.activeAssignment.title} · Part ${
@@ -1534,10 +1534,11 @@ function App() {
                             className="orchestratorRole"
                           />
                         )}
-                        {personal.active?.problem && <Prose text={personal.active.problem} />}
+                        {!personal.activeCard && personal.active?.problem && <Prose text={personal.active.problem} />}
                         {personal.activeAssignment && (
                           <AssignmentTracker
                             assignment={personal.activeAssignment}
+                            compact
                             busy={busy}
                             openCard={openCard}
                             onSwitch={(id) => void personal.switchTo(id)}
@@ -1754,11 +1755,11 @@ function App() {
                         />
                         <div className="row actions">
                           {nextPart && (
-                            <button className="primary" disabled={busy || !personal.ready || startingCard} onClick={() => {
+                            <button className="primary continuePart" disabled={busy || !personal.ready || startingCard} onClick={() => {
                               setStartingCard(true)
                               void personal.switchTo(nextPart.blockId).finally(() => setStartingCard(false))
                             }}>
-                              Continue to part {nextPart.ordinal + 1}
+                              {busy ? 'Waiting for debrief…' : `Continue to part ${nextPart.ordinal + 1}`}
                             </button>
                           )}
                           {personal.inCard && (

@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import type { Assignment, BriefObservation, StudyBrief } from '../shared/chat.ts'
 
 export function formatRecordedTime(ms: number, measured: boolean) {
@@ -10,6 +10,7 @@ export function formatRecordedTime(ms: number, measured: boolean) {
 export function BlockHeader({
   role,
   title,
+  prompt,
   meta,
   status,
   timer,
@@ -18,6 +19,7 @@ export function BlockHeader({
 }: {
   role: string
   title?: string
+  prompt?: ReactNode
   meta?: string
   status?: string
   timer?: string
@@ -32,7 +34,7 @@ export function BlockHeader({
         {timer && <span className="blockHeaderTimer mono">{timer}</span>}
       </div>
       {meta && <span className="blockHeaderMeta">{meta}</span>}
-      {title && (
+      {prompt ? <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem">{prompt}</div> : title && (
         <span className="stickyStudyTask" title={title}>
           {title}
         </span>

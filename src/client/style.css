@@ -70,6 +70,11 @@ button:disabled {
 .primary:hover:not(:disabled) {
   background: white;
 }
+.continuePart:disabled {
+  background: var(--raised);
+  color: var(--sub);
+  opacity: 1;
+}
 .shell {
   height: 100dvh;
   display: flex;
@@ -1443,6 +1448,19 @@ input[type='checkbox']:disabled {
   margin-bottom: 8px;
   box-shadow: 0 6px 8px -5px var(--main);
 }
+.pinnedStudyPrompt {
+  max-height: min(25dvh, 12rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 4px;
+  color: var(--text);
+  font: 500 15px/1.4 var(--reading);
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.pinnedStudyPrompt .prose > :first-child { margin-top: 0; }
+.pinnedStudyPrompt .prose > :last-child { margin-bottom: 0; }
 .stickyStudyTask {
   display: -webkit-box;
   -webkit-box-orient: vertical;

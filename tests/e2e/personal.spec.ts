@@ -828,7 +828,7 @@ test('practice set offers start one cold part at a time with tracker, shared hea
     await expect(active.locator('.blockHeaderMeta')).toContainText('Part 1 of 2')
     const tracker = page.getByRole('article', { name: 'Practice set: Limits set' })
     await expect(tracker).toContainText('0 of 2 verified')
-    await expect(tracker.getByRole('button', { name: 'Start part 2' })).toBeVisible()
+    await expect(tracker.getByRole('button', { name: 'Start part 2' })).toBeHidden()
     let workspace = (await app.inject('/api/workspace')).json()
     expect(workspace.assignments[0]).toMatchObject({
       verified: 0,
@@ -839,8 +839,12 @@ test('practice set offers start one cold part at a time with tracker, shared hea
     expect(workspace.blocks.find((b: { id: string }) => b.id === workspace.assignments[0].parts[1].blockId)).toMatchObject({ status: 'paused' })
 
     await composer.fill('work one')
+    const problem = active.getByRole('region', { name: 'Current problem' })
+    await expect(problem).toContainText('Part one: expand by cofactors')
+    await expect(problem).toBeInViewport()
     await composer.press('Enter')
     await expect(tracker).toContainText('1 of 2 verified')
+    await expect(problem).toBeInViewport()
     await expect(active.locator('.blockHeaderMeta')).toContainText('1 of 2 verified')
     await page.getByRole('button', { name: 'Finish', exact: true }).click()
     await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
