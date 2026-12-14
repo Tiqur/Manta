@@ -237,9 +237,10 @@ async function setup(holdVisual?: Promise<void>) {
         emit('A direction where Av stays parallel is special.')
         return
       }
-      if (last.includes('check my page')) {
+      if (last.includes('check my page') || last.includes('check both pages')) {
         await new Promise((resolve) => setTimeout(resolve, 700))
         if (signal.aborted) return
+        const both = last.includes('check both pages')
         toolKit?.onArtifact?.({
           type: 'marks',
           pageId: 'pagefile1',
@@ -248,7 +249,16 @@ async function setup(holdVisual?: Promise<void>) {
             { kind: 'key', box: [0.5, 0.5, 0.8, 0.7], text: 'Key step' },
           ],
         })
-        emit('Checked your page.')
+        if (both) {
+          toolKit?.onArtifact?.({
+            type: 'marks',
+            pageId: 'pagefile2',
+            marks: [
+              { kind: 'hint', box: [0.2, 0.3, 0.6, 0.5], text: 'Check second page' },
+            ],
+          })
+        }
+        emit(both ? 'Checked your pages.' : 'Checked your page.')
         return
       }
       if (last.includes('search my notes')) {
@@ -1413,6 +1423,10 @@ test('sent Supernote page shows in the message and annotated pages pop up bottom
     const composer = page.getByLabel('Message tutor')
     await composer.fill('check my page')
     await composer.press('Enter')
+    await expect(composer).toHaveValue('')
+    await expect(page.getByLabel('Staged notebook pages')).toHaveCount(0)
+    const sent = page.locator('.userTurn').last()
+    await expect(sent.locator('.userAttachments .receiptThumbBox')).toBeVisible()
     const popover = page.locator('.pagePopover')
     await expect(popover).toHaveCount(0)
     await expect(popover).toContainText('Check this line')
@@ -1424,12 +1438,77 @@ test('sent Supernote page shows in the message and annotated pages pop up bottom
     await popover.locator('.pagePopoverMark.correction').click()
     await popover.getByRole('button', { name: 'Reference #1' }).click()
     await expect(composer).toHaveValue(/About annotation #1/)
-    const sent = page.locator('.userTurn').last()
     await expect(sent.locator('.user')).toHaveText('check my page')
     await expect(sent.locator('.userAttachments .receiptThumbBox')).toBeVisible()
     await expect(page.getByLabel('Staged notebook pages')).toHaveCount(0)
     await popover.getByRole('button', { name: 'Close page annotations' }).click()
     await expect(popover).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('annotated pages across multiple sent pages navigate with arrows and page count', async ({
+  page,
+}) => {
+  const { app, store, dir, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'blk1', title: 'Limits', mode: 'learn', problem: 'Find the limit.', draft: '' },
+    })
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    mkdirSync(join(dir, 'files'), { recursive: true })
+    store.db.prepare("INSERT INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+    for (const [id, pageNum] of [
+      ['pagefile1', 3],
+      ['pagefile2', 4],
+    ] as const) {
+      writeFileSync(join(dir, 'files', id), png)
+      store.db
+        .prepare(
+          "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES(?,'nb',?,'image','material','ready',?,?,1)",
+        )
+        .run(id, `Algebra.note p.${pageNum} attach`, id, id)
+      store.db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,1,\'\')').run(id)
+      store.db
+        .prepare(
+          `INSERT INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
+           VALUES('r',?,?,'attach',?,'staged','blk1','Algebra.note','k1',?,0,1,1,1)`,
+        )
+        .run(`d-${id}`, `c-${id}`, id, pageNum)
+    }
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('check both pages')
+    await composer.press('Enter')
+    await expect(page.getByText('Checked your pages.', { exact: true })).toBeVisible()
+    const sent = page.locator('.userTurn').last()
+    await expect(sent.locator('.userAttachments .receiptThumbBox')).toHaveCount(2)
+    const popover = page.locator('.pagePopover')
+    await expect(popover).toBeVisible()
+    await expect(popover.locator('.pagePopoverTitle')).toContainText('Algebra.note · p.3')
+    await expect(popover.locator('.pagePopoverTitle')).toContainText('1 / 2')
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
+    await expect(popover).toContainText('Check this line')
+    await expect(popover).toContainText('Key step')
+    await page.keyboard.press('ArrowRight')
+    await expect(popover.locator('.pagePopoverTitle')).toContainText('Algebra.note · p.4')
+    await expect(popover.locator('.pagePopoverTitle')).toContainText('2 / 2')
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 2 of 2')
+    await expect(popover).toContainText('Check second page')
+    await expect(popover).not.toContainText('Check this line')
+    await popover.getByRole('button', { name: 'Next annotated page' }).click()
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
+    await popover.getByRole('button', { name: 'Previous annotated page' }).click()
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 2 of 2')
+    await page.keyboard.press('ArrowLeft')
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
   } finally {
     app.server.closeAllConnections()
     await app.close()

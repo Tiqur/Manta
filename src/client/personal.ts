@@ -446,6 +446,7 @@ export function usePersonal(
     openLesson?: true,
     withoutPages = false,
     previewAttachments?: TurnAttachment[],
+    onAccepted?: () => void,
   ) {
     const automatic = followupCard || openLesson
     const turnId = crypto.randomUUID(),
@@ -505,6 +506,7 @@ export function usePersonal(
             if (draftRef.current === draftText) editDraft('')
             syncedRef.current = ''
           }
+          onAccepted?.()
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
           show([
             ...(automatic

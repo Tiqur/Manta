@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CirclePause,
   Clock3,
@@ -432,21 +433,20 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
     />
   )
 }
+type AnnotatedPage = { fileId: string; title: string; marks: PageMark[] }
 function PageAnnotationPopover({
-  fileId,
-  title,
-  marks,
+  pages,
   onReference,
   onOpen,
   onClose,
 }: {
-  fileId: string
-  title: string
-  marks?: PageMark[]
-  onReference: (index: number) => void
-  onOpen: () => void
+  pages: AnnotatedPage[]
+  onReference: (fileId: string, pageTitle: string, index: number) => void
+  onOpen: (fileId: string) => void
   onClose: () => void
 }) {
+  const [index, setIndex] = useState(0)
+  const page = pages[Math.min(index, pages.length - 1)]
   const canvas = useRef<HTMLCanvasElement>(null)
   const dark = useDarkPages()
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -456,9 +456,11 @@ function PageAnnotationPopover({
     let cancelled = false
     let revoke = ''
     setState('loading')
+    setActive(-1)
+    select(-1)
     void (async () => {
       try {
-        const res = await fetch(`/api/files/${fileId}/original`, {
+        const res = await fetch(`/api/files/${page.fileId}/original`, {
           headers: { 'x-manta': '1' },
         })
         if (!res.ok) throw Error()
@@ -482,11 +484,41 @@ function PageAnnotationPopover({
       cancelled = true
       if (revoke) URL.revokeObjectURL(revoke)
     }
-  }, [fileId, dark])
+  }, [page.fileId, dark])
+  const step = (delta: number) => {
+    if (pages.length < 2) return
+    setIndex((current) => (current + delta + pages.length) % pages.length)
+  }
+  useEffect(() => {
+    if (pages.length < 2) return
+    function key(e: KeyboardEvent) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      const target = e.target as HTMLElement | null
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          (target.tagName === 'TEXTAREA' && (target as HTMLTextAreaElement).value.length > 0))
+      if (typing) return
+      e.preventDefault()
+      step(e.key === 'ArrowRight' ? 1 : -1)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [pages.length])
   return (
     <aside className="pagePopover" aria-label="Page annotations">
       <header className="pagePopoverHeader">
-        <span className="pagePopoverTitle">{title}</span>
+        <span className="pagePopoverTitle">
+          {page.title}
+          {pages.length > 1 && (
+            <span className="pagePopoverCount">
+              {' '}
+              · {index + 1} / {pages.length}
+            </span>
+          )}
+        </span>
         <button
           type="button"
           className="pagePopoverClose"
@@ -496,66 +528,97 @@ function PageAnnotationPopover({
           <X />
         </button>
       </header>
-      {(
-        <>
-          <div className="pagePopoverPreview">
-            {state === 'loading' && (
-              <div className="pagePopoverSkeletonFrame" role="status" aria-label="Loading page" />
-            )}
-            {state === 'error' && <small>Page preview unavailable.</small>}
-            <span className="pagePopoverImage" hidden={state !== 'ready'}>
-              <canvas ref={canvas} className="pagePopoverCanvas" aria-hidden />
-              {state === 'ready' &&
-                marks?.map((m, i) => {
-                  const [l, t, r, b] = m.box
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      className={`pagePopoverMark ${m.kind}${(active < 0 ? selected : active) === i ? ' active' : ''}`}
-                      title={m.text}
-                      aria-label={`Annotation ${i + 1}: ${m.text}`}
-                      aria-pressed={selected === i}
-                      onPointerEnter={() => setActive(i)}
-                      onPointerLeave={() => setActive(-1)}
-                      onFocus={() => setActive(i)}
-                      onBlur={() => setActive(-1)}
-                      onClick={() => select(selected === i ? -1 : i)}
-                      style={{
-                        left: `${l * 100}%`,
-                        top: `${t * 100}%`,
-                        width: `${(r - l) * 100}%`,
-                        height: `${(b - t) * 100}%`,
-                      }}
-                    >
-                      <b>{i + 1}</b>
-                    </button>
-                  )
-                })}
-            </span>
-          </div>
-          <div className="row between">
-            <button type="button" onClick={onOpen}>Open full page</button>
-            {selected >= 0 && <button type="button" onClick={() => onReference(selected)}>Reference #{selected + 1}</button>}
-          </div>
-          {!!marks?.length && (
-            <ul className="pagePopoverMarks" aria-label="Annotations list">
-              {marks.map((m, i) => (
-                <li
-                  key={`${i}-${m.text}`}
-                  className={(active < 0 ? selected : active) === i ? 'active' : undefined}
-                  onMouseEnter={() => setActive(i)}
-                  onMouseLeave={() => setActive(-1)}
+      {pages.length > 1 && (
+        <div className="pagePopoverNav">
+          <button
+            type="button"
+            aria-label="Previous annotated page"
+            onClick={() => step(-1)}
+          >
+            <ChevronLeft />
+          </button>
+          <span>
+            Page {index + 1} of {pages.length}
+          </span>
+          <button
+            type="button"
+            aria-label="Next annotated page"
+            onClick={() => step(1)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      )}
+      <div className="pagePopoverPreview">
+        {state === 'loading' && (
+          <div className="pagePopoverSkeletonFrame" role="status" aria-label="Loading page" />
+        )}
+        {state === 'error' && <small>Page preview unavailable.</small>}
+        <span className="pagePopoverImage" hidden={state !== 'ready'}>
+          <canvas ref={canvas} className="pagePopoverCanvas" aria-hidden />
+          {state === 'ready' &&
+            page.marks.map((m, i) => {
+              const [l, t, r, b] = m.box
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  className={`pagePopoverMark ${m.kind}${(active < 0 ? selected : active) === i ? ' active' : ''}`}
+                  title={m.text}
+                  aria-label={`Annotation ${i + 1}: ${m.text}`}
+                  aria-pressed={selected === i}
+                  onPointerEnter={() => setActive(i)}
+                  onPointerLeave={() => setActive(-1)}
+                  onFocus={() => setActive(i)}
+                  onBlur={() => setActive(-1)}
+                  onClick={() => select(selected === i ? -1 : i)}
+                  style={{
+                    left: `${l * 100}%`,
+                    top: `${t * 100}%`,
+                    width: `${(r - l) * 100}%`,
+                    height: `${(b - t) * 100}%`,
+                  }}
                 >
-                  <b className={`pageMarkKind ${m.kind}`} title={m.kind}>
-                    {i + 1}
-                  </b>
-                  <button type="button" aria-pressed={selected === i} onClick={() => select(selected === i ? -1 : i)} onFocus={() => setActive(i)} onBlur={() => setActive(-1)}>{m.text}</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+                  <b>{i + 1}</b>
+                </button>
+              )
+            })}
+        </span>
+      </div>
+      <div className="row between">
+        <button type="button" onClick={() => onOpen(page.fileId)}>
+          Open full page
+        </button>
+        {selected >= 0 && (
+          <button type="button" onClick={() => onReference(page.fileId, page.title, selected)}>
+            Reference #{selected + 1}
+          </button>
+        )}
+      </div>
+      {page.marks.length > 0 && (
+        <ul className="pagePopoverMarks" aria-label="Annotations list">
+          {page.marks.map((m, i) => (
+            <li
+              key={`${i}-${m.text}`}
+              className={(active < 0 ? selected : active) === i ? 'active' : undefined}
+              onMouseEnter={() => setActive(i)}
+              onMouseLeave={() => setActive(-1)}
+            >
+              <b className={`pageMarkKind ${m.kind}`} title={m.kind}>
+                {i + 1}
+              </b>
+              <button
+                type="button"
+                aria-pressed={selected === i}
+                onClick={() => select(selected === i ? -1 : i)}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(-1)}
+              >
+                {m.text}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </aside>
   )
@@ -1228,6 +1291,7 @@ function App() {
           intent === 'message' && !withoutPages && includePagesRef.current && personal.active
             ? stagedReceipts
                 .filter((r) => r.targetBlockId === personal.active!.id && r.fileId)
+                .slice(0, 4)
                 .map((r) => ({
                   fileId: r.fileId!,
                   bbox: r.bbox,
@@ -1245,6 +1309,14 @@ function App() {
           undefined,
           withoutPages,
           previewAttachments.length ? previewAttachments : undefined,
+          () => {
+            if (!previewAttachments.length) return
+            setStagedReceipts((rows) =>
+              rows.filter(
+                (r) => !previewAttachments.some((a) => a.fileId === r.fileId),
+              ),
+            )
+          },
         )
         if (intent === 'message') setTarget('')
         loadReceipts()
@@ -1467,34 +1539,37 @@ function App() {
     }
   }
   const lastSentPage = lastSentPageIndex >= 0 ? messageRows[lastSentPageIndex] : undefined
-  const lastSentAttachment = lastSentPage?.attachments?.[0]
-  let latestAnnotation: { pageId: string; marks: PageMark[] } | undefined
-  for (let i = messageRows.length - 1; i > lastSentPageIndex; i--) {
+  const marksByPage = new Map<string, PageMark[]>()
+  for (let i = lastSentPageIndex + 1; i < messageRows.length; i++) {
     const artifact = messageRows[i].artifact
-    if (artifact?.type === 'marks') {
-      latestAnnotation = { pageId: artifact.pageId, marks: artifact.marks }
-      break
-    }
+    if (artifact?.type !== 'marks') continue
+    const previous = marksByPage.get(artifact.pageId) ?? []
+    marksByPage.set(artifact.pageId, [...previous, ...artifact.marks])
   }
-  const annotationKey = latestAnnotation
-    ? `${latestAnnotation.pageId}:${latestAnnotation.marks
-        .map((m) => `${m.kind}:${m.box.join(',')}:${m.text}`)
-        .join('|')}`
-    : ''
+  const annotatedPages: AnnotatedPage[] = []
+  for (const [pageId, marks] of marksByPage) {
+    const receipt = allReceipts.find((r) => r.fileId === pageId)
+    const attachment = lastSentPage?.attachments?.find((a) => a.fileId === pageId)
+    const noteName = receipt?.noteName ?? attachment?.noteName ?? 'Notebook'
+    const pageNum = receipt?.pageNum ?? attachment?.pageNum
+    annotatedPages.push({
+      fileId: pageId,
+      title: pageNum !== null && pageNum !== undefined ? `${noteName} · p.${pageNum}` : noteName,
+      marks,
+    })
+  }
+  const annotationKey = annotatedPages
+    .map(
+      (page) =>
+        `${page.fileId}:${page.marks
+          .map((m) => `${m.kind}:${m.box.join(',')}:${m.text}`)
+          .join('|')}`,
+    )
+    .join('||')
   const pagePreviewKey = annotationKey
-  const pagePreviewFileId = latestAnnotation?.pageId
-  const pagePreviewReceipt = pagePreviewFileId
-    ? allReceipts.find((r) => r.fileId === pagePreviewFileId)
-    : undefined
-  const pagePreviewTitle = (() => {
-    const noteName =
-      pagePreviewReceipt?.noteName ?? lastSentAttachment?.noteName ?? 'Notebook'
-    const pageNum = pagePreviewReceipt?.pageNum ?? lastSentAttachment?.pageNum
-    return pageNum !== null && pageNum !== undefined ? `${noteName} · p.${pageNum}` : noteName
-  })()
   const showPagePreview =
     !demo &&
-    !!pagePreviewFileId &&
+    annotatedPages.length > 0 &&
     dismissedPagePreview !== pagePreviewKey &&
     !panel &&
     !scratch &&
@@ -2937,18 +3012,19 @@ function App() {
           </>
         )
       )}
-      {showPagePreview && pagePreviewFileId && (
+      {showPagePreview && (
         <PageAnnotationPopover
           key={pagePreviewKey}
-          fileId={pagePreviewFileId}
-          title={pagePreviewTitle}
-          marks={latestAnnotation?.marks}
-          onReference={(index) => {
-            const mark = latestAnnotation?.marks[index]
-            if (mark) personal.editDraft(`${draft}${draft ? '\n' : ''}About annotation #${index + 1} on ${pagePreviewTitle}: ${mark.text}\n`)
-          }}
-          onOpen={() => setNotebookFileId(pagePreviewFileId)}
+          pages={annotatedPages}
+          onOpen={(fileId) => setNotebookFileId(fileId)}
           onClose={() => setDismissedPagePreview(pagePreviewKey)}
+          onReference={(fileId, pageTitle, index) => {
+            const mark = annotatedPages.find((page) => page.fileId === fileId)?.marks[index]
+            if (mark)
+              personal.editDraft(
+                `${draft}${draft ? '\n' : ''}About annotation #${index + 1} on ${pageTitle}: ${mark.text}\n`,
+              )
+          }}
         />
       )}
     </div>

@@ -241,6 +241,104 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
   expect(seen[1].tools).not.toContain('propose_profile_update')
 })
 
+test('annotate is registered only when a notebook page is attached', async () => {
+  const seen: { text: string; tools: string[] }[] = []
+  const fakeModel = {
+    id: 'annotate-test',
+    name: 'Annotate Test',
+    api: 'openai-responses',
+    provider: 'openrouter',
+    baseUrl: 'https://example.invalid',
+    reasoning: false,
+    input: ['text', 'image'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 32000,
+    maxTokens: 4096,
+  }
+  const models = {
+    getModel: () => fakeModel,
+    streamSimple: (
+      _model: unknown,
+      context: { messages: { role: string; content: unknown; toolsAdded?: { name: string }[] }[] },
+    ) => {
+      const system = context.messages.filter((m) => m.role === 'system')
+      seen.push({
+        text: system
+          .map((m) => (typeof m.content === 'string' ? m.content : ''))
+          .join('\n'),
+        tools: system.flatMap((m) => (m.toolsAdded ?? []).map((tool) => tool.name)),
+      })
+      const stream = createAssistantMessageEventStream()
+      const msg = {
+        role: 'assistant' as const,
+        content: [{ type: 'text' as const, text: 'Okay.' }],
+        api: fakeModel.api,
+        provider: fakeModel.provider,
+        model: fakeModel.id,
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop' as const,
+        timestamp: Date.now(),
+      }
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: msg })
+        stream.push({ type: 'text_delta', contentIndex: 0, delta: 'Okay.', partial: msg })
+        stream.push({ type: 'done', reason: 'stop', message: msg })
+        stream.end(msg)
+      })
+      return stream
+    },
+  } as unknown as ReturnType<typeof tutorModels>
+  const chat = {
+    provider: 'openrouter' as const,
+    model: 'annotate-test',
+    effort: 'low' as const,
+    topic: 'Limits',
+    scratch: false,
+    messages: [{ role: 'user' as const, text: 'check my page' }],
+  }
+  const toolKit = {
+    searchFiles: () => ({ hits: [] }),
+    readPages: () => ({ excerpts: [] }),
+    onArtifact: () => {},
+  }
+  const image = { type: 'image' as const, data: 'iVBORw0KGgo=', mimeType: 'image/png' }
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    () => {},
+    toolKit,
+    [image],
+    true,
+    ['page-1'],
+  )
+  expect(seen[0].tools).toContain('annotate')
+  expect(seen[0].text).toContain('Attached page ids: page-1')
+  expect(seen[0].text).toContain('You may call annotate')
+
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    () => {},
+    toolKit,
+  )
+  expect(seen[1].tools).not.toContain('annotate')
+  expect(seen[1].text).not.toContain('You may call annotate')
+  expect(seen[1].text).toContain('No notebook page is attached to this request')
+})
+
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {
   expect(
     defaultModel('openrouter', ['other/model', 'deepseek/deepseek-v4.1-flash-1214']),

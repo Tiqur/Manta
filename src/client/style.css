@@ -811,6 +811,27 @@ textarea::placeholder {
   font: 500 12px var(--chrome);
   color: var(--muted);
 }
+.pagePopoverCount {
+  color: var(--text);
+}
+.pagePopoverNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font: 500 11px var(--chrome);
+}
+.pagePopoverNav button {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  background: var(--main);
+  color: var(--text);
+}
+.pagePopoverNav button svg {
+  width: 14px;
+  height: 14px;
+}
 .pagePopoverClose {
   padding: 2px;
   border: 0;
