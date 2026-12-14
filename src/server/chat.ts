@@ -21,6 +21,7 @@ import type { tutor, tutorModels } from './runtime.ts'
 import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
 import { cardLinks } from './card-links.ts'
+import { taskLinks } from './task-links.ts'
 import { offerContext } from './today.ts'
 
 type Library = ReturnType<typeof registerLibrary>
@@ -259,6 +260,10 @@ export function registerChat(
               offerStudyCard:
                 accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
                   ? (offer) => cardLinks(store.db, offer)
+                  : undefined,
+              offerTask:
+                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                  ? (offer) => taskLinks(store.db, offer)
                   : undefined,
               allowGeneratedUi: !!accepted && !coldStart(),
               onVisualPending: (pending) => {

@@ -43,6 +43,7 @@ export type TutorToolKit = {
   dossier?: string
   historyTools?: AgentTool[]
   offerStudyCard?: (offer: ToolArtifact) => void
+  offerTask?: (offer: ToolArtifact) => void
   allowGeneratedUi?: boolean
   onVisualPending?: (pending: boolean) => void
 }
@@ -164,6 +165,7 @@ export async function tutor(
     ...(toolKit?.assessment ? [toolKit.assessment.name] : []),
     ...(toolKit?.historyTools ?? []).map((tool) => tool.name),
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
+    ...(toolKit?.offerTask ? ['offer_task'] : []),
     ...(generateUi ? ['generateSandboxedUi'] : []),
     ...(onVisual && notebookImages && toolKit?.onArtifact && notebookPageIds?.length
       ? ['annotate']
@@ -216,6 +218,9 @@ export async function tutor(
         '\nFor worked math, put key equations and matrices in centered display blocks using $$ on their own lines. Prefer short section headings and separate explanatory paragraphs; keep inline math short.' +
         (toolKit?.offerStudyCard
           ? '\nCall offer_study_card when the learner asks for a lesson or problem, including a next block requested in the originating conversation once a learner_clicked_finish event arrives. Finish satisfies “after I finish”; do not require additional confirmation or a correct solution unless the learner explicitly asked for that. Report absent evidence briefly, then continue the requested plan. The tool creates a button, not a block switch. For a cold problem put only the question in the card, never an answer.'
+          : '') +
+        (toolKit?.offerTask
+          ? '\nCall offer_task when the learner asks you to add, create or schedule one or more tasks, or a study plan. Build 1–12 concrete task titles with a short reason; use only targetIds from the dossier and YYYY-MM-DD deadlines. The tool shows a proposal card for the learner to accept; nothing is saved until they click Add. Never say tasks were added before the learner accepts. Existing tasks cannot be edited, completed or deleted with this tool.'
           : '') +
         `\nFor questions about your access, answer for this request, not for Manta in general. Enabled tools: ${availableTools.join(', ') || 'none'}. You receive only the conversation context supplied for this request${images?.length ? ` and ${images.length} attached image(s)` : '; no images are attached'}. Tool-accessible records are not already in your context. Do not claim access to unsent drafts, other chats, the device filesystem, or the internet.` +
         (toolKit?.assessment
@@ -272,6 +277,71 @@ export async function tutor(
                       {
                         type: 'text' as const,
                         text: 'Start button offered; the study block has not started yet.',
+                      },
+                    ],
+                    details: {},
+                  }
+                },
+              } satisfies AgentTool,
+            ]
+          : []),
+        ...(toolKit?.offerTask
+          ? [
+              {
+                name: 'offer_task',
+                label: 'Offer tasks',
+                description:
+                  'Propose one or more Today tasks in an inline card. The learner chooses which tasks to add; nothing is saved until they click Add. Use only targetIds from the dossier; deadlines are YYYY-MM-DD.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    planTitle: { type: 'string', minLength: 1, maxLength: 200 },
+                    tasks: {
+                      type: 'array',
+                      minItems: 1,
+                      maxItems: 12,
+                      items: {
+                        type: 'object',
+                        properties: {
+                          title: { type: 'string', minLength: 1, maxLength: 200 },
+                          reason: { type: 'string', minLength: 1, maxLength: 200 },
+                          targetId: { type: 'string' },
+                          deadline: { type: 'string' },
+                        },
+                        required: ['title'],
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  required: ['tasks'],
+                  additionalProperties: false,
+                },
+                execute: async (_id, input) => {
+                  const args = (input ?? {}) as Record<string, unknown>
+                  const rawTasks = Array.isArray(args.tasks) ? args.tasks : []
+                  const tasks = rawTasks.map((raw) => {
+                    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+                    const t = raw as Record<string, unknown>
+                    return {
+                      title: t.title,
+                      ...(t.reason !== undefined ? { reason: t.reason } : {}),
+                      ...(t.targetId !== undefined ? { targetId: t.targetId } : {}),
+                      ...(t.deadline !== undefined ? { deadline: t.deadline } : {}),
+                    }
+                  })
+                  const artifact = {
+                    type: 'task-offer' as const,
+                    ...(args.planTitle !== undefined ? { planTitle: args.planTitle } : {}),
+                    tasks,
+                  }
+                  if (!isToolArtifact(artifact)) throw Error('Invalid task offer')
+                  toolKit.offerTask!(artifact)
+                  toolKit.onArtifact?.(artifact)
+                  return {
+                    content: [
+                      {
+                        type: 'text' as const,
+                        text: `${artifact.tasks.length} task(s) offered in a proposal card; nothing has been added to Today yet.`,
                       },
                     ],
                     details: {},

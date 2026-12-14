@@ -140,6 +140,100 @@ test('tutor attaches image content parts only to the single prompted turn', asyn
 })
 
 
+test('tutor registers offer_task in the prompt and tool list only when enabled', async () => {
+  const seen: { text: string; tools: string[] }[] = []
+  const fakeModel = {
+    id: 'tools-test',
+    name: 'Tools Test',
+    api: 'openai-responses',
+    provider: 'openrouter',
+    baseUrl: 'https://example.invalid',
+    reasoning: false,
+    input: ['text'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 32000,
+    maxTokens: 4096,
+  }
+  const models = {
+    getModel: () => fakeModel,
+    streamSimple: (_model: unknown, context: { messages: { role: string; content: unknown; toolsAdded?: { name: string }[] }[] }) => {
+      const system = context.messages.filter((m) => m.role === 'system')
+      seen.push({
+        text: system
+          .map((m) => (typeof m.content === 'string' ? m.content : ''))
+          .join('\n'),
+        tools: system.flatMap((m) => (m.toolsAdded ?? []).map((tool) => tool.name)),
+      })
+      const stream = createAssistantMessageEventStream()
+      const msg = {
+        role: 'assistant' as const,
+        content: [{ type: 'text' as const, text: 'Okay.' }],
+        api: fakeModel.api,
+        provider: fakeModel.provider,
+        model: fakeModel.id,
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop' as const,
+        timestamp: Date.now(),
+      }
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: msg })
+        stream.push({ type: 'text_delta', contentIndex: 0, delta: 'Okay.', partial: msg })
+        stream.push({ type: 'done', reason: 'stop', message: msg })
+        stream.end(msg)
+      })
+      return stream
+    },
+  } as unknown as ReturnType<typeof tutorModels>
+  const chat = {
+    provider: 'openrouter' as const,
+    model: 'tools-test',
+    effort: 'low' as const,
+    topic: 'Plan',
+    scratch: false,
+    messages: [{ role: 'user' as const, text: 'add tasks' }],
+  }
+  const artifacts: unknown[] = []
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    undefined,
+    {
+      searchFiles: () => ({ hits: [] }),
+      readPages: () => ({ excerpts: [] }),
+      offerTask: (offer) => {
+        artifacts.push(offer)
+      },
+      onArtifact: (artifact) => {
+        artifacts.push(artifact)
+      },
+    },
+  )
+  expect(seen[0].text).toContain('Call offer_task')
+  expect(seen[0].tools).toContain('offer_task')
+  expect(artifacts).toEqual([])
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    undefined,
+    { searchFiles: () => ({ hits: [] }), readPages: () => ({ excerpts: [] }) },
+  )
+  expect(seen[1].text).not.toContain('offer_task')
+  expect(seen[1].tools).not.toContain('offer_task')
+})
+
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {
   expect(
     defaultModel('openrouter', ['other/model', 'deepseek/deepseek-v4.1-flash-1214']),

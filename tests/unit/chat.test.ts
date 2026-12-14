@@ -6,6 +6,8 @@ import { test, expect } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
+import { taskLinks } from '../../src/server/task-links.ts'
+import { DatabaseSync } from 'node:sqlite'
 import type { tutorModels, tutor } from '../../src/server/runtime.ts'
 import {
   isToolArtifact,
@@ -542,6 +544,35 @@ test('marks artifacts are bounded to valid fractions and kinds', () => {
   expect(isToolArtifact({ ...good, marks: [{ ...good.marks[0], text: 'x'.repeat(301) }] })).toBe(
     false,
   )
+})
+
+test('task offer artifacts are bounded and resolve target links', () => {
+  const good = {
+    type: 'task-offer',
+    planTitle: 'Week plan',
+    tasks: [{
+      title: 'Review limits',
+      reason: 'Due soon',
+      targetId: 'target-1',
+      deadline: '2026-12-15',
+    }],
+  }
+  expect(isToolArtifact(good)).toBe(true)
+  expect(isToolArtifact({ ...good, tasks: [] })).toBe(false)
+  expect(
+    isToolArtifact({ ...good, tasks: Array.from({ length: 13 }, (_, i) => ({ title: `Task ${i}` })) }),
+  ).toBe(false)
+  expect(isToolArtifact({ ...good, tasks: [{ title: '' }] })).toBe(false)
+  expect(isToolArtifact({ ...good, tasks: [{ title: 'x'.repeat(201) }] })).toBe(false)
+  expect(isToolArtifact({ ...good, tasks: [{ title: 'Task', deadline: '2026-02-31' }] })).toBe(false)
+  expect(isToolArtifact({ ...good, tasks: [{ title: 'Task', deadline: 'tomorrow' }] })).toBe(false)
+  expect(isToolArtifact({ ...good, planTitle: '' })).toBe(false)
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE targets(id TEXT PRIMARY KEY)')
+  db.prepare('INSERT INTO targets VALUES(?)').run('target-1')
+  expect(taskLinks(db, good)).toEqual(good)
+  expect(() => taskLinks(db, { ...good, tasks: [{ title: 'Task', targetId: 'missing' }] })).toThrow()
+  expect(() => taskLinks(db, { ...good, tasks: [{ title: 'Task', targetId: '' }] })).toThrow()
 })
 
 test('attached notebook pages ride one typed send with page ids; marks persist; toggle-off resends nothing', async () => {

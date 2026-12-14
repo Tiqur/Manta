@@ -53,6 +53,17 @@ export type CardOffer = {
   targetIds?: string[]
   taskId?: string
 }
+export type TaskOfferItem = {
+  title: string
+  reason?: string
+  targetId?: string
+  deadline?: string
+}
+export type TaskOffer = {
+  type: 'task-offer'
+  planTitle?: string
+  tasks: TaskOfferItem[]
+}
 export type ToolArtifact =
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
@@ -65,6 +76,7 @@ export type ToolArtifact =
     }
   | { type: 'marks'; pageId: string; marks: PageMark[] }
   | CardOffer
+  | TaskOffer
   | { type: 'thinking'; text: string }
   | TurnUsage
 export function isToolArtifact(value: unknown): value is ToolArtifact {
@@ -83,6 +95,31 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
       !!v.topic.trim() &&
       v.topic.length <= 4000
     )
+  if (v.type === 'task-offer') {
+    const title = (x: unknown, max: number) =>
+      typeof x === 'string' && !!x.trim() && x.length <= max
+    const date = (x: unknown) =>
+      typeof x === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(x) &&
+      !Number.isNaN(Date.parse(x + 'T00:00:00Z')) &&
+      new Date(x + 'T00:00:00Z').toISOString().startsWith(x)
+    return (
+      (v.planTitle === undefined || title(v.planTitle, 200)) &&
+      Array.isArray(v.tasks) &&
+      v.tasks.length >= 1 &&
+      v.tasks.length <= 12 &&
+      v.tasks.every((task) => {
+        if (!task || typeof task !== 'object' || Array.isArray(task)) return false
+        const t = task as TaskOfferItem
+        return (
+          title(t.title, 200) &&
+          (t.reason === undefined || title(t.reason, 200)) &&
+          (t.targetId === undefined || (!!t.targetId && id(t.targetId))) &&
+          (t.deadline === undefined || date(t.deadline))
+        )
+      })
+    )
+  }
   if (v.type === 'thinking') return str(v.text, 12000)
   if (v.type === 'usage') {
     const nonnegative = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0

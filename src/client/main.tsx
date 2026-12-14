@@ -46,6 +46,7 @@ import {
   type Message,
   type ModelRole,
   type RoleOverrides,
+  type TaskOffer,
 } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
@@ -82,18 +83,123 @@ type Block = {
   note?: string
 }
 const block = (id: number): Block => ({ id, elapsed: 0, turns: [] })
+function TaskOfferCard({
+  offer,
+  onAddTasks,
+}: {
+  offer: TaskOffer
+  onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
+}) {
+  const [selected, setSelected] = useState<Set<number>>(
+    () => new Set(offer.tasks.map((_, i) => i)),
+  )
+  const [busy, setBusy] = useState(false)
+  const [added, setAdded] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const single = offer.tasks.length === 1 && !offer.planTitle
+  async function add(tasks: TaskOffer['tasks']) {
+    if (!onAddTasks || busy || !tasks.length) return
+    setBusy(true)
+    setError('')
+    try {
+      await onAddTasks(tasks)
+      setAdded(tasks.length)
+    } catch {
+      setError('Could not add those tasks. They may link to a removed target.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (single) {
+    const task = offer.tasks[0]
+    return (
+      <article className="studyCard taskOffer" aria-label={`Suggested task: ${task.title}`}>
+        <div>
+          <small>Suggested task</small>
+          <strong className="taskOfferTitle">{task.title}</strong>
+          {task.reason && <p className="taskOfferReason">{task.reason}</p>}
+          {task.deadline && <small>Due {task.deadline}</small>}
+        </div>
+        <button
+          disabled={!onAddTasks || busy || added !== null}
+          onClick={() => void add([task])}
+        >
+          {added !== null ? 'Added to Today' : busy ? 'Adding…' : 'Add to Today'}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </article>
+    )
+  }
+  const chosen = offer.tasks.filter((_, i) => selected.has(i))
+  return (
+    <article
+      className="studyCard taskOffer taskOfferPlan"
+      aria-label={`Suggested tasks${offer.planTitle ? `: ${offer.planTitle}` : ''}`}
+    >
+      <div className="taskOfferHeader">
+        <small>Suggested tasks</small>
+        {offer.planTitle && <strong className="taskOfferTitle">{offer.planTitle}</strong>}
+      </div>
+      <ul className="taskOfferList">
+        {offer.tasks.map((task, i) => (
+          <li key={`${i}-${task.title}`}>
+            <label className="taskOfferItem">
+              <input
+                type="checkbox"
+                aria-label={task.title}
+                checked={selected.has(i)}
+                disabled={busy || added !== null}
+                onChange={(e) =>
+                  setSelected((current) => {
+                    const next = new Set(current)
+                    if (e.target.checked) next.add(i)
+                    else next.delete(i)
+                    return next
+                  })
+                }
+              />
+              <span>
+                <span className={added !== null ? 'taskOfferDone' : undefined}>{task.title}</span>
+                {task.reason && <small>{task.reason}</small>}
+                {task.deadline && <small>Due {task.deadline}</small>}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="taskOfferFooter">
+        {added !== null ? (
+          <small>Added {added} task{added === 1 ? '' : 's'} to Today.</small>
+        ) : (
+          <button
+            disabled={!onAddTasks || busy || !chosen.length}
+            onClick={() => void add(chosen)}
+          >
+            {busy ? 'Adding…' : `Add selected (${chosen.length})`}
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </article>
+  )
+}
+
 function ArtifactView({
   artifact,
   onOpen,
   onOpenNotebook,
   onStartCard,
+  onAddTasks,
 }: {
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
+  onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
 }) {
   if (!artifact || artifact.type === 'usage') return null
+  if (artifact.type === 'task-offer')
+    return <TaskOfferCard offer={artifact} onAddTasks={onAddTasks} />
   if (artifact.type === 'thinking')
     return (
       <details className="reason thinkingDetails">
@@ -230,6 +336,7 @@ function Turns({
   refreshGrades,
   between,
   onStartCard,
+  onAddTasks,
   orchestrator = false,
   onEdit,
   onRetry,
@@ -241,6 +348,7 @@ function Turns({
   refreshGrades?: () => Promise<void>
   between?: (index: number) => ReactNode
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
+  onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
   orchestrator?: boolean
   onEdit?: (text: string) => boolean
   onRetry?: (text: string) => void
@@ -283,6 +391,7 @@ function Turns({
             onOpen={onOpenCitation}
             onOpenNotebook={onOpenNotebook}
             onStartCard={onStartCard}
+            onAddTasks={onAddTasks}
           />
         )}
         {m.summary ? (
@@ -435,6 +544,18 @@ function App() {
   const [planRevision, refreshPlan] = useState(0)
   const [planOpen, openPlan] = useState(false)
   const [addingTask, setAddingTask] = useState(false)
+  const addOfferedTasks = async (tasks: TaskOffer['tasks']) => {
+    for (const task of tasks) {
+      await api('today', {
+        action: 'add',
+        title: task.title,
+        ...(task.targetId ? { targetId: task.targetId } : {}),
+        ...(task.deadline ? { deadline: task.deadline } : {}),
+        reason: task.reason ?? 'Suggested by tutor',
+      })
+    }
+    refreshPlan((n) => n + 1)
+  }
   useEffect(() => {
     if (!demo)
       void api('targets')
@@ -1206,6 +1327,7 @@ function App() {
                       orchestrator
                       onOpenCitation={openViewer}
                       onOpenNotebook={setNotebookFileId}
+                      onAddTasks={!busy ? addOfferedTasks : undefined}
                     />
                   </section>
                 )}
@@ -1402,6 +1524,7 @@ function App() {
                                 }
                               : undefined
                           }
+                          onAddTasks={!busy && !demo ? addOfferedTasks : undefined}
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
                         />

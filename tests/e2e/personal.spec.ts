@@ -61,6 +61,7 @@ async function setup(holdVisual?: Promise<void>) {
       }
       if (last.startsWith('Begin the lesson on this block')) {
         if (toolKit?.offerStudyCard) throw Error('Study card offers must not be enabled inside a card')
+        if (toolKit?.offerTask) throw Error('Task offers must not be enabled inside a card')
         toolKit?.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Nested offer should stay hidden' })
         summary('Lesson opener thinking preview')
         emit('Lesson opener: try an open cover of a closed interval.')
@@ -72,6 +73,21 @@ async function setup(holdVisual?: Promise<void>) {
           toolKit.onArtifact?.({ type: 'study-card', kind: 'problem', topic: 'Compactness follow-up' })
         }
         emit('Study debrief received.')
+        return
+      }
+      if (last === 'add 10 tasks to test') {
+        if (!toolKit?.offerTask) throw Error('Task offer tool not enabled')
+        const offer = {
+          type: 'task-offer' as const,
+          planTitle: 'Ten task test',
+          tasks: Array.from({ length: 10 }, (_, i) => ({
+            title: `Test task ${i + 1}`,
+            reason: `Reason ${i + 1}`,
+          })),
+        }
+        toolKit.offerTask(offer)
+        toolKit.onArtifact?.(offer)
+        emit('Review these tasks and choose which to add.')
         return
       }
       const offer = /^start (lesson|problem):\s*(.+)$/.exec(last.trim())
@@ -793,6 +809,36 @@ test('model overrides apply per role and persist across reload', async ({
     await detourDialog.getByText('Send', { exact: true }).click()
     await expect(detourDialog).toContainText('side answer')
     expect(modelsSeen.at(-1)).toMatchObject({ model: 'detour-model', scratch: true })
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Orchestrator task offers show selectable tasks and add chosen ones to Today', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('add 10 tasks to test')
+    await composer.press('Enter')
+    await expect(page.getByText('Review these tasks and choose which to add.')).toBeVisible()
+    const card = page.getByLabel('Suggested tasks: Ten task test')
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('checkbox')).toHaveCount(10)
+    await card.getByRole('checkbox', { name: 'Test task 1', exact: true }).uncheck()
+    await card.getByRole('button', { name: 'Add selected (9)' }).click()
+    await expect(card).toContainText('Added 9 tasks to Today.')
+    const today = (await app.inject('/api/today')).json()
+    expect(today.tasks.map((task: { title: string }) => task.title)).toEqual(
+      Array.from({ length: 9 }, (_, i) => `Test task ${i + 2}`),
+    )
+    const planner = page.getByLabel('Today planner')
+    await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
+    await expect(planner.getByText('Test task 1', { exact: true })).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

@@ -943,6 +943,64 @@ input[type='checkbox']:disabled {
 .studyCard small {
   opacity: 0.7;
 }
+.studyCard.taskOffer {
+  display: block;
+}
+.taskOffer .taskOfferTitle {
+  display: block;
+  font: 600 15px/1.4 var(--reading);
+  margin-top: 4px;
+}
+.taskOffer .taskOfferReason {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.taskOffer > div > p[role='alert'],
+.taskOfferFooter p[role='alert'] {
+  margin: 8px 0 0;
+  color: #e05a4e;
+  font-size: 13px;
+}
+.taskOffer.taskOfferPlan > button,
+.taskOfferFooter {
+  margin-top: 10px;
+}
+.taskOfferHeader {
+  margin-bottom: 8px;
+}
+.taskOfferList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.taskOfferItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: 14px/1.35 var(--reading);
+}
+.taskOfferItem > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.taskOfferItem small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.taskOfferDone {
+  color: var(--muted);
+  text-decoration: line-through;
+}
 .studyCard[aria-label^="Study recap:"] {
   display: block;
   padding: 0.5rem 0.8rem;
