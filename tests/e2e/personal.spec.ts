@@ -21,7 +21,16 @@ async function setup(holdVisual?: Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
-  let grading: { targetId: string; turnId: string } | undefined
+  let grading:
+    | {
+        targetId: string
+        turnId: string
+        outcome?: 'correct' | 'partial' | 'missed' | 'unclear'
+        help?: 'independent' | 'assisted' | 'unknown'
+        failureMode?: string
+        reason?: string
+      }
+    | undefined
   registerChat(
     app,
     store,
@@ -128,6 +137,32 @@ async function setup(holdVisual?: Promise<void>) {
         emit('Open the card to start.')
         return
       }
+      const practiceSet = /^start practice set:\s*(.+)$/.exec(last.trim())
+      if (practiceSet && toolKit?.offerStudyCard) {
+        const rows = store.db
+          .prepare('SELECT id FROM targets ORDER BY title,id LIMIT 2')
+          .all() as { id: string }[]
+        toolKit.onArtifact?.({
+          type: 'study-card',
+          kind: 'problem',
+          topic: practiceSet[1],
+          ...(rows.length >= 2
+            ? {
+                parts: [
+                  { topic: 'Part one: expand by cofactors', targetIds: [rows[0].id] },
+                  { topic: 'Part two: prove the claim', targetIds: [rows[1].id] },
+                ],
+              }
+            : {
+                parts: [
+                  { topic: 'Part one: expand by cofactors' },
+                  { topic: 'Part two: prove the claim' },
+                ],
+              }),
+        })
+        emit('Open the practice set to start.')
+        return
+      }
       if (last === 'show thinking') {
         summary('Provider-supplied thinking preview')
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
@@ -139,9 +174,10 @@ async function setup(holdVisual?: Promise<void>) {
             {
               targetId: grading.targetId,
               sourceRef: `turn:${grading.turnId}`,
-              outcome: 'partial',
-              help: 'unknown',
-              reason: 'Missing justification',
+              outcome: grading.outcome ?? 'partial',
+              help: grading.help ?? 'unknown',
+              ...(grading.failureMode ? { failureMode: grading.failureMode } : {}),
+              reason: grading.reason ?? 'Missing justification',
             },
           ],
         })
@@ -734,6 +770,116 @@ test('lesson and problem study cards return to the main draft and reopen after r
     await expect(page.getByText('Study block conversation', { exact: true })).toHaveCount(0)
     await expect(page.getByLabel('Study recap: Prove uniqueness of limits')).toContainText('Active study time')
     await expect(page.getByText(/^I just finished the problem/)).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('practice set offers start one cold part at a time with tracker, shared header and rich briefs', async ({
+  page,
+}) => {
+  const { app, url, prompts, grade } = await setup()
+  try {
+    const targets: { id: string }[] = []
+    for (const title of ['Alpha target', 'Beta target']) {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/targets',
+        payload: {
+          kind: 'procedure',
+          title,
+          action: `Solve ${title}`,
+          countsWhen: 'Independent written work',
+        },
+      })
+      expect(created.statusCode).toBe(200)
+      targets.push(created.json())
+    }
+    await page.route('**/api/chat', (route) => {
+      const body = route.request().postDataJSON()
+      if (body.text === 'work one')
+        grade({
+          targetId: targets[0].id,
+          turnId: body.turnId,
+          outcome: 'correct',
+          help: 'independent',
+          reason: 'Correct first move',
+        })
+      if (body.text === 'work two')
+        grade({
+          targetId: targets[1].id,
+          turnId: body.turnId,
+          outcome: 'correct',
+          help: 'independent',
+          reason: 'Complete proof',
+        })
+      return route.continue()
+    })
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('start practice set: Limits set')
+    await composer.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested practice set: Limits set' })
+    await expect(offer).toContainText('2 parts')
+    await offer.getByRole('button', { name: 'Start practice set' }).click()
+    const active = page.locator('.activeStudyCard')
+    await expect(active.locator('.blockHeaderTop')).toContainText('Problem')
+    await expect(active.locator('.blockHeaderMeta')).toContainText('Part 1 of 2')
+    const tracker = page.getByRole('article', { name: 'Practice set: Limits set' })
+    await expect(tracker).toContainText('0 of 2 verified')
+    await expect(tracker.getByRole('button', { name: 'Start part 2' })).toBeVisible()
+    let workspace = (await app.inject('/api/workspace')).json()
+    expect(workspace.assignments[0]).toMatchObject({
+      verified: 0,
+      total: 2,
+      complete: false,
+      status: 'active',
+    })
+    expect(workspace.blocks.find((b: { id: string }) => b.id === workspace.assignments[0].parts[1].blockId)).toMatchObject({ status: 'paused' })
+
+    await composer.fill('work one')
+    await composer.press('Enter')
+    await expect(tracker).toContainText('1 of 2 verified')
+    await expect(active.locator('.blockHeaderMeta')).toContainText('1 of 2 verified')
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
+    const recap = page.getByLabel('Study recap: Part one: expand by cofactors')
+    await expect(recap).toContainText('Active study time')
+    await expect(recap).toContainText('Problems covered')
+    await expect(recap).toContainText('Alpha target')
+    await expect(recap).toContainText('Correct first move')
+    await expect(recap).toContainText('Observed strengths')
+    expect(prompts.at(-1)?.join('\n')).toContain('"brief"')
+    expect(prompts.at(-1)?.join('\n')).toContain('"reason":"Correct first move"')
+    workspace = (await app.inject('/api/workspace')).json()
+    expect(workspace.active.mode).toBe('learn')
+    expect(workspace.assignments[0]).toMatchObject({
+      verified: 1,
+      total: 2,
+      complete: false,
+      status: 'paused',
+    })
+
+    await tracker.getByRole('button', { name: 'Start part 2' }).click()
+    await expect(active.locator('.blockHeaderMeta')).toContainText('Part 2 of 2')
+    await expect(active).toContainText('Part two: prove the claim')
+    await composer.fill('work two')
+    await composer.press('Enter')
+    await expect(active.locator('.blockHeaderMeta')).toContainText('2 of 2 verified')
+    await expect(tracker).toContainText('Complete — every part has verified independent evidence.')
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    workspace = (await app.inject('/api/workspace')).json()
+    expect(workspace.assignments[0]).toMatchObject({
+      verified: 2,
+      total: 2,
+      complete: true,
+      status: 'complete',
+    })
+    await page.reload()
+    await expect(page.getByRole('article', { name: 'Practice set: Limits set' })).toContainText(
+      'Complete',
+    )
   } finally {
     app.server.closeAllConnections()
     await app.close()

@@ -38,6 +38,7 @@ import { Today } from './Today.tsx'
 import { Geometry, Visual, VisualSkeleton } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
 import { Notebook } from './Notebook.tsx'
+import { AssignmentTracker, BlockHeader, StudyBriefView } from './StudyBlocks.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, defaultModel, stream, type Status } from './api.ts'
 import {
@@ -288,7 +289,27 @@ function ArtifactView({
         <Prose text={artifact.text} />
       </details>
     )
-  if (artifact.type === 'study-card')
+  if (artifact.type === 'study-card') {
+    if (artifact.parts?.length)
+      return (
+        <article
+          className="studyCard practiceSetOffer"
+          aria-label={`Suggested practice set: ${artifact.topic}`}
+        >
+          <div>
+            <small>Practice set · {artifact.parts.length} parts</small>
+            <Prose text={artifact.topic} className="studyCardTitle" />
+            <ol className="offerParts">
+              {artifact.parts.map((part, i) => (
+                <li key={i}>{part.topic}</li>
+              ))}
+            </ol>
+          </div>
+          <button disabled={!onStartCard} onClick={() => onStartCard?.(artifact)}>
+            Start practice set
+          </button>
+        </article>
+      )
     return (
       <article className="studyCard" aria-label={`Suggested ${artifact.kind}: ${artifact.topic}`}>
         <div>
@@ -303,6 +324,7 @@ function ArtifactView({
         </button>
       </article>
     )
+  }
   if (artifact.type === 'search')
     return (
       <details className="reason">
@@ -863,7 +885,13 @@ function App() {
       window.removeEventListener('resize', update)
       card.style.removeProperty('--study-role-height')
     }
-  }, [personal.active?.id, personal.active?.problem, personal.activeCard?.blockId, personal.viewing])
+  }, [
+    personal.active?.id,
+    personal.active?.problem,
+    personal.activeCard?.blockId,
+    personal.activeAssignment?.verified,
+    personal.viewing,
+  ])
   const l = lessons[current.id] ?? general
   const resolvedChoice = (role: ModelRole) =>
     resolveRoleChoice(role, choice, roleOverrides, status?.catalog).choice
@@ -1412,7 +1440,7 @@ function App() {
                 ))}
                 {!demo && personal.activeCard && !personal.viewing && (
                   <section className="orchestratorContext" aria-label="Orchestrator chat">
-                    <div className="chatRole orchestratorRole">Orchestrator</div>
+                    <BlockHeader role="Orchestrator" className="orchestratorRole" />
                     <Turns
                       messages={personal.orchestratorMessages}
                       orchestrator
@@ -1445,6 +1473,12 @@ function App() {
                   {!demo ? (
                     personal.viewing ? (
                       <>
+                        <BlockHeader
+                          role="Study block"
+                          title={personal.viewing.title}
+                          status={personal.viewing.status}
+                          className="viewingHeader"
+                        />
                         <div className="row actions">
                           <span>
                             {personal.viewing.title} · {personal.viewing.status}
@@ -1463,20 +1497,56 @@ function App() {
                     ) : (
                       <>
                         {personal.activeCard ? (
-                          <div className="chatRole studyRole" ref={studyRole}>
-                            {personal.activeCard.kind === 'check'
-                              ? 'Quick Check'
-                              : personal.activeCard.kind === 'lesson'
-                                ? 'Lesson'
-                                : 'Problem'}
-                            <span className="stickyStudyTask" title={personal.active?.problem}>
-                              {personal.active?.problem}
-                            </span>
-                          </div>
+                          <BlockHeader
+                            headerRef={studyRole}
+                            role={
+                              personal.activeCard.kind === 'check'
+                                ? 'Quick Check'
+                                : personal.activeCard.kind === 'lesson'
+                                  ? 'Lesson'
+                                  : 'Problem'
+                            }
+                            title={personal.active?.problem}
+                            meta={
+                              personal.activeAssignment
+                                ? `Practice set: ${personal.activeAssignment.title} · Part ${
+                                    (personal.activeAssignment.parts.find(
+                                      (part) => part.blockId === personal.active?.id,
+                                    )?.ordinal ?? 0) + 1
+                                  } of ${personal.activeAssignment.total} · ${
+                                    personal.activeAssignment.verified
+                                  } of ${personal.activeAssignment.total} verified`
+                                : undefined
+                            }
+                            timer={format(personal.elapsedSec)}
+                          />
                         ) : (
-                          <div className="chatRole orchestratorRole">Orchestrator</div>
+                          <BlockHeader
+                            role="Orchestrator"
+                            title={personal.active?.title}
+                            status={personal.active?.mode}
+                            timer={format(personal.elapsedSec)}
+                            className="orchestratorRole"
+                          />
                         )}
                         {personal.active?.problem && <Prose text={personal.active.problem} />}
+                        {personal.activeAssignment && (
+                          <AssignmentTracker
+                            assignment={personal.activeAssignment}
+                            busy={busy}
+                            openCard={openCard}
+                            onSwitch={(id) => void personal.switchTo(id)}
+                            onOpenWork={(id) => void personal.viewBlock(id)}
+                            onLoadBrief={async (id) => {
+                              try {
+                                setOpenCard({ id, ...(await personal.readCard(id)) })
+                              } catch {
+                                fail('Could not load this recap.')
+                              }
+                            }}
+                            onOpenCitation={openViewer}
+                          />
+                        )}
                         <Turns
                           key={personal.active?.id}
                           messages={personal.messages}
@@ -1494,108 +1564,161 @@ function App() {
                             void personal.submit(resolvedChoice('orchestrator'), text, 'message', text, undefined, undefined, undefined, true).finally(() => wait(false))
                           } : undefined}
                           orchestrator={!personal.inCard}
-                          between={(index) =>
-                            personal.cards
-                              .filter((card) => card.index === index)
-                              .map((card) => (
-                                <Fragment key={card.blockId}>
-                                <article
-                                  className="studyCard"
-                                  data-study-id={card.blockId}
-                                  key={card.blockId}
-                                  aria-label={`${card.kind}: ${card.title}`}
-                                >
-                                  <div>
-                                    <small>
-                                      {card.kind === 'check'
-                                        ? 'Quick Check'
-                                        : card.kind === 'lesson'
-                                          ? 'Lesson'
-                                          : 'Problem'}{' '}
-                                      · {card.status}
-                                    </small>
-                                    <Prose
-                                      text={
-                                        openCard?.id === card.blockId
-                                          ? openCard.problem || card.title
-                                          : card.title
-                                      }
-                                      className="studyCardTitle"
-                                    />
-                                  </div>
-                                  <button
-                                    disabled={busy}
-                                    aria-expanded={openCard?.id === card.blockId}
-                                    onClick={async () => {
-                                      if (openCard?.id === card.blockId)
-                                        return setOpenCard(undefined)
+                          between={(index) => {
+                            const atIndex = personal.cards.filter((card) => card.index === index)
+                            const activeAssignments = personal.assignments.filter(
+                              (assignment) =>
+                                assignment.parentId === personal.active?.id &&
+                                atIndex.some((card) => card.assignmentId === assignment.id),
+                            )
+                            return (
+                              <>
+                                {activeAssignments.map((assignment) => (
+                                  <AssignmentTracker
+                                    key={assignment.id}
+                                    assignment={assignment}
+                                    busy={busy}
+                                    openCard={openCard}
+                                    onSwitch={(id) => void personal.switchTo(id)}
+                                    onOpenWork={(id) => void personal.viewBlock(id)}
+                                    onLoadBrief={async (id) => {
                                       try {
                                         setOpenCard({
-                                          id: card.blockId,
-                                          ...(await personal.readCard(card.blockId)),
+                                          id,
+                                          ...(await personal.readCard(id)),
                                         })
                                       } catch {
-                                        fail('Could not open that study card.')
+                                        fail('Could not load this recap.')
                                       }
                                     }}
-                                  >
-                                    {openCard?.id === card.blockId
-                                      ? 'Collapse'
-                                      : card.status === 'finished'
+                                    onOpenCitation={openViewer}
+                                  />
+                                ))}
+                                {atIndex
+                                  .filter((card) => !card.assignmentId)
+                                  .map((card) => (
+                                    <Fragment key={card.blockId}>
+                                      <article
+                                        className="studyCard"
+                                        data-study-id={card.blockId}
+                                        key={card.blockId}
+                                        aria-label={`${card.kind}: ${card.title}`}
+                                      >
+                                        <div>
+                                          <small>
+                                            {card.kind === 'check'
+                                              ? 'Quick Check'
+                                              : card.kind === 'lesson'
+                                                ? 'Lesson'
+                                                : 'Problem'}{' '}
+                                            · {card.status}
+                                          </small>
+                                          <Prose
+                                            text={
+                                              openCard?.id === card.blockId
+                                                ? openCard.problem || card.title
+                                                : card.title
+                                            }
+                                            className="studyCardTitle"
+                                          />
+                                        </div>
+                                        <button
+                                          disabled={busy}
+                                          aria-expanded={openCard?.id === card.blockId}
+                                          onClick={async () => {
+                                            if (openCard?.id === card.blockId)
+                                              return setOpenCard(undefined)
+                                            try {
+                                              setOpenCard({
+                                                id: card.blockId,
+                                                ...(await personal.readCard(card.blockId)),
+                                              })
+                                            } catch {
+                                              fail('Could not open that study card.')
+                                            }
+                                          }}
+                                        >
+                                          {openCard?.id === card.blockId
+                                            ? 'Collapse'
+                                            : card.status === 'finished'
                                               ? 'Open work'
-                                        : 'Open'}
-                                  </button>
-                                  {card.status === 'paused' && (
-                                    <button
-                                      disabled={busy}
-                                      onClick={() => void personal.switchTo(card.blockId)}
-                                    >
-                                      Resume
-                                    </button>
-                                  )}
-                                </article>
-                                {card.status === 'finished' && (
-                                  <details className="studyCard" aria-label={`Study recap: ${card.title}`} open={openCard?.id === card.blockId}>
-                                    <summary>Study recap <span>Recorded activity</span></summary>
-                                    {openCard?.id === card.blockId ? (
-                                      <dl>
-                                        <div><dt>Active study time</dt><dd>{openCard.elapsedMs === 0 ? 'Not recorded' : openCard.elapsedMs < 1000 ? '<1s' : `${Math.floor(openCard.elapsedMs / 60000)}m ${Math.floor(openCard.elapsedMs / 1000) % 60}s`}</dd></div>
-                                        <div><dt>Hints requested</dt><dd>{openCard.hints}</dd></div>
-                                        <div><dt>Completed exchanges</dt><dd>{openCard.completed}</dd></div>
-                                        {openCard.unfinished > 0 && <div><dt>Interrupted exchanges</dt><dd>{openCard.unfinished}</dd></div>}
-                                      </dl>
-                                    ) : (
-                                      <button onClick={async () => {
-                                        try {
-                                          setOpenCard({ id: card.blockId, ...(await personal.readCard(card.blockId)) })
-                                        } catch {
-                                          fail('Could not load this recap.')
-                                        }
-                                      }}>Load recorded stats</button>
-                                    )}
-                                  </details>
-                                )}
-                                  {openCard?.id === card.blockId && openCard.messages.length > 0 && (
-                                    <details>
-                                      <summary>Study block conversation</summary>
-                                    <div className="inlineCardTranscript">
-                                      <Turns
-                                        messages={openCard.messages}
-                                        onOpenCitation={openViewer}
-                                        onOpenNotebook={setNotebookFileId}
-                                        refreshGrades={async () =>
-                                          setOpenCard({
-                                            id: card.blockId,
-                                            ...(await personal.readCard(card.blockId)),
-                                          })
-                                        }
-                                      />
-                                    </div>
-                                    </details>
-                                  )}
-                                </Fragment>
-                              ))
-                          }
+                                              : 'Open'}
+                                        </button>
+                                        {card.status === 'paused' && (
+                                          <button
+                                            disabled={busy}
+                                            onClick={() => void personal.switchTo(card.blockId)}
+                                          >
+                                            Resume
+                                          </button>
+                                        )}
+                                      </article>
+                                      {card.status === 'finished' && (
+                                        <details
+                                          className="studyCard"
+                                          aria-label={`Study recap: ${card.title}`}
+                                          open={openCard?.id === card.blockId}
+                                        >
+                                          <summary>
+                                            Study recap <span>Recorded activity</span>
+                                          </summary>
+                                          {openCard?.id === card.blockId ? (
+                                            openCard.brief ? (
+                                              <StudyBriefView
+                                                brief={openCard.brief}
+                                                meta={{
+                                                  hints: openCard.hints,
+                                                  completed: openCard.completed,
+                                                  unfinished: openCard.unfinished,
+                                                }}
+                                                onOpenCitation={openViewer}
+                                                onOpenWork={(id) => void personal.viewBlock(id)}
+                                              />
+                                            ) : (
+                                              <small>No recorded brief.</small>
+                                            )
+                                          ) : (
+                                            <button
+                                              onClick={async () => {
+                                                try {
+                                                  setOpenCard({
+                                                    id: card.blockId,
+                                                    ...(await personal.readCard(card.blockId)),
+                                                  })
+                                                } catch {
+                                                  fail('Could not load this recap.')
+                                                }
+                                              }}
+                                            >
+                                              Load recorded stats
+                                            </button>
+                                          )}
+                                        </details>
+                                      )}
+                                      {openCard?.id === card.blockId &&
+                                        openCard.messages.length > 0 && (
+                                          <details>
+                                            <summary>Study block conversation</summary>
+                                            <div className="inlineCardTranscript">
+                                              <Turns
+                                                messages={openCard.messages}
+                                                onOpenCitation={openViewer}
+                                                onOpenNotebook={setNotebookFileId}
+                                                refreshGrades={async () =>
+                                                  setOpenCard({
+                                                    id: card.blockId,
+                                                    ...(await personal.readCard(card.blockId)),
+                                                  })
+                                                }
+                                              />
+                                            </div>
+                                          </details>
+                                        )}
+                                    </Fragment>
+                                  ))}
+                              </>
+                            )
+                          }}
                           refreshGrades={personal.reloadGrades}
                           onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
                           onStartCard={

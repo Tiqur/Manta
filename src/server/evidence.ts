@@ -107,8 +107,10 @@ const tables = [
   'profiles',
   'study_cards',
   'card_links',
+  'assignments',
+  'assignment_parts',
 ] as const
-// Added in v9: older archives legitimately lack these.
+// Added in v9/v14: older archives legitimately lack these.
 const optionalTables: readonly string[] = [
   'section_targets',
   'target_links',
@@ -118,6 +120,8 @@ const optionalTables: readonly string[] = [
   'profiles',
   'study_cards',
   'card_links',
+  'assignments',
+  'assignment_parts',
 ]
 export function exportEvidence(db: DatabaseSync) {
   return Object.fromEntries(
@@ -148,7 +152,11 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
               ? db
                   .prepare('SELECT * FROM section_targets WHERE targetId=? AND section=?')
                   .get(key, String(row.section))
-               : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
+              : table === 'assignment_parts'
+                ? db
+                    .prepare('SELECT * FROM assignment_parts WHERE assignmentId=? AND ordinal=?')
+                    .get(key, Number(row.ordinal))
+                : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (existing) {
           if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
@@ -173,9 +181,31 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         .prepare(
           `SELECT 1 FROM attempt_work w JOIN attempts a ON a.id=w.attemptId JOIN turns t ON t.id=w.turnId WHERE t.blockId!=a.blockId OR t.intent!='message' LIMIT 1`,
         )
+        .get() ||
+      db
+        .prepare(
+          `SELECT 1 FROM assignments a
+           WHERE NOT EXISTS (SELECT 1 FROM blocks b WHERE b.id=a.parentId AND b.mode='learn')
+              OR EXISTS (SELECT 1 FROM study_cards c WHERE c.blockId=a.parentId)
+              OR (SELECT count(*) FROM assignment_parts p WHERE p.assignmentId=a.id) NOT BETWEEN 2 AND 12
+              OR EXISTS (
+                SELECT 1 FROM assignment_parts p
+                WHERE p.assignmentId=a.id AND NOT EXISTS (
+                  SELECT 1 FROM blocks b JOIN study_cards c ON c.blockId=b.id
+                  WHERE b.id=p.blockId AND b.mode='practice' AND c.parentId=a.parentId
+                    AND c.afterOrdinal=a.afterOrdinal AND c.kind='problem'
+                )
+              )
+              OR EXISTS (
+                SELECT 1 FROM assignment_parts p
+                WHERE p.assignmentId=a.id AND p.ordinal < 0
+                   OR p.ordinal >= (SELECT count(*) FROM assignment_parts q WHERE q.assignmentId=a.id)
+              )
+           LIMIT 1`,
+        )
         .get()
     )
-      invalid('Invalid attempt ownership')
+      invalid('Invalid assignment ownership')
   } catch {
     invalid('Invalid or conflicting evidence archive')
   }

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
 import { cardLinks } from './card-links.ts'
+import { buildAssignments, buildStudyBrief } from './assignments.ts'
 import {
   EVIDENCE_SQL,
   HISTORY_BACKFILL_SQL,
@@ -130,7 +131,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11 || version === 12 || version === 13
+      version === 11 || version === 12 || version === 13 || version === 14
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -277,9 +278,16 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         : [],
       cards: db
         .prepare(
-          'SELECT c.*, b.title, b.status FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.parentId=? OR c.blockId=? ORDER BY c.afterOrdinal,c.rowid',
+          `SELECT c.*, b.title, b.status, ap.assignmentId AS assignmentId, ap.ordinal AS partOrdinal
+           FROM study_cards c JOIN blocks b ON b.id=c.blockId
+           LEFT JOIN assignment_parts ap ON ap.blockId=c.blockId
+           WHERE c.parentId=? OR c.blockId=? ORDER BY c.afterOrdinal,c.rowid`,
         )
         .all(activeId ?? '', activeId ?? ''),
+      assignments: buildAssignments(db, clock(), {
+        parentId: activeId ?? null,
+        blockId: activeId ?? null,
+      }),
       turns: activeId ? turns.all(activeId).map((r) => turnOut(r as never)) : [],
       parked: db
         .prepare(
@@ -305,7 +313,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   app.get<{ Params: { id: string } }>('/api/blocks/:id', async (req) =>
     atomic(() => {
       const key = id(req.params.id)
-      return { ...block(key), turns: turns.all(key).map((r) => turnOut(r as never)) }
+      return {
+        ...block(key),
+        turns: turns.all(key).map((r) => turnOut(r as never)),
+        brief: buildStudyBrief(db, key, clock()),
+      }
     }),
   )
   app.post('/api/blocks', async (req) =>
@@ -317,6 +329,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         problem = text(b.problem),
         draft = text(b.draft === undefined ? '' : b.draft)
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
+      if (b.parts !== undefined) fail(400, 'Use the assignment endpoint for multi-part sets')
       const kind = b.cardKind ?? (b.taskId ? 'check' : undefined)
       if (
         kind !== undefined &&
@@ -402,6 +415,122 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         ).run(key, parent, kind, parent)
       if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds))
       return block(key)
+    }),
+  )
+  app.post('/api/assignments', async (req) =>
+    atomic(() => {
+      const b = body(req.body),
+        key = id(b.id),
+        title = text(b.title, 200),
+        parentId = id(b.parent)
+      if (!title.trim()) fail(400, 'Invalid assignment title')
+      if (!Array.isArray(b.parts) || b.parts.length < 2 || b.parts.length > 12)
+        fail(400, 'Invalid assignment parts')
+      const rawCourse = b.courseId === undefined ? null : id(b.courseId)
+      const seen = new Set<string>()
+      const parts = b.parts.map((raw, index) => {
+        const p = body(raw)
+        const partId = id(p.id)
+        if (seen.has(partId)) fail(400, 'Duplicate part ID')
+        seen.add(partId)
+        const problem = text(p.problem)
+        if (!problem.trim()) fail(400, 'Invalid part problem')
+        const partTitle =
+          p.title === undefined ? problem.slice(0, 200) : text(p.title, 200)
+        if (!partTitle.trim()) fail(400, 'Invalid part title')
+        if (p.targetIds !== undefined && !Array.isArray(p.targetIds))
+          fail(400, 'Invalid targets')
+        return {
+          id: partId,
+          index,
+          title: partTitle,
+          problem,
+          targetIds: p.targetIds as string[] | undefined,
+        }
+      })
+      const hash = createHash('sha256')
+        .update(
+          JSON.stringify([
+            title,
+            rawCourse,
+            parts.map((p) => [p.id, p.title, p.problem, p.targetIds ?? null]),
+          ]),
+        )
+        .digest('hex')
+      const existing = db.prepare('SELECT hash FROM assignments WHERE id=?').get(key)
+      if (existing) {
+        if (existing.hash !== hash) fail(409, 'ID already used')
+        return workspace()
+      }
+      let courseId: string | null | undefined = rawCourse ?? undefined
+      const linked = parts.map((p) => {
+        const links = cardLinks(db, {
+          type: 'study-card',
+          kind: 'problem',
+          topic: 'part',
+          ...(courseId !== undefined ? { courseId } : {}),
+          ...(p.targetIds !== undefined ? { targetIds: p.targetIds } : {}),
+        })
+        if (courseId === undefined && links.courseId) courseId = links.courseId
+        return { ...p, links }
+      })
+      for (const p of linked)
+        if (db.prepare('SELECT 1 FROM blocks WHERE id=?').get(p.id))
+          fail(409, 'ID already used')
+      idle()
+      const active = db.prepare("SELECT id,revision FROM blocks WHERE status='active'").get() as
+        | { id: string; revision: number }
+        | undefined
+      if ((active?.id ?? null) !== parentId || (active?.revision ?? null) !== b.parentRevision)
+        fail(409, 'Session changed')
+      if (active && db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id))
+        fail(409, 'Return to the main chat first')
+      pauseActive()
+      const after =
+        (db
+          .prepare('SELECT coalesce(max(ordinal),0) AS ordinal FROM turns WHERE blockId=?')
+          .get(parentId)?.ordinal as number) ?? 0
+      const now = clock()
+      db.prepare('INSERT INTO assignments VALUES(?,?,?,?,?,?,?)').run(
+        key,
+        parentId,
+        after,
+        title,
+        courseId ?? null,
+        hash,
+        now,
+      )
+      const insertBlock = db.prepare(
+        'INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?)',
+      )
+      const insertCard = db.prepare(
+        'INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind) VALUES(?,?,?,?)',
+      )
+      const insertPart = db.prepare('INSERT INTO assignment_parts VALUES(?,?,?)')
+      for (const p of linked) {
+        const creationHash = createHash('sha256')
+          .update(JSON.stringify([key, p.index, p.id]))
+          .digest('hex')
+        insertBlock.run(
+          p.id,
+          p.title,
+          'practice',
+          p.problem,
+          '',
+          p.index === 0 ? 'active' : 'paused',
+          now,
+          creationHash,
+        )
+        insertCard.run(p.id, parentId, after, 'problem')
+        insertPart.run(key, p.id, p.index)
+        if (p.links.courseId !== undefined || p.links.targetIds.length)
+          db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(
+            p.id,
+            p.links.courseId ?? courseId ?? null,
+            JSON.stringify(p.links.targetIds),
+          )
+      }
+      return workspace()
     }),
   )
   app.patch<{ Params: { id: string } }>('/api/blocks/:id', async (req, reply) =>
@@ -580,6 +709,20 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         )
         .all(s.blockId)
         .reverse()
+      const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
+      const recentRows =
+        s.intent === 'message' && !task && !automatic && s.evidence === undefined
+          ? (db
+              .prepare(`
+                SELECT b.id AS blockId,b.title,c.kind,b.elapsedMs,b.assistanceUsed,
+                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.intent='hint') AS hints,
+                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.status='complete') AS completed
+                FROM study_cards c JOIN blocks b ON b.id=c.blockId
+                WHERE c.parentId=? AND b.status='finished'
+                ORDER BY b.updatedAt DESC LIMIT 3
+              `)
+              .all(s.blockId) as Record<string, unknown>[])
+          : []
       return {
         history,
         topic: String(b.title),
@@ -592,6 +735,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
                 WHERE t.blockId=c.parentId AND t.ordinal=c.afterOrdinal) AS originatingRequest
             FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.blockId=?
           `).get(s.followupCard),
+          brief: finishedBrief,
           exchanges: db.prepare(`
             SELECT intent,status,
               CASE WHEN userText=? THEN 'lesson_opening' ELSE 'learner_turn' END AS source,
@@ -600,16 +744,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             FROM turns WHERE blockId=? ORDER BY ordinal DESC LIMIT 4
           `).all(lessonOpening, lessonOpening, s.followupCard).reverse(),
         } : undefined,
-        recentStudy: s.intent === 'message' && !task
-          ? db.prepare(`
-              SELECT b.title,c.kind,b.elapsedMs,b.assistanceUsed,
-                (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.intent='hint') AS hints,
-                (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.status='complete') AS completed
-              FROM study_cards c JOIN blocks b ON b.id=c.blockId
-              WHERE c.parentId=? AND b.status='finished'
-              ORDER BY b.updatedAt DESC LIMIT 3
-            `).all(s.blockId)
-          : [],
+        recentStudy: recentRows.map((row) => ({
+          ...row,
+          brief: buildStudyBrief(db, String(row.blockId), now),
+        })),
         revision: s.revision + 1,
       }
     })

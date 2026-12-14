@@ -1,12 +1,14 @@
 # What to work on
 
-**Active queue override:** Skip the remaining M11 work before M11e.4 for now. Completed implementation stays shipped; this changes the queue, not the code.
+**Active queue override:** M11e.4 is implemented offline; next is its independent 52+ review, then the queued work below. Remaining earlier M11 work stays skipped; completed implementation stays shipped.
 
 - ~~M11e.2 final independent review and live dossier benchmarks~~ (skipped for now)
 - ~~Remaining M11 follow-ups: validated generated exercises, richer Today ranking and recaps, and a direct profile editor~~ (skipped for now)
 - ~~M11e.3 · Daily rollover and resumption~~ (skipped for now)
-- **M11e.4 · Rich study briefs, shared block header and multi-part tracker** (next; 41+ / 52+)
+- **M11e.4 · Rich study briefs, shared block header and multi-part tracker** (implemented offline; next: independent 52+ review)
 - **M10e.1 → M10e.2 → M11e.5** remain queued in that order, followed by M12–M14.
+
+**M11e.4 implemented offline:** schema v14 adds `assignments`/`assignment_parts`; Orchestrator practice sets create 2–12 flat sibling problem parts atomically (first active, rest paused), and a part verifies only from its own effective revision-0 independent eligible observation (never Finish, turn counts, interruptions or repairs). Rich recorded-data briefs (source links, per-problem measured time or unknown, observations, strengths and sticking points) appear in recaps/finish/recent Orchestrator context but stay withheld from graded/cold attempts; shared `BlockHeader` is used across active cards, Orchestrator and viewed blocks. `tests/unit/assignments.test.ts` covers atomic/idempotent creation, same-day same-target siblings, dispute reversal, brief source/time/observations, cold/graded withholding, interrupted-work rejection and export/import validation (`71` unit tests). `tests/e2e/personal.spec.ts` covers practice-set offer → one active part → early-finish incomplete → verified completion, tracker, shared header and rich recap (`25` browser tests).
 
 The notes below record the previous queue and implementation status; the override above controls what to work on next.
 
@@ -29,7 +31,7 @@ For M8 aim for **43+ implementation / 57+ independent review**. See [coding mode
 | [M5–6 handwriting](notebook.md) | M5a–d wired (stub verified) | `tests/unit/relay.test.ts` (7 tests) + `tests/unit/runtime.test.ts` (image content forwarding): owned-room conflict, dedupe/re-ACK, malformed quarantine, restart redelivery, associate, stop, M5c auto-submit eligibility + model selection + single-turn image input + draft preservation + failure rollback, M5d simulations (lost ACK + task switch, duplicate `captureId`, crash between submit and ACK, invalid crop, two tabs/contexts, context overflow + 6-page same-notebook cap, `attach` isolation, disconnect recovery). Live Supernote device verification pending. |
 | [M7 side work](notebook.md) | Implemented | Frozen Scratch context, explicit import/save, assistance flag and timed detours (see above). |
 | [M8–10 evidence](../learning.md) | Reviewed offline | Scheduler: `tests/unit/reviews.test.ts` (freshness, Mon→Tue→Fri, DST/month boundaries), `tests/unit/chat.test.ts` (dispute through repair). `tests/unit/history.test.ts` covers targeted learn/practice gates, effective verdicts, parked questions and v9→10/import. See M10 handoff for remaining gaps. |
-| [M11–13 outcomes](../learning.md) | M11 first slice + study cards | `tests/unit/history.test.ts`: phone vs paper, carry, manual isolation and dispute reopening. `tests/e2e/personal.spec.ts`: focused recall and draft recovery; lesson/problem cards pause, resume, finish and reopen. Independent review deferred. Exams and progress planned. |
+| [M11–13 outcomes](../learning.md) | M11 first slice + study cards + M11e.4 briefs/header/parts | `tests/unit/history.test.ts`: phone vs paper, carry, manual isolation and dispute reopening. `tests/unit/assignments.test.ts`: atomic multi-part sets, per-part eligible evidence, rich briefs, cold/graded withholding, export/import. `tests/e2e/personal.spec.ts`: focused recall and draft recovery; lesson/problem cards pause, resume, finish and reopen; practice set tracker, shared header and rich recap. Independent review deferred. Exams and progress planned. |
 | [M14 PWA](../learning.md#m14--installable-pwa-last-milestone) | Planned (last) | Web app manifest, icons, safe app-shell service worker, private HTTPS setup, iPad/Android install. |
 
 ## Coding model guidance

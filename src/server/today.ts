@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS focus(blockId TEXT PRIMARY KEY REFERENCES blocks(id),
 CREATE TABLE IF NOT EXISTS study_cards(blockId TEXT PRIMARY KEY REFERENCES blocks(id), parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('lesson','problem','check'))) STRICT;
 CREATE TABLE IF NOT EXISTS profiles(scope TEXT PRIMARY KEY, note TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS card_links(blockId TEXT PRIMARY KEY REFERENCES study_cards(blockId), courseId TEXT REFERENCES courses(id), targetIds TEXT NOT NULL CHECK(json_type(targetIds)='array')) STRICT;
-PRAGMA user_version=13;`
+CREATE TABLE IF NOT EXISTS assignments(id TEXT PRIMARY KEY, parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, title TEXT NOT NULL, courseId TEXT REFERENCES courses(id), hash TEXT NOT NULL, createdAt INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS assignment_parts(assignmentId TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE, blockId TEXT NOT NULL UNIQUE REFERENCES blocks(id), ordinal INTEGER NOT NULL, PRIMARY KEY(assignmentId, ordinal)) STRICT;
+CREATE INDEX IF NOT EXISTS assignment_parts_block ON assignment_parts(blockId);
+PRAGMA user_version=14;`
 
 export function learnerNote(db: DatabaseSync, blockId: string) {
   const notes = db

@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, stream } from './api.ts'
-import type { Choice, ContextSnapshot, Message, Submission, Turn } from '../shared/chat.ts'
+import type {
+  Assignment,
+  Choice,
+  ContextSnapshot,
+  Message,
+  StudyBrief,
+  Submission,
+  Turn,
+} from '../shared/chat.ts'
 import { lessonOpening } from '../shared/chat.ts'
 
 const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
@@ -31,7 +39,10 @@ type Snapshot = {
     kind: string
     title: string
     status: string
+    assignmentId?: string | null
+    partOrdinal?: number | null
   }[]
+  assignments?: Assignment[]
   blocks: Summary[]
   activeId: string | null
   active: Active | null
@@ -320,25 +331,46 @@ export function usePersonal(
       await load().catch(() => {})
     }
   }
-  async function startCard({ kind, topic, courseId, targetIds, taskId }: import('../shared/chat').CardOffer) {
+  async function startCard({ kind, topic, courseId, targetIds, taskId, parts }: import('../shared/chat').CardOffer) {
     if (!(await flush()) || conflictRef.current) return false
     const active = activeRef.current
     try {
-      await api('blocks', {
-        id: crypto.randomUUID(),
-        title: topic.slice(0, 200),
-        problem: topic,
-        mode: kind === 'lesson' ? 'learn' : 'practice',
-        cardKind: kind,
-        courseId, targetIds, taskId,
-        format: taskId ? (kind === 'check' ? 'recall' : 'written') : undefined,
-        parent: active?.id ?? null,
-        parentRevision: active?.revision ?? null,
-      })
+      if (parts?.length) {
+        if (!active) throw Error('No active chat')
+        await api('assignments', {
+          id: crypto.randomUUID(),
+          title: topic.slice(0, 200),
+          ...(courseId ? { courseId } : {}),
+          parent: active.id,
+          parentRevision: active.revision,
+          parts: parts.map((part) => ({
+            id: crypto.randomUUID(),
+            title: part.topic.slice(0, 200),
+            problem: part.topic,
+            ...(part.targetIds ? { targetIds: part.targetIds } : {}),
+          })),
+        })
+      } else {
+        await api('blocks', {
+          id: crypto.randomUUID(),
+          title: topic.slice(0, 200),
+          problem: topic,
+          mode: kind === 'lesson' ? 'learn' : 'practice',
+          cardKind: kind,
+          courseId, targetIds, taskId,
+          format: taskId ? (kind === 'check' ? 'recall' : 'written') : undefined,
+          parent: active?.id ?? null,
+          parentRevision: active?.revision ?? null,
+        })
+      }
       await load()
       return true
     } catch {
-      fail('Could not start the study card. Return to the main chat and try again.')
+      fail(
+        parts?.length
+          ? 'Could not start the practice set. Return to the main chat and try again.'
+          : 'Could not start the study card. Return to the main chat and try again.',
+      )
       return false
     }
   }
@@ -550,6 +582,11 @@ export function usePersonal(
                   card.kind === artifact.kind &&
                   card.afterOrdinal >= (t.ordinal ?? 0) &&
                   card.title === artifact.topic.slice(0, 200),
+              ) &&
+              !(state?.assignments ?? []).some(
+                (assignment) =>
+                  assignment.parentId === t.blockId &&
+                  assignment.title === artifact.topic.slice(0, 200),
               )),
         )
         .map<Message>((artifact) => ({
@@ -590,6 +627,10 @@ export function usePersonal(
       })),
     inCard: cards.some((c) => c.blockId === activeId),
     activeCard: cards.find((c) => c.blockId === activeId),
+    assignments: state?.assignments ?? [],
+    activeAssignment: (state?.assignments ?? []).find((assignment) =>
+      assignment.parts.some((part) => part.blockId === activeId),
+    ),
     orchestratorMessages: toMessages(state?.orchestratorTurns ?? []),
     startCard,
     viewing: viewing ? { ...viewing, messages: toMessages(viewing.turns) } : undefined,
@@ -611,7 +652,10 @@ export function usePersonal(
       submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
     viewBlock,
     readCard: async (id: string) => {
-      const block = (await api('blocks/' + encodeURIComponent(id))) as Active & { turns: Turn[] }
+      const block = (await api('blocks/' + encodeURIComponent(id))) as Active & {
+        turns: Turn[]
+        brief?: StudyBrief
+      }
       return {
         problem: block.problem,
         messages: toMessages(block.turns),
@@ -619,6 +663,7 @@ export function usePersonal(
         hints: block.turns.filter((turn) => turn.intent === 'hint').length,
         completed: block.turns.filter((turn) => turn.status === 'complete').length,
         unfinished: block.turns.filter((turn) => turn.status !== 'complete').length,
+        brief: block.brief,
       }
     },
     back: () => setViewing(undefined),

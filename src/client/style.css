@@ -1061,6 +1061,217 @@ input[type='checkbox']:disabled {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.blockHeaderTop {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.blockHeaderKind { flex: none; }
+.blockHeaderStatus {
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 11px;
+}
+.blockHeaderTimer {
+  margin-left: auto;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 11px;
+}
+.blockHeaderMeta {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: 10px/1.35 var(--chrome);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.viewingHeader {
+  padding-block: 6px;
+  color: var(--muted);
+}
+.practiceSetOffer .offerParts {
+  margin: 8px 0 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 4px;
+  font: 13px/1.4 var(--reading);
+  color: var(--sub);
+  max-height: min(240px, 35dvh);
+  overflow: auto;
+}
+.assignmentTracker {
+  display: block;
+  border-color: var(--edge);
+  background: var(--raised);
+}
+.assignmentHeader {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+.assignmentTitle {
+  font: 600 15px/1.4 var(--reading);
+}
+.assignmentProgress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+  margin: 4px 0 2px;
+}
+.assignmentProgress > span {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transition: width 0.2s ease;
+}
+.assignmentNote { color: var(--muted); }
+.assignmentParts {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.assignmentPart {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.assignmentPartMain {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.assignmentPartMain > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.assignmentPartMain strong {
+  display: block;
+  margin-top: 2px;
+  font: 600 14px/1.4 var(--reading);
+  overflow-wrap: anywhere;
+}
+.assignmentPartMain p {
+  margin: 3px 0 0;
+  font: 13px/1.45 var(--reading);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.assignmentPartActions {
+  flex: none;
+  padding-top: 4px;
+}
+.assignmentPart .briefDetails {
+  margin-top: 6px;
+  margin-bottom: 4px;
+}
+.studyBrief {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+.studyBrief .briefAssignment {
+  margin: 8px 0 0;
+  font: 13px/1.45 var(--reading);
+  color: var(--sub);
+}
+.briefSection { margin-top: 10px; }
+.briefHeading {
+  margin: 0 0 5px;
+  font: 500 10px var(--chrome);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.briefProblems {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.briefProblems > li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 9px;
+  background: var(--main);
+}
+.briefProblemHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.briefProblemHeader small {
+  color: var(--muted);
+  font-size: 11px;
+  flex: none;
+}
+.briefProblemText {
+  margin: 4px 0 0;
+  font: 13px/1.45 var(--reading);
+  color: var(--sub);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.briefProblemMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--muted);
+  font: 11px var(--chrome);
+}
+.briefProblemMeta button {
+  padding: 2px 5px;
+}
+.briefTargets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.briefSource {
+  color: var(--sub);
+  text-decoration: underline;
+  padding: 1px 3px;
+}
+.briefObservations {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  display: grid;
+  gap: 4px;
+  font: 12px/1.45 var(--reading);
+  color: var(--sub);
+}
+.briefObservations > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+.briefEmpty {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.briefColumns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.briefNote {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
 .inlineCardTranscript {
   flex: 0 0 100%;
   min-width: 0;

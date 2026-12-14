@@ -221,7 +221,7 @@ export async function tutor(
         instructions +
         '\nFor worked math, put key equations and matrices in centered display blocks using $$ on their own lines. Prefer short section headings and separate explanatory paragraphs; keep inline math short.' +
         (toolKit?.offerStudyCard
-          ? '\nCall offer_study_card when the learner asks for a lesson or problem, including a next block requested in the originating conversation once a learner_clicked_finish event arrives. Finish satisfies “after I finish”; do not require additional confirmation or a correct solution unless the learner explicitly asked for that. Report absent evidence briefly, then continue the requested plan. The tool creates a button, not a block switch. For a cold problem put only the question in the card, never an answer.'
+          ? '\nCall offer_study_card when the learner asks for a lesson or problem, including a next block requested in the originating conversation once a learner_clicked_finish event arrives. Finish satisfies “after I finish”; do not require additional confirmation or a correct solution unless the learner explicitly asked for that. Report absent evidence briefly, then continue the requested plan. The tool creates a button, not a block switch. For a cold problem put only the question in the card, never an answer. For a multi-problem assignment use kind problem with 2–12 parts (one cold problem each); include parts only when the learner asked for a set or the plan calls for several practice problems.'
           : '') +
         (toolKit?.offerTask
           ? '\nCall offer_task when the learner asks you to add, create or schedule one or more tasks, or a study plan. Build 1–12 concrete task titles with a short reason; use only targetIds from the dossier and YYYY-MM-DD deadlines. The tool shows a proposal card for the learner to accept; nothing is saved until they click Add. Never say tasks were added before the learner accepts. Existing tasks cannot be edited, completed or deleted with this tool. Current Today/carryover tasks are already in the dossier.'
@@ -253,7 +253,7 @@ export async function tutor(
                 name: 'offer_study_card',
                 label: 'Offer study card',
                 description:
-                  'Offer a lesson, written problem or recall check (definition/theorem). Link known targetIds and matching taskId for practice. Never invent IDs; omit unknown links. Lessons cannot complete tasks.',
+                  'Offer a lesson, written problem, recall check (definition/theorem), or multi-part problem practice set. Link known targetIds and matching taskId for practice. For a practice set use kind problem with 2-12 cold part topics (no taskId or top-level targetIds); each part may link targetIds. Never invent IDs; omit unknown links. Lessons cannot complete tasks.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -262,12 +262,38 @@ export async function tutor(
                     taskId: { type: 'string' },
                     targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
                     topic: { type: 'string', minLength: 1, maxLength: 4000 },
+                    parts: {
+                      type: 'array',
+                      minItems: 2,
+                      maxItems: 12,
+                      description:
+                        'Optional multi-part practice set (kind problem only): each item is one cold sibling problem. Include targetIds per part only when known from the dossier.',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          topic: { type: 'string', minLength: 1, maxLength: 4000 },
+                          targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+                        },
+                        required: ['topic'],
+                        additionalProperties: false,
+                      },
+                    },
                   },
                   required: ['kind', 'topic'],
                   additionalProperties: false,
                 },
                 execute: async (_id, input) => {
                   const args = (input ?? {}) as Record<string, unknown>
+                  const parts = Array.isArray(args.parts)
+                    ? args.parts.map((raw) => {
+                        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+                        const p = raw as Record<string, unknown>
+                        return {
+                          topic: p.topic,
+                          ...(p.targetIds !== undefined ? { targetIds: p.targetIds } : {}),
+                        }
+                      })
+                    : undefined
                   const artifact = {
                     type: 'study-card' as const,
                     kind: args.kind,
@@ -275,6 +301,7 @@ export async function tutor(
                     courseId: args.courseId,
                     taskId: args.taskId,
                     targetIds: args.targetIds,
+                    ...(parts !== undefined ? { parts } : {}),
                   }
                   if (!isToolArtifact(artifact)) throw Error('Invalid study card')
                   toolKit.offerStudyCard!(artifact)

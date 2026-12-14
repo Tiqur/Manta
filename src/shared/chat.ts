@@ -45,6 +45,10 @@ export type PageMark = {
   box: [number, number, number, number]
   text: string
 }
+export type CardOfferPart = {
+  topic: string
+  targetIds?: string[]
+}
 export type CardOffer = {
   type: 'study-card'
   kind: 'lesson' | 'problem' | 'check'
@@ -52,6 +56,83 @@ export type CardOffer = {
   courseId?: string
   targetIds?: string[]
   taskId?: string
+  parts?: CardOfferPart[]
+}
+export type BriefSource = { fileId: string; name: string; page: number }
+export type BriefTarget = {
+  id: string
+  title: string
+  kind: string
+  source?: BriefSource
+}
+export type BriefObservation = {
+  attemptId: string
+  targetId: string
+  targetTitle: string
+  outcome: string
+  help: string
+  failureMode: string | null
+  reason: string
+  sourceRef: string
+  revision: number
+  blockId: string
+  blockTitle: string
+  source?: BriefSource
+}
+export type BriefProblem = {
+  blockId: string
+  title: string
+  problem: string
+  role: string
+  status: string
+  elapsedMs: number
+  measuredTime: boolean
+  verified: boolean
+  targets: BriefTarget[]
+  observations: BriefObservation[]
+}
+export type AssignmentStatus = 'complete' | 'active' | 'paused' | 'incomplete'
+export type StudyBrief = {
+  blockId: string
+  title: string
+  kind: string
+  elapsedMs: number
+  measuredTime: boolean
+  assignment?: {
+    id: string
+    title: string
+    position: number
+    total: number
+    verified: number
+    complete: boolean
+    status: AssignmentStatus
+  }
+  problems: BriefProblem[]
+  strengths: BriefObservation[]
+  stickingPoints: BriefObservation[]
+}
+export type AssignmentPart = {
+  blockId: string
+  ordinal: number
+  title: string
+  problem: string
+  status: string
+  elapsedMs: number
+  measuredTime: boolean
+  verified: boolean
+  active: boolean
+  targets: BriefTarget[]
+}
+export type Assignment = {
+  id: string
+  title: string
+  parentId: string
+  afterOrdinal: number
+  status: AssignmentStatus
+  complete: boolean
+  verified: number
+  total: number
+  parts: AssignmentPart[]
 }
 export type TaskOfferItem = {
   title: string
@@ -93,17 +174,41 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
   const id = (x: unknown) => str(x, 128)
   const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
-  if (v.type === 'study-card')
-    return (
+  if (v.type === 'study-card') {
+    const targetsOk = (list: unknown) =>
+      list === undefined ||
+      (Array.isArray(list) &&
+        list.length <= 32 &&
+        list.every((x) => !!x && id(x)) &&
+        new Set(list).size === list.length)
+    const base =
       (v.kind === 'lesson' || v.kind === 'problem' || v.kind === 'check') &&
       (v.courseId === undefined || (!!v.courseId && id(v.courseId))) &&
       (v.taskId === undefined || (v.kind !== 'lesson' && !!v.taskId && id(v.taskId))) &&
-      (v.targetIds === undefined || (Array.isArray(v.targetIds) && v.targetIds.length <= 32 &&
-        v.targetIds.every(x => !!x && id(x)) && new Set(v.targetIds).size === v.targetIds.length)) &&
+      targetsOk(v.targetIds) &&
       typeof v.topic === 'string' &&
       !!v.topic.trim() &&
       v.topic.length <= 4000
+    if (!base) return false
+    if (v.parts === undefined) return true
+    if (v.kind !== 'problem' || v.taskId !== undefined || v.targetIds !== undefined) return false
+    return (
+      Array.isArray(v.parts) &&
+      v.parts.length >= 2 &&
+      v.parts.length <= 12 &&
+      v.parts.every((part) => {
+        if (!part || typeof part !== 'object' || Array.isArray(part)) return false
+        const p = part as Record<string, unknown>
+        return (
+          Object.keys(p).every((k) => k === 'topic' || k === 'targetIds') &&
+          typeof p.topic === 'string' &&
+          !!p.topic.trim() &&
+          p.topic.length <= 4000 &&
+          targetsOk(p.targetIds)
+        )
+      })
     )
+  }
   if (v.type === 'task-change') return !!v.id && id(v.id) && str(v.title, 200) &&
     (v.operation === 'done' || v.operation === 'reopen' || v.operation === 'delete')
   if (v.type === 'task-offer') {
