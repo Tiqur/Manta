@@ -1,4 +1,9 @@
-import type { Chat, Catalog, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
+import type { Chat, Catalog, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
+
+export function defaultModel(provider: Provider, models: string[]) {
+  const preferred = 'deepseek/deepseek-v4.1-flash'
+  return provider === 'openrouter' && models.includes(preferred) ? preferred : (models[0] ?? '')
+}
 
 export async function api(path: string, body?: object, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api/' + path, {

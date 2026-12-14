@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Status } from './api.ts'
+import { api, defaultModel, type Status } from './api.ts'
 import { providers, type Choice, type Provider } from '../shared/chat.ts'
 
 function fuzzyModelMatches(models: string[], query: string): string[] {
@@ -62,7 +62,7 @@ export function Settings({
   }, [])
   const { catalog, login } = status
   function pick(provider: Provider) {
-    choose({ ...choice, provider, model: catalog[provider].models[0] })
+    choose({ ...choice, provider, model: defaultModel(provider, catalog[provider].models) })
   }
   async function request(path: string, data: object = {}) {
     const popup = path === 'login' ? window.open('about:blank', '_blank') : null

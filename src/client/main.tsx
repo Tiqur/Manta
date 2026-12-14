@@ -37,7 +37,7 @@ import { Geometry, Visual } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
 import { Notebook } from './Notebook.tsx'
 import { lessons, general } from './lessons.ts'
-import { api, stream, type Status } from './api.ts'
+import { api, defaultModel, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
 import type { Message, Choice } from '../shared/chat.ts'
 
@@ -515,7 +515,7 @@ function App() {
       setStatus(data)
       choose((c) => {
         const options = data.catalog[c.provider].models
-        return options.includes(c.model) ? c : { ...c, model: options[0] }
+        return options.includes(c.model) ? c : { ...c, model: defaultModel(c.provider, options) }
       })
     } catch {
       fail('Could not reach the local server.')
