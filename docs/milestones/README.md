@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: independent M8 grading review (57+), then M9.** M8c grade corrections, disputes and verdict history are wired. M5 live device verification remains pending.
+**Next: M9 scheduler.** Offline M8 review: repairs preserve disputes, and Scratch/detour requests on an active block mark help before dispatch, even if subsequently stopped. Live grading and M5 device verification remain pending.
 
 Handwriting receiver setup: `MANTA_RELAY=1` + `MANTA_RELAY_URL`/`TOKEN`/`ROOM` (optional `MANTA_RELAY_MODEL`). M6 rectangle actions attach the full page rather than a crop; marks only exist on notebook-image turns. M7 Scratch inherits a frozen context and its memory-only images clear on discard, close or reload. Only an assistance marker persists by default. Detours run with a checkpointed parent draft and reload-persistent five-minute timer; Got It resumes without credit. Detours cannot nest.
 
@@ -16,7 +16,7 @@ For M8 aim for **43+ implementation / 57+ independent review**. See [coding mode
 | [M4 library](workspace.md) | M4 wired | `tests/unit/library.test.ts`: dedupe, PDF extraction, corrupt retry, solutions secrecy, range clamp, delete, export/import. `tests/unit/chat.test.ts`: artifacts persist with turn, context budget keeps problem + newest pairs. Browser: upload -> citation -> viewer. |
 | [M5–6 handwriting](notebook.md) | M5a–d wired (stub verified) | `tests/unit/relay.test.ts` (7 tests) + `tests/unit/runtime.test.ts` (image content forwarding): owned-room conflict, dedupe/re-ACK, malformed quarantine, restart redelivery, associate, stop, M5c auto-submit eligibility + model selection + single-turn image input + draft preservation + failure rollback, M5d simulations (lost ACK + task switch, duplicate `captureId`, crash between submit and ACK, invalid crop, two tabs/contexts, context overflow + 6-page same-notebook cap, `attach` isolation, disconnect recovery). Live Supernote device verification pending. |
 | [M7 side work](notebook.md) | Implemented | Frozen Scratch context, explicit import/save, assistance flag and timed detours (see above). |
-| [M8–10 evidence](../learning.md) | M8c corrections wired | Unit tests cover revision history, stale edits, and immutable assistance; browser test corrects a grade and inspects the old verdict after reload. Live grading and fine-grained help attribution remain unverified. Next: independent M8 review → one review policy (5 AM study day) → per-course coverage + FTS5 history recall. |
+| [M8–10 evidence](../learning.md) | M8 reviewed offline | Unit tests cover disputed grades through repair, stale edits and immutable assistance. Browser tests cover correction history and detour reload, help and escalation without losing the parent draft. Fine-grained help attribution remains unverified. Next: one review policy (5 AM study day) → per-course coverage + FTS5 history recall. |
 | [M11–13 outcomes](../learning.md) | Planned | Collaborative Today + right-hand task list + compact learner profile → exams → progress. |
 | [M14 PWA](../learning.md#m14--installable-pwa-last-milestone) | Planned (last) | Web app manifest, icons, safe app-shell service worker, private HTTPS setup, iPad/Android install. |
 

@@ -226,17 +226,17 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
       // Compare the original body even after the draft changes, without retaining a second draft.
       const hash = createHash('sha256')
-        .update(JSON.stringify([title, mode, problem, draft]))
+        .update(JSON.stringify([title, mode, problem, draft, ...(b.paused === true ? ['paused'] : [])]))
         .digest('hex')
       const existing = db.prepare('SELECT creationHash FROM blocks WHERE id=?').get(key)
       if (existing) {
         if (existing.creationHash !== hash) fail(409, 'ID already used')
         return block(key)
       }
-      pauseActive()
+      if (b.paused !== true) pauseActive()
       db.prepare(
-        "INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,'active',?,?)",
-      ).run(key, title, mode, problem, draft, clock(), hash)
+        'INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?)',
+      ).run(key, title, mode, problem, draft, b.paused === true ? 'paused' : 'active', clock(), hash)
       return block(key)
     }),
   )

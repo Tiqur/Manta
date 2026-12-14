@@ -148,7 +148,9 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
           o.reason.trim(),
           now,
         )
-      db.prepare("UPDATE attempts SET assessmentStatus='assessed' WHERE id=?").run(row.id)
+      db.prepare(`UPDATE attempts SET assessmentStatus=CASE WHEN EXISTS (
+        SELECT 1 FROM observations WHERE assessmentId=? AND outcome='unclear'
+      ) THEN 'disputed' ELSE 'assessed' END WHERE id=?`).run(id, row.id)
     },
   }
 }

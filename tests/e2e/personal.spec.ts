@@ -97,6 +97,35 @@ async function setup() {
   }
 }
 
+test('detour records help before feedback and queues work without replacing the draft', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('unfinished step')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    const workspace = async () => (await app.inject('/api/workspace')).json()
+    const { active } = await workspace()
+    await page.getByRole('button', { name: 'Detour', exact: true }).click()
+    await page.getByText('Start 5-minute detour').click()
+    await expect(page.getByLabel('Detour message')).toBeVisible()
+    await page.reload()
+    await expect(draft).toHaveValue('unfinished step')
+    const dialog = page.getByRole('dialog', { name: 'Prerequisite detour' })
+    await dialog.getByLabel('Detour message').fill('Explain the lemma')
+    await dialog.getByText('Send', { exact: true }).click()
+    await expect(dialog.getByText('side answer')).toBeVisible()
+    expect((await workspace()).active.assistanceUsed).toBe(1)
+    await dialog.getByText('Escalate prerequisite').click()
+    await expect(dialog).toBeHidden()
+    const result = await workspace()
+    expect(result.active).toMatchObject({ id: active.id, draft: 'unfinished step' })
+    expect(result.blocks).toContainEqual(expect.objectContaining({ status: 'paused' }))
+  } finally {
+    await app.close()
+  }
+})
+
 test('correct a grade and inspect the old verdict after reload', async ({ page }) => {
   const { app, grade, url } = await setup()
   try {

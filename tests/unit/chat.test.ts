@@ -242,6 +242,13 @@ test('M8c: correcting a verdict preserves original and repair evidence without p
       outcome: 'correct',
       help: 'assisted',
     })
+    const first = assessments[3].observations.find((o: { revision: number }) => o.revision === 0)
+    await change(first.id, 'unclear')
+    sourceRef = 'turn:later'
+    await a.post('chat', { ...repair, turnId: 'later', revision: await draftRepair(repair.revision + 3) })
+    const later = await attempt()
+    expect(later.assessments.at(-1).turnId).toBe('later')
+    expect(later.assessmentStatus).toBe('disputed')
   } finally {
     await a.app.close()
   }

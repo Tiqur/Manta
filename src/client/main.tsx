@@ -304,17 +304,19 @@ function App() {
   const [side, sideSet] = useState<Message[]>([])
   const scratchFreeze = useRef<{ key: string; base: { role: string; text: string }[] } | null>(null)
   const [scratchImages, setScratchImages] = useState<{ name: string; dataUrl: string }[]>([])
-  const flaggedRef = useRef(new Set<string>())
+  async function markHelp(blockId?: string) {
+    if (!demo && blockId) await api(`blocks/${blockId}/assistance`, {})
+  }
   type DetourState = {
+    parentId: string
     topic: string
     expiresAt: number
-    parentDraft: string
     base: { role: string; text: string }[]
     messages: Message[]
   }
   const [detour, setDetour] = useState<DetourState | null>(() => {
     try {
-      return JSON.parse(localStorage.getItem('manta-detour') ?? 'null') as DetourState | null
+      return demo ? null : JSON.parse(localStorage.getItem('manta-detour') ?? 'null') as DetourState | null
     } catch {
       return null
     }
@@ -330,15 +332,21 @@ function App() {
     return () => clearInterval(t)
   }, [])
   useEffect(() => {
+    if (demo) return
     if (detour) localStorage.setItem('manta-detour', JSON.stringify(detour))
     else localStorage.removeItem('manta-detour')
-  }, [detour])
+  }, [detour, demo])
   const finishDetour = async (mode: 'gotit' | 'escalate') => {
-    if (!detour) return
-    const note = '\n[Prerequisite detour queued as its own block.]'
+    if (!detour || !personal.ready) return
+    detourCtrl.current?.abort()
+    if (detour.parentId !== personal.active?.id) {
+      setDetour(null)
+      return
+    }
     if (mode === 'escalate') {
       try {
-        const created = (await api('blocks', {
+        await api('blocks', {
+          paused: true,
           id: crypto.randomUUID(),
           title: `Prerequisite: ${detour.topic}`.slice(0, 200),
           mode: 'learn',
@@ -347,27 +355,23 @@ function App() {
             .map((m) => `${m.role === 'user' ? 'You' : 'Tutor'}: ${m.text}`)
             .join('\n\n')
             .slice(0, 16000),
-        })) as { id: string; revision: number }
-        await api(`blocks/${created.id}`, { action: 'pause', revision: created.revision }, 'PATCH')
+        })
         await personal.reload()
-        type(detour.parentDraft + note)
       } catch {
         fail('Could not queue the prerequisite block; detour kept open.')
         return
       }
-    } else {
-      type(detour.parentDraft)
     }
     setDetour(null)
     setDetourArming(false)
     setDetourInput('')
   }
   useEffect(() => {
-    if (detour && detour.expiresAt - nowTick <= 0) void finishDetour('gotit')
+    if (detour && personal.ready && (detour.parentId !== personal.active?.id || detour.expiresAt <= nowTick)) void finishDetour('gotit')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detour, nowTick])
+  }, [detour, nowTick, personal.ready, personal.active?.id])
   const sendDetour = async () => {
-    if (!detour || detourBusy || !detourInput.trim()) return
+    if (!detour || detourBusy || !detourInput.trim() || !personal.ready || detour.parentId !== personal.active?.id) return
     const input = detourInput.trim()
     const user: Message = { role: 'user', text: input }
     const controller = new AbortController()
@@ -378,6 +382,7 @@ function App() {
       d ? { ...d, messages: [...d.messages, user, { role: 'assistant', text: '' }] } : d,
     )
     try {
+      await markHelp(detour.parentId)
       await stream(
         {
           ...choice,
@@ -403,6 +408,7 @@ function App() {
         },
       )
     } catch {
+      if (!controller.signal.aborted) fail('Detour request failed. Try again.')
       setDetour((d) => (d ? { ...d, messages: d.messages.slice(0, -2) } : d))
       setDetourInput(input)
     } finally {
@@ -596,6 +602,7 @@ function App() {
     add(user, temp)
     add({ role: 'assistant', text: '' }, temp)
     try {
+      if (temp) await markHelp(personal.active?.id)
       await stream(
         {
           ...choice,
@@ -630,13 +637,6 @@ function App() {
       )
       if (temp && tempAnswer.trim()) {
         setScratchImages([])
-        const activeId = personal.active?.id
-        if (!demo && activeId && !flaggedRef.current.has(activeId)) {
-          flaggedRef.current.add(activeId)
-          void api(`blocks/${activeId}/assistance`, {})
-            .then(() => personal.reload())
-            .catch(() => {})
-        }
       }
     } catch (e) {
       if (!controller.signal.aborted) fail((e as Error).message)
@@ -959,7 +959,7 @@ function App() {
                       )}
                       {!demo && personal.active && (
                         <button
-                          disabled={busy || !!detour}
+                          disabled={busy || !!detour || !personal.active || demo}
                           title={
                             detour
                               ? 'A detour is already running (no nesting)'
@@ -1223,6 +1223,7 @@ function App() {
         <div
           className="scratch"
           style={{ borderLeft: '4px solid #c5b280' }}
+          role="dialog"
           aria-label="Prerequisite detour"
         >
           <div className="row between">
@@ -1251,13 +1252,14 @@ function App() {
           </div>
           {!detour ? (
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
+                if (!personal.active || demo || !(await personal.flush())) return
                 const topic = detourTopicInput.trim() || 'Prerequisite'
                 setDetour({
+                  parentId: personal.active?.id ?? '',
                   topic,
                   expiresAt: Date.now() + 300_000,
-                  parentDraft: draft,
                   base: [
                     ...(personal.active?.problem
                       ? [{ role: 'assistant', text: personal.active.problem }]
@@ -1274,7 +1276,7 @@ function App() {
             >
               <small>
                 Park the current step for 5 minutes. Your draft is checkpointed and restored after;
-                finishing a detour never grants credit.
+                asking for help counts as assistance. Finishing never grants credit.
               </small>
               <input
                 value={detourTopicInput}
@@ -1408,11 +1410,13 @@ function App() {
                 Import last reply
               </button>
               <button
-                disabled={busy || !side.length}
+                disabled={demo || busy || !side.length}
                 title="Save this scratch conversation as its own paused block"
                 onClick={async () => {
                   try {
-                    const created = (await api('blocks', {
+                    if (!(await personal.flush())) return
+                    await api('blocks', {
+                      paused: true,
                       id: crypto.randomUUID(),
                       title: 'Scratch saved',
                       mode: 'learn',
@@ -1423,12 +1427,7 @@ function App() {
                         .map((m) => `${m.role === 'user' ? 'You' : 'Tutor'}: ${m.text}`)
                         .join('\n\n')
                         .slice(0, 16000),
-                    })) as { id: string; revision: number }
-                    await api(
-                      `blocks/${created.id}`,
-                      { action: 'pause', revision: created.revision },
-                      'PATCH',
-                    )
+                    })
                     await personal.reload()
                     fail('Scratch saved as a paused block.')
                   } catch {
