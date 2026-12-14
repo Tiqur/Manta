@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AssessmentFeedback } from './AssessmentFeedback.tsx'
 import { createRoot } from 'react-dom/client'
 import {
@@ -510,6 +510,56 @@ function App() {
   const timeline = useRef<HTMLElement>(null)
   const sideEnd = useRef<HTMLDivElement>(null)
   const pinned = useRef(false)
+  const previousCard = useRef<string | undefined>(undefined)
+  const moving = useRef(false)
+  const focusedId = personal.viewing ? undefined : personal.activeCard?.blockId
+  useLayoutEffect(() => {
+    const pane = timeline.current
+    const previous = previousCard.current
+    previousCard.current = focusedId
+    if (!pane || previous === focusedId || personal.viewing) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    moving.current = true
+    pinned.current = false
+    setOpenCard(undefined)
+    if (focusedId) {
+      const block = pane.querySelector<HTMLElement>('.activeStudyCard')
+      if (block)
+        pane.scrollTo({
+          top:
+            pane.scrollTop +
+            block.getBoundingClientRect().top -
+            pane.getBoundingClientRect().top -
+            16,
+          behavior: reduced ? 'instant' : 'smooth',
+        })
+    } else if (previous) {
+      const row = pane.querySelector<HTMLElement>(`[data-study-id="${CSS.escape(previous)}"]`)
+      if (row && !reduced)
+        row.animate(
+          [
+            {
+              minHeight: `${Math.max(row.offsetHeight, pane.clientHeight - 100)}px`,
+              alignItems: 'flex-start',
+            },
+            { minHeight: `${row.offsetHeight}px`, alignItems: 'flex-start' },
+          ],
+          { duration: 340, easing: 'cubic-bezier(.22,.75,.25,1)' },
+        )
+      pane.scrollTop = pane.scrollHeight
+    }
+    const timer = window.setTimeout(
+      () => {
+        moving.current = false
+        pinned.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 44
+      },
+      reduced ? 0 : 600,
+    )
+    return () => {
+      clearTimeout(timer)
+      moving.current = false
+    }
+  }, [focusedId])
   const l = lessons[current.id] ?? general
   const live = status?.catalog[choice.provider].connected
   async function refresh() {
@@ -570,7 +620,7 @@ function App() {
     return () => clearInterval(t)
   }, [l])
   useEffect(() => {
-    if (pinned.current && timeline.current)
+    if (!moving.current && pinned.current && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [current.turns, personal.messages])
   useEffect(() => {
@@ -1097,6 +1147,7 @@ function App() {
                               .map((card) => (
                                 <article
                                   className="studyCard"
+                                  data-study-id={card.blockId}
                                   key={card.blockId}
                                   aria-label={`${card.kind}: ${card.title}`}
                                 >
@@ -1109,7 +1160,11 @@ function App() {
                                           : 'Problem'}{' '}
                                       · {card.status}
                                     </small>
-                                    <div>{card.title}</div>
+                                    <div>
+                                      {openCard?.id === card.blockId
+                                        ? openCard.problem || card.title
+                                        : card.title}
+                                    </div>
                                   </div>
                                   <button
                                     disabled={busy}
@@ -1139,7 +1194,9 @@ function App() {
                                   )}
                                   {openCard?.id === card.blockId && (
                                     <div className="inlineCardTranscript">
-                                      {openCard.problem && <Prose text={openCard.problem} />}
+                                      {!openCard.messages.length && (
+                                        <small>No messages in this block.</small>
+                                      )}
                                       <Turns
                                         messages={openCard.messages}
                                         onOpenCitation={openViewer}

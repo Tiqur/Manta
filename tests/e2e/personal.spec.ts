@@ -267,6 +267,19 @@ test('tutor can offer a study card and thinking can reopen after reload', async 
     await expect(page.getByText('Provider-supplied study planning summary')).toBeVisible()
     await offer.getByRole('button', { name: 'Start lesson' }).click()
     await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
+    await expect(offer).toHaveCount(0)
+    await expect
+      .poll(() =>
+        page.locator('.activeStudyCard').evaluate((block) => {
+          const pane = block.closest('main')!.getBoundingClientRect()
+          const rect = block.getBoundingClientRect()
+          return Math.abs(rect.top - pane.top - 16) < 3 && rect.height > pane.height * 0.85
+        }),
+      )
+      .toBe(true)
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(page.getByRole('article', { name: 'lesson: Topology' })).toContainText('finished')
+    await expect(offer).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -510,7 +523,8 @@ test('lesson and problem study cards return to the main draft and reopen after r
       .getByRole('button', { name: 'Open' })
       .click()
     await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
-    await expect(page.locator('.inlineCardTranscript')).toContainText('Prove uniqueness of limits')
+    await expect(page.locator('.inlineCardTranscript')).toContainText('No messages')
+    await expect(page.getByText('Prove uniqueness of limits', { exact: true })).toHaveCount(1)
     await expect(composer).toHaveValue('main draft')
   } finally {
     app.server.closeAllConnections()
