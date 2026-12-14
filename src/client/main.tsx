@@ -234,18 +234,36 @@ function Turns({
   between?: (index: number) => ReactNode
   onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
   orchestrator?: boolean
-  onEdit?: (text: string) => void
+  onEdit?: (text: string) => boolean
   onRetry?: (text: string) => void
 }) {
+  const [editing, setEditing] = useState<{ index: number; original: string; text: string }>()
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {})
   const rows = messages.map((m, i) =>
     m.role === 'user' ? (
       <div key={i} className="userTurn">
-        <div className="user">{m.text}</div>
-        <div className="turnActions userTurnActions">
-          <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
-          {onEdit && <button aria-label="Edit in composer" title="Edit in composer" onClick={() => onEdit(m.text)}><Pencil /></button>}
-        </div>
+        {editing?.index === i && editing.original === m.text ? (
+          <form className="user userEdit" onSubmit={(event) => {
+            event.preventDefault()
+            if (editing.text.trim() && onEdit?.(editing.text)) setEditing(undefined)
+          }}>
+            <textarea autoFocus aria-label="Edit message" value={editing.text} rows={3}
+              onChange={(event) => setEditing({ ...editing, text: event.target.value })}
+              onKeyDown={(event) => { if (event.key === 'Escape') setEditing(undefined) }} />
+            <div className="turnActions">
+              <button type="button" onClick={() => setEditing(undefined)}>Cancel</button>
+              <button type="submit" disabled={!onEdit || !editing.text.trim()}>Resend</button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="user">{m.text}</div>
+            <div className="turnActions userTurnActions">
+              <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
+              {onEdit && <button aria-label="Edit message" title="Edit message" onClick={() => setEditing({ index: i, original: m.text, text: m.text })}><Pencil /></button>}
+            </div>
+          </>
+        )}
       </div>
     ) : (
       <div key={i}>
@@ -280,15 +298,18 @@ function Turns({
         {(m.text || m.usage) && <div className="turnActions">
           {m.text && <button aria-label="Copy response" title="Copy response" onClick={() => copy(m.text)}><Copy /></button>}
           {onRetry && m.retryText && <button aria-label="Retry" title="Retry as a new turn" onClick={() => onRetry(m.retryText!)}><RotateCcw /></button>}
-          {m.usage && <details className="turnMetrics">
-            <summary>Response stats</summary>
-            <dl>
-              <dt>Output speed</dt><dd>{m.usage.seconds > 0 ? (m.usage.output / m.usage.seconds).toFixed(1) + ' tok/s end-to-end' : 'Unavailable'}</dd>
-              <dt>Input / output</dt><dd>{m.usage.input.toLocaleString()} / {m.usage.output.toLocaleString()} tokens</dd>
-              <dt>Context (last model call)</dt><dd>{m.usage.context.toLocaleString()} / {m.usage.limit.toLocaleString()} tokens</dd>
-              <dt>Message cost</dt><dd>{m.usage.usd === null ? 'Unavailable' : `$${m.usage.usd.toFixed(6)} ${m.usage.billed ? 'reported' : 'estimated'}`}</dd>
-            </dl>
-          </details>}
+          {m.usage && <div className="turnMetrics" tabIndex={0} aria-label="Response stats">
+            <span>{m.usage.seconds > 0 ? `${(m.usage.output / m.usage.seconds).toFixed(1)} tok/s` : 'Speed unavailable'}</span>
+            <span>{m.usage.usd === null ? 'Cost unavailable' : `${m.usage.billed ? '' : '≈'}${formatCost(m.usage.usd)}`}</span>
+            <div className="turnMetricsPopover">
+              <dl>
+                <dt>Elapsed</dt><dd>{m.usage.seconds.toFixed(1)}s end-to-end</dd>
+                <dt>Input / output</dt><dd>{m.usage.input.toLocaleString()} / {m.usage.output.toLocaleString()} tokens</dd>
+                <dt>Context used</dt><dd>{m.usage.context.toLocaleString()} / {m.usage.limit.toLocaleString()} tokens</dd>
+                <dt>Message cost</dt><dd>{m.usage.usd === null ? 'Unavailable' : `${formatCost(m.usage.usd)} ${m.usage.billed ? 'reported' : 'estimated'}`}</dd>
+              </dl>
+            </div>
+          </div>}
         </div>}
         {m.feedback?.map((f) => (
           <AssessmentFeedback
@@ -327,6 +348,9 @@ function Lesson({ item }: { item: Block }) {
 }
 function format(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+function formatCost(usd: number) {
+  return usd > 0 && usd < 0.000001 ? '<$0.000001' : `$${usd.toFixed(6)}`
 }
 function App() {
   const [status, setStatus] = useState<Status>()
@@ -386,6 +410,7 @@ function App() {
   const [startingCard, setStartingCard] = useState(false)
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
+  const { usageTotal, latestUsage } = personal
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
   const [planRevision, refreshPlan] = useState(0)
@@ -707,7 +732,7 @@ function App() {
       set((b) => ({ ...b, turns: [...b.turns, message] }))
     }
   }
-  async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message') {
+  async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message', withoutPages = false) {
     if (busy || addingTask || !input.trim() || !personal.ready) return
     const addTask =
       !demo &&
@@ -744,6 +769,9 @@ function App() {
           intent,
           intent === 'message' ? input : draft,
           intent === 'message' && target ? { targetIds: [target] } : undefined,
+          undefined,
+          undefined,
+          withoutPages,
         )
         if (intent === 'message') setTarget('')
       } finally {
@@ -940,7 +968,6 @@ function App() {
                 <Library />
                 Courses
               </button>
-              <button onClick={() => show('Context window')}><BookOpen /> Context window</button>
               {personal.blocks.map((b) => (
                 <button
                   key={b.id}
@@ -1032,6 +1059,9 @@ function App() {
           )}
           {!demo && (
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button type="button" className="contextToggle" aria-label="Context window" title="Context window" onClick={() => show('Context window')}>
+                <BookOpen /> <span>Context</span>
+              </button>
               <button
                 type="button"
                 className="todayToggle"
@@ -1170,9 +1200,13 @@ function App() {
                         )}
                         {personal.active?.problem && <Prose text={personal.active.problem} />}
                         <Turns
+                          key={personal.active?.id}
                           messages={personal.messages}
-                          onEdit={!busy ? (text) => {
-                            if (!draft.trim() || draft === text || window.confirm('Replace the current draft with this message?')) personal.editDraft(text)
+                          onEdit={!busy && personal.ready ? (text) => {
+                            if (!live) { show('Settings'); return false }
+                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and resend this edit?')) return false
+                            void send(text, false, 'message', true)
+                            return true
                           } : undefined}
                           onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? (text) => {
                             if (!live) return show('Settings')
@@ -1511,6 +1545,14 @@ function App() {
                     </>
                   )}
                 </div>
+                {!demo && !personal.viewing && latestUsage && (
+                  <div className="composerUsage" aria-label="Current chat usage">
+                    <span title="Tracked cost for completed replies in the active block">Block total {usageTotal.usd === null ? 'unavailable' : `${usageTotal.estimated ? '≈' : ''}${formatCost(usageTotal.usd)}${usageTotal.partial ? '+' : ''}`}</span>
+                    <button type="button" onClick={() => show('Context window')} title="Show the last model call's context">
+                      Context {latestUsage.context.toLocaleString()} / {latestUsage.limit.toLocaleString()}
+                    </button>
+                  </div>
+                )}
                 {error && <p role="alert">{error}</p>}
                 {!demo && !personal.loaded && (
                   <button onClick={() => location.reload()}>Try again</button>
@@ -1991,7 +2033,7 @@ function App() {
         panel && (
           <>
             <div className="shade" onClick={() => show(null)} />
-            <div className="drawer" role="dialog" aria-label={panel}>
+            <div className={`drawer${panel === 'Context window' ? ' contextDrawer' : ''}`} role="dialog" aria-label={panel}>
               <div className="row between">
                 <h2>{panel}</h2>
                 <button aria-label="Close" onClick={() => show(null)}>
@@ -2000,10 +2042,32 @@ function App() {
               </div>
               {panel === 'Context window' && (personal.context ? (
                 <div className="contextSnapshot">
-                  <p>Context sent on the latest model call in this block · {personal.context.limit.toLocaleString()} token limit. Image bytes and provider reasoning are omitted.</p>
-                  <details><summary>System instructions</summary><pre>{personal.context.system}</pre></details>
-                  <details open><summary>Messages ({personal.context.messages.length})</summary>{personal.context.messages.map((m, i) => <div key={i}><strong>{m.role}</strong><pre>{m.text}</pre></div>)}</details>
-                  <details><summary>Tools ({personal.context.tools.length}) · {personal.context.images} image attachments</summary><pre>{JSON.stringify(personal.context.tools, null, 2)}</pre></details>
+                  <div className="contextOverview">
+                    <div><small>Window limit</small><strong>{personal.context.limit.toLocaleString()} tokens</strong></div>
+                    <div><small>Messages</small><strong>{personal.context.messages.length}</strong></div>
+                    <div><small>Images</small><strong>{personal.context.images}</strong></div>
+                  </div>
+                  <p>Latest model call in this block. Image bytes and provider reasoning are omitted.</p>
+                  <details className="contextSection"><summary>System instructions</summary><pre>{personal.context.system}</pre></details>
+                  <details className="contextSection" open>
+                    <summary>Message transcript</summary>
+                    {personal.context.messages.map((m, i) => (
+                      <article className="contextMessage" key={i}>
+                        <header><strong>{m.role === 'toolResult' ? 'Tool result' : m.role === 'user' ? 'User' : 'Assistant'}</strong><small>{i + 1}</small></header>
+                        <pre>{m.text}</pre>
+                      </article>
+                    ))}
+                  </details>
+                  <details className="contextSection">
+                    <summary>Available tools ({personal.context.tools.length})</summary>
+                    {personal.context.tools.map((tool, i) => (
+                      <details className="contextMessage" key={`${tool.name}-${i}`}>
+                        <summary>{tool.name}</summary>
+                        <p>{tool.description}</p>
+                        <pre>{JSON.stringify(tool.parameters, null, 2)}</pre>
+                      </details>
+                    ))}
+                  </details>
                 </div>
               ) : <p>Send a message in this block to inspect the context it uses. Snapshots are kept only in this tab.</p>)}
               {panel === 'Linear Algebra' && (

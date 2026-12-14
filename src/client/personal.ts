@@ -556,7 +556,16 @@ export function usePersonal(
         })),
     ])
   const lastTurn = state?.turns.at(-1)
+  const completed = state?.turns.filter((turn) => turn.status === 'complete') ?? []
+  const usage = completed.flatMap((turn) => turn.artifacts?.filter((artifact) => artifact.type === 'usage') ?? [])
+  const priced = usage.filter((entry) => entry.usd !== null)
   return {
+    latestUsage: usage.at(-1),
+    usageTotal: {
+      usd: priced.length ? priced.reduce((sum, entry) => sum + (entry.usd ?? 0), 0) : null,
+      estimated: priced.some((entry) => !entry.billed),
+      partial: priced.length < completed.length,
+    },
     context: context?.blockId === activeId ? context?.snapshot : undefined,
     editDraft,
     clearDraftIf: (value: string) => {

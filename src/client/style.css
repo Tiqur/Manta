@@ -935,17 +935,76 @@ h3 {
 .userTurn { margin: 20px 0; }
 .userTurn > .user { margin-block: 0; }
 .userTurnActions { justify-content: flex-end; }
+.userEdit { width: min(34rem, 86%); }
+.userEdit textarea { min-height: 4rem; font: inherit; color: inherit; }
+.userEdit .turnActions { justify-content: flex-end; }
 @media (hover: hover) {
   .userTurnActions { opacity: 0; }
   .userTurn:hover .userTurnActions, .userTurn:focus-within .userTurnActions { opacity: 1; }
 }
-.turnMetrics summary { cursor: pointer; }
+.turnMetrics {
+  position: relative;
+  display: inline-flex;
+  gap: 0.55rem;
+  padding: 0.15rem 0.3rem;
+  color: var(--muted);
+  cursor: help;
+}
+.turnMetricsPopover {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  inset: 100% auto auto 0;
+  width: max-content;
+  max-width: min(290px, 58vw);
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--sub);
+  box-shadow: 0 6px 20px #0006;
+}
+.turnMetrics:hover .turnMetricsPopover,
+.turnMetrics:focus-within .turnMetricsPopover { display: block; }
 .turnMetrics dl {
   display: grid;
   grid-template-columns: auto auto;
   gap: 0.35rem 0.75rem;
+  margin: 0;
 }
 .turnMetrics dd { margin: 0; }
+.composerUsage {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.8rem;
+  padding: 0 4px 3px;
+  color: var(--muted);
+  font: 11px var(--chrome);
+}
+.composerUsage button { font: inherit; padding: 0; }
+.contextToggle { display: inline-flex; align-items: center; gap: 0.35rem; }
+.contextToggle svg { width: 0.9rem; }
+@media (max-width: 600px) { .contextToggle span { display: none; } }
+.contextDrawer { width: min(540px, 100%); }
+.contextOverview {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+.contextOverview > div, .contextSection, .contextMessage {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.55rem 0.65rem;
+}
+.contextOverview > div { display: grid; gap: 0.25rem; }
+.contextOverview small, .contextMessage header small { color: var(--muted); }
+.contextOverview strong, .contextMessage header { font: 0.8rem var(--chrome); }
+.contextMessage { margin-top: 0.5rem; background: var(--raised); }
+.contextMessage header { display: flex; justify-content: space-between; }
+.contextSnapshot summary { cursor: pointer; }
 .contextSnapshot pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

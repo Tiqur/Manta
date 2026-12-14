@@ -21,7 +21,7 @@ Open [the demo](http://127.0.0.1:4317/?demo) for sample lessons, the vector slid
 
 Check the model before sending. Connected requests (including Hint and Scratch) send the relevant text to the selected provider and can consume quota. The local server keeps Pi credentials in `data/auth.sqlite` (private permissions, plain local storage); never share that file. Disconnect removes app-stored credentials. Provider configuration alone doesn't verify account access. Do not expose this single-user server to the network.
 
-Completed personal tutor replies can show **Response stats** (end-to-end output speed, tokens and reported or estimated cost). The sidebar's **Context window** shows the latest model-call transcript for the active block in this tab, without image bytes or hidden provider reasoning. User-message icons appear on hover or keyboard focus; editing loads a new draft rather than changing saved history. Retrying a regular Orchestrator reply sends a new text-only turn and keeps the original.
+Completed personal tutor replies show output speed and reported or estimated cost, with token details on hover or keyboard focus. The composer shows the tracked block cost and last context usage. **Context** in the workspace header shows the latest model-call transcript for the active block in this tab, without image bytes or hidden provider reasoning. User-message icons appear on hover or keyboard focus. Editing happens in the message bubble; Resend adds a new turn and keeps the original. Retrying a regular Orchestrator reply also adds a new text-only turn.
 
 ## Development
 
