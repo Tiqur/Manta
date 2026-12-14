@@ -5,6 +5,7 @@ import { foldSchedules, loadScheduleEvents, studyDayKey, studyDayStartHour } fro
 
 export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS focus(blockId TEXT PRIMARY KEY REFERENCES blocks(id), taskId TEXT NOT NULL REFERENCES tasks(id), format TEXT NOT NULL CHECK(format IN ('written','recall'))) STRICT;
+CREATE TABLE IF NOT EXISTS study_cards(blockId TEXT PRIMARY KEY REFERENCES blocks(id), parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('lesson','problem','check'))) STRICT;
 CREATE TABLE IF NOT EXISTS profiles(scope TEXT PRIMARY KEY, note TEXT NOT NULL) STRICT;
 PRAGMA user_version=11;`
 

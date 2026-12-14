@@ -20,6 +20,14 @@ export type Active = Summary & {
 }
 export type Parked = { id: string; blockId: string; question: string; createdAt: number }
 type Snapshot = {
+  cards: {
+    blockId: string
+    parentId: string
+    afterOrdinal: number
+    kind: string
+    title: string
+    status: string
+  }[]
   blocks: Summary[]
   activeId: string | null
   active: Active | null
@@ -285,7 +293,7 @@ export function usePersonal(
       fail('Could not start a new session.')
     }
   }
-  async function finishBlock() {
+  async function finishBlock(action: 'pause' | 'finish' = 'finish') {
     if (demo || !activeRef.current) return
     if (!(await flush()) || conflictRef.current) {
       fail('Save first, then finish.')
@@ -296,15 +304,35 @@ export function usePersonal(
     try {
       const b = (await api(
         'blocks/' + active.id,
-        { revision: active.revision, action: 'finish' },
+        { revision: active.revision, action },
         'PATCH',
       )) as Active
-      setViewing({ id: active.id, title: b.title, status: b.status, turns })
+      const linked = stateRef.current?.cards?.some((card) => card.blockId === active.id)
       await load()
-      setViewing({ id: active.id, title: b.title, status: b.status, turns })
+      setViewing(linked ? undefined : { id: active.id, title: b.title, status: b.status, turns })
     } catch {
       fail('Could not finish this session.')
       await load().catch(() => {})
+    }
+  }
+  async function startCard(kind: 'lesson' | 'problem', topic: string) {
+    if (!(await flush()) || conflictRef.current) return false
+    const active = activeRef.current
+    try {
+      await api('blocks', {
+        id: crypto.randomUUID(),
+        title: topic.slice(0, 200),
+        problem: topic,
+        mode: kind === 'lesson' ? 'learn' : 'practice',
+        cardKind: kind,
+        parent: active?.id ?? null,
+        parentRevision: active?.revision ?? null,
+      })
+      await load()
+      return true
+    } catch {
+      fail('Could not start the study card. Return to the main chat and try again.')
+      return false
     }
   }
   async function viewBlock(id: string) {
@@ -450,6 +478,10 @@ export function usePersonal(
       )
       if (!result) throw Error('Stream interrupted.')
       await load(true)
+      if (result.status === 'interrupted')
+        fail(
+          'The tutor did not complete this reply. Your message is saved. Check the selected model, account, and usage limits, then Retry.',
+        )
     } catch (e) {
       if (!dispatched) {
         fail('Draft save failed. Copy your draft before reloading.')
@@ -488,6 +520,7 @@ export function usePersonal(
       })),
     ])
   const lastTurn = state?.turns.at(-1)
+  const cards = state?.cards ?? []
   return {
     editDraft,
     clearDraftIf: (value: string) => {
@@ -499,6 +532,16 @@ export function usePersonal(
     blocks: state?.blocks ?? [],
     parked: state?.parked ?? [],
     messages: [...toMessages(state?.turns ?? []), ...preview],
+    cards: cards
+      .filter((c) => c.parentId === activeId)
+      .map((c) => ({
+        ...c,
+        index: toMessages(
+          (state?.turns ?? []).filter((t, i) => (t.ordinal ?? i + 1) <= c.afterOrdinal),
+        ).length,
+      })),
+    inCard: cards.some((c) => c.blockId === activeId),
+    startCard,
     viewing: viewing ? { ...viewing, messages: toMessages(viewing.turns) } : undefined,
     saveStatus,
     elapsedSec,

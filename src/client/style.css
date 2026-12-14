@@ -391,6 +391,14 @@ strong {
   padding-left: 14px;
   border-left: 1px solid var(--line);
 }
+.reason > summary {
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking {
+    animation: none !important;
+  }
+}
 .thinking {
   animation: pulse 1.6s ease-in-out infinite;
 }
@@ -800,4 +808,21 @@ h3 {
 }
 .planPanel .doneTask {
   text-decoration: line-through;
+}
+.studyCard {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #434343;
+  border-radius: 0.65rem;
+  margin-block: 0.6rem;
+}
+.studyCard > div:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studyCard small {
+  opacity: 0.7;
 }

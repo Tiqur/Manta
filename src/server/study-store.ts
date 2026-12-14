@@ -9,7 +9,7 @@ import {
 } from './evidence.ts'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import {
   parseArtifacts,
@@ -154,7 +154,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (version < 8) db.exec(EVIDENCE_SQL)
       if (version < 9) db.exec(REVIEW_SQL)
       if (version < 10) makeHistoryFts(db)
-      if (version < 11) db.exec(TODAY_SQL)
+      db.exec(TODAY_SQL)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -262,6 +262,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       blocks,
       activeId: activeId ?? null,
       active: activeId ? block(activeId) : null,
+      cards: db
+        .prepare(
+          'SELECT c.*, b.title, b.status FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.parentId=? OR c.blockId=? ORDER BY c.afterOrdinal,c.rowid',
+        )
+        .all(activeId ?? '', activeId ?? ''),
       turns: activeId ? turns.all(activeId).map((r) => turnOut(r as never)) : [],
       parked: db
         .prepare(
@@ -299,10 +304,28 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         problem = text(b.problem),
         draft = text(b.draft === undefined ? '' : b.draft)
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
+      const kind = b.taskId ? 'check' : b.cardKind
+      if (
+        kind !== undefined &&
+        (b.paused === true ||
+          !problem.trim() ||
+          !(
+            (kind === 'lesson' && mode === 'learn') ||
+            ((kind === 'problem' || kind === 'check') && mode === 'practice')
+          ))
+      )
+        fail(400, 'Invalid study card')
       // Compare the original body even after the draft changes, without retaining a second draft.
       const hash = createHash('sha256')
         .update(
-          JSON.stringify([title, mode, problem, draft, ...(b.paused === true ? ['paused'] : [])]),
+          JSON.stringify([
+            title,
+            mode,
+            problem,
+            draft,
+            ...(b.paused === true ? ['paused'] : []),
+            ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
+          ]),
         )
         .digest('hex')
       const existing = db.prepare('SELECT creationHash FROM blocks WHERE id=?').get(key)
@@ -310,10 +333,15 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         if (existing.creationHash !== hash) fail(409, 'ID already used')
         return block(key)
       }
-      if (b.taskId) {
+      if (kind) {
+        idle()
         const active = db.prepare("SELECT id,revision FROM blocks WHERE status='active'").get()
         if ((active?.id ?? null) !== b.parent || (active?.revision ?? null) !== b.parentRevision)
           fail(409, 'Session changed')
+        if (active && db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id))
+          fail(409, 'Return to the main chat first')
+      }
+      if (b.taskId) {
         const target = db
           .prepare('SELECT g.kind FROM tasks k JOIN targets g ON g.id=k.targetId WHERE k.id=?')
           .get(id(b.taskId))
@@ -327,6 +355,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           )
         )
           fail(400, 'Invalid task')
+      }
+      let parent = typeof b.parent === 'string' ? b.parent : null
+      if (kind && parent === null) {
+        parent = randomUUID()
+        db.prepare(
+          `INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash)
+          VALUES(?,'Study chat','learn','','','paused',?,'')`,
+        ).run(parent, clock())
       }
       if (b.paused !== true) pauseActive()
       db.prepare(
@@ -343,6 +379,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       )
       if (b.taskId)
         db.prepare('INSERT INTO focus VALUES(?,?,?)').run(key, id(b.taskId), String(b.format))
+      if (kind)
+        db.prepare(
+          'INSERT INTO study_cards SELECT ?,?,coalesce(max(ordinal),0),? FROM turns WHERE blockId=?',
+        ).run(key, parent, kind, parent)
       return block(key)
     }),
   )
@@ -365,6 +405,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.prepare(
         'UPDATE blocks SET draft=?,status=?,activeSince=?,revision=revision+1,updatedAt=? WHERE id=?',
       ).run(draft, status, activeSince, clock(), key)
+      if (action === 'pause' || action === 'finish') {
+        const link = db.prepare('SELECT parentId FROM study_cards WHERE blockId=?').get(key)
+        if (link)
+          db.prepare(
+            "UPDATE blocks SET status='active',activeSince=?,revision=revision+1,updatedAt=? WHERE id=? AND status='paused'",
+          ).run(clock(), clock(), link.parentId)
+      }
       return block(key)
     }),
   )

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AssessmentFeedback } from './AssessmentFeedback.tsx'
 import { createRoot } from 'react-dom/client'
 import {
@@ -194,14 +194,16 @@ function Turns({
   onOpenCitation,
   onOpenNotebook,
   refreshGrades,
+  between,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
   refreshGrades?: () => Promise<void>
+  between?: (index: number) => ReactNode
 }) {
-  return messages.map((m, i) =>
+  const rows = messages.map((m, i) =>
     m.role === 'user' ? (
       <div key={i} className="user">
         {m.text}
@@ -219,7 +221,7 @@ function Turns({
         {m.summary ? (
           <details className="reason">
             <summary className={!m.text ? 'thinking' : ''}>
-              {m.text ? 'Reasoning summary' : 'Thinking'}
+              {m.text ? 'Thinking details' : 'Thinking'}
             </summary>
             <Prose text={m.summary} />
           </details>
@@ -243,6 +245,19 @@ function Turns({
         ))}
       </div>
     ),
+  )
+  return between ? (
+    <>
+      {between(0)}
+      {rows.map((row, i) => (
+        <Fragment key={i}>
+          {row}
+          {between(i + 1)}
+        </Fragment>
+      ))}
+    </>
+  ) : (
+    rows
   )
 }
 function Lesson({ item }: { item: Block }) {
@@ -309,6 +324,9 @@ function App() {
   const [history, save] = useState<Block[]>([])
   const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
+  const [cardKind, setCardKind] = useState<'lesson' | 'problem'>()
+  const [cardTopic, setCardTopic] = useState('')
+  const [startingCard, setStartingCard] = useState(false)
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
@@ -1012,12 +1030,74 @@ function App() {
                         {personal.active?.problem && <Prose text={personal.active.problem} />}
                         <Turns
                           messages={personal.messages}
+                          between={(index) =>
+                            personal.cards
+                              .filter((card) => card.index === index)
+                              .map((card) => (
+                                <article
+                                  className="studyCard"
+                                  key={card.blockId}
+                                  aria-label={`${card.kind}: ${card.title}`}
+                                >
+                                  <div>
+                                    <small>
+                                      {card.kind === 'check'
+                                        ? 'Quick Check'
+                                        : card.kind === 'lesson'
+                                          ? 'Lesson'
+                                          : 'Problem'}{' '}
+                                      · {card.status}
+                                    </small>
+                                    <div>{card.title}</div>
+                                  </div>
+                                  <button
+                                    disabled={busy}
+                                    onClick={() => void personal.viewBlock(card.blockId)}
+                                  >
+                                    Open
+                                  </button>
+                                  {card.status === 'paused' && (
+                                    <button
+                                      disabled={busy}
+                                      onClick={() => void personal.switchTo(card.blockId)}
+                                    >
+                                      Resume
+                                    </button>
+                                  )}
+                                </article>
+                              ))
+                          }
                           refreshGrades={personal.reloadGrades}
                           onVisualAsk={(s) => type(draft ? draft + '\n' + s : s)}
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
                         />
                         <div className="row actions">
+                          {personal.inCard ? (
+                            <button
+                              disabled={busy || !personal.ready}
+                              onClick={() => void personal.finishBlock('pause')}
+                            >
+                              Pause <CirclePause />
+                            </button>
+                          ) : (
+                            personal.loaded && (
+                              <>
+                                <button
+                                  disabled={busy || !personal.ready}
+                                  onClick={() => setCardKind('lesson')}
+                                >
+                                  Start lesson
+                                </button>
+                                <button
+                                  disabled={busy || !personal.ready}
+                                  onClick={() => setCardKind('problem')}
+                                >
+                                  Start problem
+                                </button>
+                              </>
+                            )
+                          )}
                           {personal.active &&
                             (personal.active.problem?.trim() ||
                               personal.messages.length > 0 ||
@@ -1076,6 +1156,39 @@ function App() {
                               </button>
                             )}
                         </div>
+                        {cardKind && !personal.inCard && (
+                          <form
+                            className="row actions"
+                            onSubmit={async (event) => {
+                              event.preventDefault()
+                              if (startingCard || busy || !personal.ready || !cardTopic.trim())
+                                return
+                              setStartingCard(true)
+                              try {
+                                if (await personal.startCard(cardKind, cardTopic.trim())) {
+                                  setCardKind(undefined)
+                                  setCardTopic('')
+                                }
+                              } finally {
+                                setStartingCard(false)
+                              }
+                            }}
+                          >
+                            <textarea
+                              aria-label={
+                                cardKind === 'lesson' ? 'Lesson topic' : 'Problem statement'
+                              }
+                              value={cardTopic}
+                              onChange={(event) => setCardTopic(event.target.value)}
+                            />
+                            <button disabled={busy || startingCard || !cardTopic.trim()}>
+                              Start
+                            </button>
+                            <button type="button" onClick={() => setCardKind(undefined)}>
+                              Cancel
+                            </button>
+                          </form>
+                        )}
                       </>
                     )
                   ) : (

@@ -168,6 +168,7 @@ export type Feedback = {
   failureMode: string | null
 }
 export type Turn = {
+  ordinal?: number
   feedback?: Feedback[]
   id: string
   blockId: string

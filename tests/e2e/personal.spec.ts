@@ -27,13 +27,18 @@ async function setup() {
     { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
       typeof tutorModels
     >,
-    async (_, chat, signal, emit, _summary, onVisual, toolKit) => {
+    async (_, chat, signal, emit, summary, onVisual, toolKit) => {
       if (chat.scratch) {
         emit('side answer')
         return
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'show thinking') {
+        summary('Provider-supplied thinking preview')
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+        return
+      }
       if (grading && toolKit?.assessment) {
         await toolKit.assessment.execute('grade', {
           observations: [
@@ -216,6 +221,25 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
     const workspace = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(workspace)).not.toContain('private marker')
     expect(workspace.turns).toHaveLength(3)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('streamed thinking is animated and collapsed until opened', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByLabel('Message tutor').fill('show thinking')
+    await page.getByLabel('Message tutor').press('Enter')
+    const thinking = page.locator('summary.thinking')
+    const trace = page.getByText('Provider-supplied thinking preview')
+    await expect(thinking).toBeVisible()
+    await expect(trace).toBeHidden()
+    await thinking.click()
+    await expect(trace).toBeVisible()
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -410,6 +434,45 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('lesson and problem study cards return to the main draft and reopen after reload', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('main draft')
+    await page.getByText('Draft saved').waitFor()
+    await page.getByRole('button', { name: 'Start lesson', exact: true }).click()
+    await page.getByLabel('Lesson topic').fill('Compactness')
+    await page.getByRole('button', { name: 'Start', exact: true }).click()
+    await expect(composer).toHaveValue('')
+    await composer.fill('lesson draft')
+    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    const lesson = page.getByRole('article', { name: 'lesson: Compactness' })
+    await expect(lesson).toBeVisible()
+    await expect(composer).toHaveValue('main draft')
+    await page.reload()
+    await lesson.getByRole('button', { name: 'Resume' }).click()
+    await expect(composer).toHaveValue('lesson draft')
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(lesson).toContainText('finished')
+    await page.getByRole('button', { name: 'Start problem', exact: true }).click()
+    await page.getByLabel('Problem statement').fill('Prove uniqueness of limits')
+    await page.getByRole('button', { name: 'Start', exact: true }).click()
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(composer).toHaveValue('main draft')
+    await page
+      .getByRole('article', { name: 'problem: Prove uniqueness of limits' })
+      .getByRole('button', { name: 'Open' })
+      .click()
+    await expect(page.getByRole('button', { name: 'Back to Today' })).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()
