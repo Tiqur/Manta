@@ -213,6 +213,7 @@ export function StudyBriefView({
 
 export function AssignmentTracker({
   assignment,
+  compact = false,
   busy = false,
   openCard,
   onSwitch,
@@ -221,6 +222,7 @@ export function AssignmentTracker({
   onOpenCitation,
 }: {
   assignment: Assignment
+  compact?: boolean
   busy?: boolean
   openCard?: { id: string; brief?: StudyBrief }
   onSwitch?: (blockId: string) => void
@@ -255,6 +257,8 @@ export function AssignmentTracker({
         </div>
         <small className="assignmentNote">{note}</small>
       </div>
+      <details open={compact ? undefined : true}>
+        <summary>Practice parts and saved recaps</summary>
       <ol className="assignmentParts">
         {assignment.parts.map((part, index) => {
           const label = part.verified
@@ -329,6 +333,7 @@ export function AssignmentTracker({
           )
         })}
       </ol>
+      </details>
     </article>
   )
 }

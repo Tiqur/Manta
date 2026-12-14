@@ -645,8 +645,13 @@ function App() {
     { id: string } & Awaited<ReturnType<typeof personal.readCard>>
   >()
   const [startingCard, setStartingCard] = useState(false)
+  const [finishedPart, setFinishedPart] = useState<string>()
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
+  const finishedSet = personal.assignments.find((set) =>
+    set.parentId === personal.active?.id && set.parts.some((part) => part.blockId === finishedPart && part.status === 'finished'),
+  )
+  const nextPart = finishedSet?.parts.find((part) => part.status === 'paused')
   const { usageTotal, latestUsage } = personal
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
@@ -1577,6 +1582,7 @@ function App() {
                                   <AssignmentTracker
                                     key={assignment.id}
                                     assignment={assignment}
+                                    compact
                                     busy={busy}
                                     openCard={openCard}
                                     onSwitch={(id) => void personal.switchTo(id)}
@@ -1747,6 +1753,14 @@ function App() {
                           onOpenNotebook={setNotebookFileId}
                         />
                         <div className="row actions">
+                          {nextPart && (
+                            <button className="primary" disabled={busy || !personal.ready || startingCard} onClick={() => {
+                              setStartingCard(true)
+                              void personal.switchTo(nextPart.blockId).finally(() => setStartingCard(false))
+                            }}>
+                              Continue to part {nextPart.ordinal + 1}
+                            </button>
+                          )}
                           {personal.inCard && (
                             <>
                               <button
@@ -1793,6 +1807,7 @@ function App() {
                                 onClick={async () => {
                                   const id = await personal.finishBlock()
                                   if (!id) return
+                                  setFinishedPart(id)
                                   try {
                                     setOpenCard({ id, ...(await personal.readCard(id)) })
                                   } catch {

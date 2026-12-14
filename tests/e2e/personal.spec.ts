@@ -845,6 +845,10 @@ test('practice set offers start one cold part at a time with tracker, shared hea
     await page.getByRole('button', { name: 'Finish', exact: true }).click()
     await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
     const recap = page.getByLabel('Study recap: Part one: expand by cofactors')
+    const nextPart = page.getByRole('button', { name: 'Continue to part 2' })
+    await expect(nextPart).toBeInViewport()
+    await expect(recap).toBeHidden()
+    await tracker.getByText('Practice parts and saved recaps').click()
     await expect(recap).toContainText('Active study time')
     await expect(recap).toContainText('Problems covered')
     await expect(recap).toContainText('Alpha target')
@@ -861,7 +865,7 @@ test('practice set offers start one cold part at a time with tracker, shared hea
       status: 'paused',
     })
 
-    await tracker.getByRole('button', { name: 'Start part 2' }).click()
+    await nextPart.click()
     await expect(active.locator('.blockHeaderMeta')).toContainText('Part 2 of 2')
     await expect(active).toContainText('Part two: prove the claim')
     await composer.fill('work two')
