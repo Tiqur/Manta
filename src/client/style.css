@@ -669,6 +669,30 @@ textarea::placeholder {
   width: 18px;
   height: 18px;
 }
+.annotationOpen {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--text);
+  font: 500 12px/1.4 var(--chrome);
+  white-space: normal;
+  text-align: left;
+}
+.annotationOpen:hover:not(:disabled) {
+  background: var(--elevated);
+  border-color: var(--study-rail);
+  color: var(--text);
+}
+.annotationOpen svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 .receiptTray {
   display: flex;
   flex-direction: column;

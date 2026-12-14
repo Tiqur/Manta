@@ -1400,7 +1400,7 @@ test('sent Supernote page shows in the message and annotated pages pop up bottom
       payload: { id: 'blk1', title: 'Limits', mode: 'learn', problem: 'Find the limit.', draft: '' },
     })
     const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'iVBORw0KGgoAAAANSUhEUgAAADwAAACMCAIAAACvVF1QAAAAgUlEQVR42u3OQQkAAAgEsIvj0wD2z2UNhcECLNXzTqSlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaUvWEgd+U+fz3bdAAAAAElFTkSuQmCC',
       'base64',
     )
     mkdirSync(join(dir, 'files'), { recursive: true })
@@ -1443,6 +1443,11 @@ test('sent Supernote page shows in the message and annotated pages pop up bottom
     await expect(page.getByLabel('Staged notebook pages')).toHaveCount(0)
     await popover.getByRole('button', { name: 'Close page annotations' }).click()
     await expect(popover).toHaveCount(0)
+    const reopen = page.locator('.annotationOpen')
+    await expect(reopen).toHaveCount(1)
+    await reopen.click()
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText('Check this line')
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -1554,6 +1559,14 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
     await expect(popover.locator('.pagePopoverNav')).toContainText('Page 2 of 2')
     await page.keyboard.press('ArrowLeft')
     await expect(popover.locator('.pagePopoverNav')).toContainText('Page 1 of 2')
+    await popover.getByRole('button', { name: 'Close page annotations' }).click()
+    await expect(popover).toHaveCount(0)
+    const reopenButtons = page.locator('.annotationOpen')
+    await expect(reopenButtons).toHaveCount(2)
+    await reopenButtons.last().click()
+    await expect(popover).toBeVisible()
+    await expect(popover.locator('.pagePopoverTitle')).toContainText('Algebra.note · p.4')
+    await expect(popover.locator('.pagePopoverNav')).toContainText('Page 2 of 2')
   } finally {
     app.server.closeAllConnections()
     await app.close()

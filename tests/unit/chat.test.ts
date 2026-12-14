@@ -692,6 +692,56 @@ test('attached notebook pages ride one typed send with page ids; marks persist; 
   expect(seen[2].images ?? []).toHaveLength(0)
 })
 
+test('history records executed annotation and task-offer events for later turns', async () => {
+  let secondChat: { messages: { role: string; text?: string }[] } | undefined
+  const run: typeof tutor = async (_m, chat, _s, emit, _summary, _visual, kit) => {
+    const last = chat.messages.at(-1)?.text
+    if (last === 'first') {
+      kit?.onArtifact?.({
+        type: 'marks',
+        pageId: 'p1',
+        marks: [{ kind: 'key', box: [0.1, 0.1, 0.2, 0.2], text: 'note' }],
+      })
+      kit?.onArtifact?.({ type: 'task-offer', tasks: [{ title: 'Task' }] })
+      emit('Annotated and offered.')
+      return
+    }
+    secondChat = chat
+    emit('hi')
+  }
+  const a = setup(run)
+  const created = await a.post('blocks', { ...initial, draft: 'first' })
+  expect(created.statusCode, created.body).toBe(200)
+  const first = await a.app.inject({
+    method: 'POST',
+    url: '/api/chat',
+    payload: { ...request, turnId: 't1', revision: 0, text: 'first' },
+  })
+  expect(first.statusCode, first.body).toBe(200)
+  const edited = await a.app.inject({
+    method: 'PATCH',
+    url: '/api/blocks/b',
+    payload: { revision: 1, action: 'edit', draft: 'second' },
+  })
+  expect(edited.statusCode, edited.body).toBe(200)
+  const second = await a.app.inject({
+    method: 'POST',
+    url: '/api/chat',
+    payload: {
+      ...request,
+      turnId: 't2',
+      revision: 2,
+      text: 'second',
+    },
+  })
+  expect(second.statusCode, second.body).toBe(200)
+  const history = secondChat!.messages.map((m) => m.text ?? '').join('\n')
+  expect(history).toContain('[Manta event record: the annotate tool succeeded')
+  expect(history).toContain('page(s) p1')
+  expect(history).toContain('do not deny them')
+  expect(history).toContain('[Manta event record: offer_task showed a proposal card with 1 task(s)')
+})
+
 test('scratch images forward to the tutor without notebook guidance; assistance flag sets once', async () => {
   const seen: { images?: unknown; notebook?: unknown }[] = []
   const run: typeof tutor = async (

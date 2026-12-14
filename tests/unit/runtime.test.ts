@@ -337,6 +337,8 @@ test('annotate is registered only when a notebook page is attached', async () =>
   expect(seen[1].tools).not.toContain('annotate')
   expect(seen[1].text).not.toContain('You may call annotate')
   expect(seen[1].text).toContain('No notebook page is attached to this request')
+  expect(seen[1].text).toContain('never deny them')
+  expect(seen[1].text).toContain('remain true history')
 })
 
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {

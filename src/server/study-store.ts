@@ -726,12 +726,27 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .all(s.blockId)
         .reverse()
         .map(({ userText, tutorText, artifacts }) => {
-          const step = parseArtifacts(artifacts)?.find(a => a.type === 'study-step')
-          const marks = parseArtifacts(artifacts)?.filter(a => a.type === 'marks') ?? []
-          const annotation = marks.length
-            ? '\n[Manta recorded browser annotations on the attached page. These did not modify the Supernote file.]'
-            : ''
-          return { userText, tutorText: `${tutorText ?? ''}${step ? `\n[${step.kind}] ${step.text}` : ''}${annotation}` }
+          const recorded = parseArtifacts(artifacts) ?? []
+          const notes: string[] = []
+          const step = recorded.find(a => a.type === 'study-step')
+          if (step && step.type === 'study-step') notes.push(`[${step.kind}] ${step.text}`)
+          const marks = recorded.filter(a => a.type === 'marks')
+          if (marks.length) {
+            const count = marks.reduce((total, a) => total + (a.type === 'marks' ? a.marks.length : 0), 0)
+            const pages = marks.map(a => a.type === 'marks' ? a.pageId : '').join(', ')
+            notes.push(`[Manta event record: the annotate tool succeeded on this turn — ${count} mark(s) placed on page(s) ${pages} and shown to the learner in the browser. These annotations did not modify the Supernote file. They are recorded history: do not deny them or say they were not recorded because a later turn has no attached page.]`)
+          }
+          for (const artifact of recorded) {
+            if (artifact.type === 'task-offer')
+              notes.push(`[Manta event record: offer_task showed a proposal card with ${artifact.tasks.length} task(s); nothing is saved unless the learner accepts.]`)
+            else if (artifact.type === 'profile-offer')
+              notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
+            else if (artifact.type === 'task-change')
+              notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
+            else if (artifact.type === 'study-card')
+              notes.push(`[Manta event record: offer_study_card proposed a ${artifact.kind}: ${artifact.topic}.]`)
+          }
+          return { userText, tutorText: `${tutorText ?? ''}${notes.length ? `\n${notes.join('\n')}` : ''}` }
         })
       const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
       const recentRows =

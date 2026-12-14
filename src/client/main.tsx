@@ -247,6 +247,7 @@ function ArtifactView({
   artifact,
   onOpen,
   onOpenNotebook,
+  onOpenAnnotations,
   onStartCard,
   onAddTasks,
   onSaveProfile,
@@ -255,6 +256,7 @@ function ArtifactView({
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
+  onOpenAnnotations?: (pageId: string) => void
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
   onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
   onSaveProfile?: (offer: ProfileOffer) => Promise<void>
@@ -329,7 +331,19 @@ function ArtifactView({
       </details>
     )
   if (artifact.type === 'marks')
-    return (
+    return onOpenAnnotations ? (
+      <button
+        type="button"
+        className="annotationOpen"
+        onClick={() => onOpenAnnotations(artifact.pageId)}
+      >
+        <NotebookPen />
+        <span>
+          View page annotations · {artifact.marks.length} mark
+          {artifact.marks.length === 1 ? '' : 's'}
+        </span>
+      </button>
+    ) : (
       <details className="reason">
         <summary>{`Annotations on notebook page · ${artifact.marks.length} mark(s)`}</summary>
         <button className="parked" onClick={() => onOpenNotebook?.(artifact.pageId)}>
@@ -436,16 +450,21 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
 type AnnotatedPage = { fileId: string; title: string; marks: PageMark[] }
 function PageAnnotationPopover({
   pages,
+  initialFileId,
   onReference,
   onOpen,
   onClose,
 }: {
   pages: AnnotatedPage[]
+  initialFileId?: string
   onReference: (fileId: string, pageTitle: string, index: number) => void
   onOpen: (fileId: string) => void
   onClose: () => void
 }) {
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(() => {
+    const found = initialFileId ? pages.findIndex((page) => page.fileId === initialFileId) : 0
+    return found >= 0 ? found : 0
+  })
   const page = pages[Math.min(index, pages.length - 1)]
   const canvas = useRef<HTMLCanvasElement>(null)
   const cache = useRef(new Map<string, { img: HTMLImageElement; revoke: string }>())
@@ -680,6 +699,7 @@ function Turns({
   onVisualAsk,
   onOpenCitation,
   onOpenNotebook,
+  onOpenAnnotations,
   refreshGrades,
   between,
   onStartCard,
@@ -694,6 +714,7 @@ function Turns({
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
+  onOpenAnnotations?: (pageId: string) => void
   refreshGrades?: () => Promise<void>
   between?: (index: number) => ReactNode
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
@@ -759,6 +780,7 @@ function Turns({
             artifact={m.artifact}
             onOpen={onOpenCitation}
             onOpenNotebook={onOpenNotebook}
+            onOpenAnnotations={onOpenAnnotations}
             onStartCard={onStartCard}
             onAddTasks={onAddTasks}
             onSaveProfile={onSaveProfile}
@@ -911,6 +933,9 @@ function App() {
   const [orchestratorPeek, setOrchestratorPeek] = useState(false)
   const [error, fail] = useState('')
   const [dismissedPagePreview, setDismissedPagePreview] = useState('')
+  const [pagePopoverStart, setPagePopoverStart] = useState<{ key: string; fileId: string } | null>(
+    null,
+  )
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const activeReceiptCount = personal.active
     ? stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id).length
@@ -1627,6 +1652,16 @@ function App() {
     !scratch &&
     !mobile &&
     !notebookFileId
+  const popoverStart =
+    pagePopoverStart?.key === pagePreviewKey ? pagePopoverStart.fileId : undefined
+  const openAnnotations = (pageId: string) => {
+    if (!annotatedPages.some((page) => page.fileId === pageId)) {
+      setNotebookFileId(pageId)
+      return
+    }
+    setPagePopoverStart({ key: pagePreviewKey, fileId: pageId })
+    setDismissedPagePreview('')
+  }
   return (
     <div className="shell">
       {mobile && <div className="shade navShade" onClick={() => setMobile(false)} />}
@@ -1851,6 +1886,7 @@ function App() {
                         orchestrator
                         onOpenCitation={openViewer}
                         onOpenNotebook={setNotebookFileId}
+                        onOpenAnnotations={openAnnotations}
                         onAddTasks={!busy ? addOfferedTasks : undefined}
                         onSaveProfile={!busy ? saveProfileOffer : undefined}
                         onTaskChanged={!busy ? () => refreshPlan((n) => n + 1) : undefined}
@@ -1896,6 +1932,7 @@ function App() {
                           refreshGrades={personal.reloadGrades}
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
+                          onOpenAnnotations={openAnnotations}
                         />
                       </>
                     ) : (
@@ -1976,6 +2013,7 @@ function App() {
                         <Turns
                           key={personal.active?.id}
                           messages={personal.messages}
+                          onOpenAnnotations={openAnnotations}
                           onEdit={!busy && personal.ready ? (text) => {
                             if (!roleLive(activeRole())) { show('Settings'); return false }
                             if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and resend this edit?')) return false
@@ -2130,6 +2168,7 @@ function App() {
                                                 messages={openCard.messages}
                                                 onOpenCitation={openViewer}
                                                 onOpenNotebook={setNotebookFileId}
+                                                onOpenAnnotations={openAnnotations}
                                                 refreshGrades={async () =>
                                                   setOpenCard({
                                                     id: card.blockId,
@@ -3066,8 +3105,9 @@ function App() {
       )}
       {showPagePreview && (
         <PageAnnotationPopover
-          key={pagePreviewKey}
+          key={`${pagePreviewKey}:${popoverStart ?? ''}`}
           pages={annotatedPages}
+          initialFileId={popoverStart}
           onOpen={(fileId) => setNotebookFileId(fileId)}
           onClose={() => setDismissedPagePreview(pagePreviewKey)}
           onReference={(fileId, pageTitle, index) => {
