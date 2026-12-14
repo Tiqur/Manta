@@ -1,0 +1,793 @@
+import type { DatabaseSync } from 'node:sqlite'
+import {
+  dayNumber,
+  studyDayKey,
+  studyDayStartHour,
+  type TargetSchedule,
+} from './reviews.ts'
+import { taskState } from './today.ts'
+
+// Deterministic full-semester dossier for Orchestrator turns. It is rebuilt from
+// SQLite on each turn; active time is never treated as mastery evidence.
+
+export const estimateDossierTokens = (text: string) => Math.ceil(text.length / 4)
+
+function clip(value: unknown, max: number): string {
+  const text = String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const chars = Array.from(text)
+  return chars.length <= max ? text : chars.slice(0, max - 1).join('') + '…'
+}
+
+function compare(a: string, b: string) {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function minutes(ms: number) {
+  if (!Number.isFinite(ms) || ms <= 0) return 0
+  return Math.max(0.1, Math.round(ms / 6000) / 10)
+}
+
+function hasColumn(db: DatabaseSync, table: string, column: string) {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(
+    (row) => row.name === column,
+  )
+}
+
+type Tier = 'untested' | 'independent' | 'delayed' | 'assisted' | 'missed'
+
+function tierOf(schedule?: TargetSchedule): Tier {
+  if (!schedule || schedule.status === 'untested') return 'untested'
+  if (schedule.status === 'independent') return schedule.advances >= 2 ? 'delayed' : 'independent'
+  return schedule.status
+}
+
+function isoWeekKey(day: string) {
+  const [y, m, d] = day.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  const weekday = date.getUTCDay() || 7
+  date.setUTCDate(date.getUTCDate() + 4 - weekday)
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1))
+  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+}
+
+export function isOrchestratorBlock(db: DatabaseSync, blockId: string) {
+  const block = db.prepare('SELECT id,mode FROM blocks WHERE id=?').get(blockId) as
+    | { id: string; mode: string }
+    | undefined
+  if (!block || block.mode !== 'learn') return false
+  if (db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(blockId)) return false
+  if (db.prepare('SELECT 1 FROM card_links WHERE blockId=?').get(blockId)) return false
+  if (db.prepare('SELECT 1 FROM attempts WHERE blockId=?').get(blockId)) return false
+  return true
+}
+
+type TargetRow = {
+  id: string
+  courseId: string | null
+  kind: string
+  title: string
+  difficulty?: string | null
+  createdAt: number
+}
+
+type CourseRow = { id: string; title: string }
+
+type TaskRow = {
+  id: string
+  title: string
+  targetId: string | null
+  day: string
+  reason: string
+  done: number
+  deadline: string | null
+  dismissed?: number
+  complete: boolean
+  courseId?: string | null
+  kind?: string | null
+}
+
+type BlockRow = {
+  id: string
+  title: string
+  mode: string
+  status: string
+  elapsedMs: number
+  updatedAt: number
+  assistanceUsed: number
+  cardKind: string | null
+  linkCourse: string | null
+  linkTargets: string | null
+  blockCourse: string | null
+  checkpoint: string | null
+}
+
+type ObservationRow = {
+  blockId: string
+  targetId: string
+  outcome: string
+  help: string
+  failureMode: string | null
+  submittedAt: number
+}
+
+type StudyBlock = BlockRow & {
+  day: string
+  courseKey: string | null
+  kind: string
+  targetIds: string[]
+  hints: number
+  verdicts: ObservationRow[]
+}
+
+type Rollup = {
+  ms: number
+  blocks: number
+  independent: number
+  assisted: number
+  missed: number
+  unresolved: number
+  failures: Map<string, number>
+}
+
+function emptyRollup(): Rollup {
+  return {
+    ms: 0,
+    blocks: 0,
+    independent: 0,
+    assisted: 0,
+    missed: 0,
+    unresolved: 0,
+    failures: new Map(),
+  }
+}
+
+function addBlockTime(rollup: Rollup, ms: number) {
+  rollup.ms += Math.max(0, Number.isFinite(ms) ? ms : 0)
+  rollup.blocks += 1
+}
+
+function classifyObservation(obs: ObservationRow): 'independent' | 'assisted' | 'missed' | 'unresolved' {
+  if (obs.outcome === 'unclear' || obs.help === 'unknown') return 'unresolved'
+  if (obs.help === 'assisted') return 'assisted'
+  if (obs.outcome === 'correct') return 'independent'
+  return 'missed'
+}
+
+function addObservation(rollup: Rollup, obs: ObservationRow) {
+  rollup[classifyObservation(obs)] += 1
+  if (obs.failureMode) {
+    rollup.failures.set(obs.failureMode, (rollup.failures.get(obs.failureMode) ?? 0) + 1)
+  }
+}
+
+function topFailure(rollup: Rollup) {
+  const top = [...rollup.failures.entries()].sort(
+    (a, b) => b[1] - a[1] || compare(a[0], b[0]),
+  )[0]
+  return top ? `${top[0]}(${top[1]})` : null
+}
+
+function rollupSummary(rollup: Rollup) {
+  const parts = [
+    `active_time_min:${minutes(rollup.ms)}`,
+    `blocks:${rollup.blocks}`,
+    `independent:${rollup.independent}`,
+    `assisted:${rollup.assisted}`,
+    `missed:${rollup.missed}`,
+  ]
+  if (rollup.unresolved) parts.push(`unresolved:${rollup.unresolved}`)
+  const top = topFailure(rollup)
+  if (top) parts.push(`top_failure:${top}`)
+  return parts.join(' ')
+}
+
+export function buildSemesterDossier(
+  db: DatabaseSync,
+  now: number,
+  opts: { contextWindow?: number; activeCourseId?: string | null } = {},
+): string {
+  const startHour = studyDayStartHour(db)
+  const today = studyDayKey(now, startHour)
+  const todayNumber = dayNumber(today)
+  const contextWindow =
+    typeof opts.contextWindow === 'number' && Number.isFinite(opts.contextWindow) && opts.contextWindow > 0
+      ? opts.contextWindow
+      : 32000
+  const capTokens = Math.max(1, Math.min(6000, Math.floor(contextWindow * 0.15)))
+  const charCap = capTokens * 4
+
+  const hasExcluded = hasColumn(db, 'targets', 'excluded')
+  const hasDifficulty = hasColumn(db, 'targets', 'difficulty')
+  const hasCheckpoint = hasColumn(db, 'blocks', 'checkpoint')
+  const hasBlockCourse = hasColumn(db, 'blocks', 'courseId')
+  const hasDismissed = hasColumn(db, 'tasks', 'dismissed')
+
+  const courses = db.prepare('SELECT id,title FROM courses ORDER BY title,id').all() as CourseRow[]
+  const courseById = new Map(courses.map((c) => [c.id, c]))
+  const targets = db
+    .prepare(
+      `SELECT id,courseId,kind,title,createdAt${hasDifficulty ? ',difficulty' : ''}
+       FROM targets${hasExcluded ? ' WHERE coalesce(excluded,0)=0' : ''}
+       ORDER BY coalesce(courseId,''), kind, title, id`,
+    )
+    .all() as TargetRow[]
+  const targetById = new Map(targets.map((t) => [t.id, t]))
+
+  const sectionsByTarget = new Map<string, string[]>()
+  for (const row of db
+    .prepare('SELECT targetId,section FROM section_targets ORDER BY targetId,section')
+    .all() as { targetId: string; section: string }[]) {
+    const list = sectionsByTarget.get(row.targetId) ?? []
+    list.push(row.section)
+    sectionsByTarget.set(row.targetId, list)
+  }
+  const sectionLabel = (targetId: string) =>
+    (sectionsByTarget.get(targetId) ?? []).map((s) => clip(s, 60)).join(', ') || 'No section'
+  const primarySection = (targetId: string) =>
+    sectionsByTarget.get(targetId)?.[0] ?? 'No section'
+
+  const { tasks: rawTasks, schedules } = taskState(db, now)
+  const tasks = rawTasks as unknown as TaskRow[]
+  const taskOrder = new Map(tasks.map((t, i) => [t.id, i]))
+  const dismissed = (task: TaskRow) => hasDismissed && Number(task.dismissed) === 1
+
+  const studyPredicate = `NOT (b.mode='learn'
+    AND NOT EXISTS (SELECT 1 FROM study_cards sc WHERE sc.blockId=b.id)
+    AND NOT EXISTS (SELECT 1 FROM attempts aa WHERE aa.blockId=b.id))`
+  const blockRows = db
+    .prepare(
+      `SELECT b.id,b.title,b.mode,b.status,b.elapsedMs,b.updatedAt,b.assistanceUsed,
+              ${hasCheckpoint ? 'b.checkpoint' : 'NULL'} AS checkpoint,
+              ${hasBlockCourse ? 'b.courseId' : 'NULL'} AS blockCourse,
+              sc.kind AS cardKind,l.courseId AS linkCourse,l.targetIds AS linkTargets
+       FROM blocks b
+       LEFT JOIN study_cards sc ON sc.blockId=b.id
+       LEFT JOIN card_links l ON l.blockId=b.id
+       WHERE ${studyPredicate}
+       ORDER BY b.updatedAt DESC,b.rowid DESC`,
+    )
+    .all() as BlockRow[]
+
+  const focusRows = db
+    .prepare(
+      `SELECT f.blockId,k.targetId,g.courseId
+       FROM focus f JOIN tasks k ON k.id=f.taskId LEFT JOIN targets g ON g.id=k.targetId`,
+    )
+    .all() as { blockId: string; targetId: string | null; courseId: string | null }[]
+  const focusByBlock = new Map<string, { targetId: string | null; courseId: string | null }>()
+  for (const row of focusRows) focusByBlock.set(row.blockId, row)
+
+  const attemptTargetRows = db
+    .prepare(
+      `SELECT a.blockId,a.submittedAt,j.value AS targetId,g.courseId
+       FROM attempts a JOIN json_each(a.intended) j JOIN targets g ON g.id=j.value
+       ORDER BY a.blockId,a.submittedAt,a.rowid,j.key`,
+    )
+    .all() as { blockId: string; submittedAt: number; targetId: string; courseId: string | null }[]
+  const attemptTargetsByBlock = new Map<string, string[]>()
+  const attemptCourseByBlock = new Map<string, string | null>()
+  for (const row of attemptTargetRows) {
+    if (!targetById.has(row.targetId)) continue
+    const list = attemptTargetsByBlock.get(row.blockId) ?? []
+    if (!list.includes(row.targetId)) list.push(row.targetId)
+    attemptTargetsByBlock.set(row.blockId, list)
+    if (!attemptCourseByBlock.has(row.blockId) && row.courseId && courseById.has(row.courseId)) {
+      attemptCourseByBlock.set(row.blockId, row.courseId)
+    }
+  }
+
+  const hintCounts = new Map<string, number>()
+  for (const row of db
+    .prepare("SELECT blockId,count(*) AS n FROM turns WHERE intent='hint' GROUP BY blockId")
+    .all() as { blockId: string; n: number }[])
+    hintCounts.set(row.blockId, row.n)
+
+  const hasExcludedClause = hasExcluded ? 'AND coalesce(g.excluded,0)=0' : ''
+  const observations = db
+    .prepare(
+      `SELECT a.blockId AS blockId,o.targetId AS targetId,o.outcome AS outcome,o.help AS help,
+              o.failureMode AS failureMode,a.submittedAt AS submittedAt
+       FROM observations o
+       JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
+       JOIN attempts a ON a.id=o.attemptId
+       JOIN targets g ON g.id=o.targetId
+       WHERE o.revision=0 ${hasExcludedClause}
+       ORDER BY a.submittedAt,a.rowid`,
+    )
+    .all() as ObservationRow[]
+  const observationsByBlock = new Map<string, ObservationRow[]>()
+  for (const obs of observations) {
+    const list = observationsByBlock.get(obs.blockId) ?? []
+    list.push(obs)
+    observationsByBlock.set(obs.blockId, list)
+  }
+
+  const targetAttemptCounts = new Map<string, number>()
+  for (const row of db
+    .prepare(
+      `SELECT j.value AS targetId,count(DISTINCT a.id) AS n
+       FROM attempts a JOIN json_each(a.intended) j GROUP BY j.value`,
+    )
+    .all() as { targetId: string; n: number }[])
+    targetAttemptCounts.set(row.targetId, row.n)
+
+  const studyBlocks: StudyBlock[] = blockRows.map((row) => {
+    let linked: string[] = []
+    try {
+      const parsed = row.linkTargets ? JSON.parse(row.linkTargets) : []
+      if (Array.isArray(parsed)) linked = parsed.filter((id): id is string => typeof id === 'string')
+    } catch {}
+    const focus = focusByBlock.get(row.id)
+    const targetIds = [
+      ...new Set([
+        ...(attemptTargetsByBlock.get(row.id) ?? []),
+        ...linked.filter((id) => targetById.has(id)),
+        ...(focus?.targetId && targetById.has(focus.targetId) ? [focus.targetId] : []),
+      ]),
+    ]
+    const candidates = [
+      row.blockCourse,
+      row.linkCourse,
+      focus?.courseId,
+      attemptCourseByBlock.get(row.id),
+    ]
+    const courseKey = candidates.find((id): id is string => typeof id === 'string' && courseById.has(id)) ?? null
+    return {
+      ...row,
+      day: studyDayKey(row.updatedAt, startHour),
+      courseKey,
+      kind: row.cardKind ?? row.mode,
+      targetIds,
+      hints: hintCounts.get(row.id) ?? 0,
+      verdicts: observationsByBlock.get(row.id) ?? [],
+    }
+  })
+
+  const courseRollups = new Map<string | null, Rollup>()
+  const sectionRollups = new Map<string, { courseKey: string | null; section: string; rollup: Rollup }>()
+  const weekRollups = new Map<string, Rollup>()
+  const getRollup = <K extends string | null>(map: Map<K, Rollup>, key: K) => {
+    let rollup = map.get(key)
+    if (!rollup) map.set(key, (rollup = emptyRollup()))
+    return rollup
+  }
+  const blockSection = (block: StudyBlock) => {
+    const labels = new Set<string>()
+    for (const targetId of block.targetIds) {
+      const target = targetById.get(targetId)
+      if (!target) continue
+      const cid = target.courseId && courseById.has(target.courseId) ? target.courseId : null
+      if (cid !== block.courseKey) continue
+      labels.add(primarySection(targetId))
+    }
+    if (labels.size === 1) return [...labels][0]
+    if (labels.size > 1) return 'Mixed sections'
+    return 'No section'
+  }
+  for (const block of studyBlocks) {
+    addBlockTime(getRollup(courseRollups, block.courseKey), block.elapsedMs)
+    const section = blockSection(block)
+    const key = JSON.stringify([block.courseKey, section])
+    let entry = sectionRollups.get(key)
+    if (!entry) {
+      entry = { courseKey: block.courseKey, section, rollup: emptyRollup() }
+      sectionRollups.set(key, entry)
+    }
+    addBlockTime(entry.rollup, block.elapsedMs)
+    addBlockTime(getRollup(weekRollups, isoWeekKey(block.day)), block.elapsedMs)
+  }
+  for (const obs of observations) {
+    const target = targetById.get(obs.targetId)
+    if (!target) continue
+    const courseKey = target.courseId && courseById.has(target.courseId) ? target.courseId : null
+    addObservation(getRollup(courseRollups, courseKey), obs)
+    const section = primarySection(obs.targetId)
+    const key = JSON.stringify([courseKey, section])
+    let entry = sectionRollups.get(key)
+    if (!entry) {
+      entry = { courseKey, section, rollup: emptyRollup() }
+      sectionRollups.set(key, entry)
+    }
+    addObservation(entry.rollup, obs)
+    addObservation(getRollup(weekRollups, isoWeekKey(studyDayKey(obs.submittedAt, startHour))), obs)
+  }
+
+  const courseLabel = (courseKey: string | null) =>
+    courseKey ? clip(courseById.get(courseKey)?.title ?? courseKey, 100) : '(no course)'
+  const coursesLinesTitle = (courseKey: string | null) =>
+    courseKey ? `[${courseKey}] ${courseLabel(courseKey)}` : '(no course)'
+
+  const openTasks = tasks.filter((task) => !task.complete && !dismissed(task))
+  const todayTasks = tasks.filter((task) => task.day === today && !dismissed(task))
+  const carryoverAll = openTasks
+    .filter((task) => task.day < today)
+    .sort((a, b) => compare(b.day, a.day) || (taskOrder.get(a.id) ?? 0) - (taskOrder.get(b.id) ?? 0))
+  const upcomingDeadlines = openTasks
+    .filter((task) => !!task.deadline && task.deadline >= today)
+    .sort(
+      (a, b) =>
+        compare(String(a.deadline), String(b.deadline)) ||
+        compare(a.title, b.title) ||
+        compare(a.id, b.id),
+    )
+  const nextDeadline = new Map<string | null, string>()
+  for (const task of upcomingDeadlines) {
+    if (!task.targetId) continue
+    const target = targetById.get(task.targetId)
+    if (!target) continue
+    const courseKey = target.courseId && courseById.has(target.courseId) ? target.courseId : null
+    if (!nextDeadline.has(courseKey)) nextDeadline.set(courseKey, String(task.deadline))
+  }
+
+  type Group = { key: string | null; targets: TargetRow[] }
+  const groups: Group[] = courses.map((course) => ({
+    key: course.id,
+    targets: targets.filter((target) => target.courseId === course.id),
+  }))
+  const unassignedTargets = targets.filter((target) => !target.courseId)
+  if (unassignedTargets.length) groups.push({ key: null, targets: unassignedTargets })
+
+  const lastActivity = new Map<string | null, number>()
+  for (const block of studyBlocks)
+    lastActivity.set(block.courseKey, Math.max(lastActivity.get(block.courseKey) ?? 0, block.updatedAt))
+  for (const obs of observations) {
+    const target = targetById.get(obs.targetId)
+    if (!target) continue
+    const key = target.courseId && courseById.has(target.courseId) ? target.courseId : null
+    lastActivity.set(key, Math.max(lastActivity.get(key) ?? 0, obs.submittedAt))
+  }
+
+  const activeKeys = new Set<string | null>()
+  if (opts.activeCourseId !== undefined && opts.activeCourseId !== null) {
+    if (courseById.has(opts.activeCourseId)) activeKeys.add(opts.activeCourseId)
+  }
+  if (opts.activeCourseId === undefined || opts.activeCourseId === null) {
+    for (const group of groups) {
+      if (lastActivity.has(group.key)) continue
+      const newestTarget = Math.max(0, ...group.targets.map((target) => target.createdAt))
+      if (!group.targets.length || todayNumber - dayNumber(studyDayKey(newestTarget || now, startHour)) <= 21)
+        activeKeys.add(group.key)
+    }
+  }
+  for (const task of openTasks) {
+    if (!task.targetId) continue
+    const target = targetById.get(task.targetId)
+    if (!target) continue
+    if (task.day <= today || task.deadline) {
+      activeKeys.add(target.courseId && courseById.has(target.courseId) ? target.courseId : null)
+    }
+  }
+  for (const target of targets) {
+    const schedule = schedules.get(target.id)
+    if (schedule?.due || (schedule?.dueKey && schedule.dueKey >= today)) {
+      activeKeys.add(target.courseId && courseById.has(target.courseId) ? target.courseId : null)
+    }
+  }
+  for (const block of studyBlocks) {
+    if (todayNumber - dayNumber(block.day) <= 21) activeKeys.add(block.courseKey)
+  }
+
+  const parked = db
+    .prepare(
+      `SELECT id,blockId,question,createdAt FROM parked
+       WHERE restoredAt IS NULL ORDER BY createdAt DESC,rowid DESC LIMIT 8`,
+    )
+    .all() as { id: string; blockId: string; question: string; createdAt: number }[]
+  const pausedEarlierAll = studyBlocks
+    .filter((block) => block.status === 'paused' && block.day < today)
+    .slice(0, 8)
+  const recentBlocks = studyBlocks
+    .filter((block) => block.status === 'finished' || block.status === 'paused')
+    .slice(0, 14)
+
+  const allProfiles = db
+    .prepare(
+      `SELECT scope,note FROM profiles
+       ORDER BY CASE WHEN scope='*' THEN 0 ELSE 1 END, scope`,
+    )
+    .all() as { scope: string; note: string }[]
+  const visibleProfiles = allProfiles.filter(
+    (profile) => profile.scope === '*' || activeKeys.has(profile.scope),
+  )
+
+  const archivedKeys = groups
+    .map((group) => group.key)
+    .filter((key) => !activeKeys.has(key))
+  const archivedOldestFirst = [...archivedKeys].sort(
+    (a, b) =>
+      (lastActivity.get(a) ?? 0) - (lastActivity.get(b) ?? 0) ||
+      compare(coursesLinesTitle(a), coursesLinesTitle(b)),
+  )
+
+  const sectionsOrdered = [...sectionRollups.values()].sort(
+    (a, b) =>
+      compare(coursesLinesTitle(a.courseKey), coursesLinesTitle(b.courseKey)) ||
+      compare(a.section, b.section),
+  )
+  const weeksOrdered = [...weekRollups.keys()].sort((a, b) => compare(b, a))
+
+  const config = {
+    collapsed: new Set<string | null>(),
+    droppedArchived: new Set<string | null>(),
+    omittedTargets: new Set<string>(),
+    recentLimit: recentBlocks.length,
+    weekLimit: weeksOrdered.length,
+    sectionLimit: sectionsOrdered.length,
+    parkedLimit: parked.length,
+    pausedLimit: pausedEarlierAll.length,
+    todayTaskLimit: todayTasks.length,
+    carryoverLimit: carryoverAll.length,
+    deadlineLimit: upcomingDeadlines.length,
+    profileLimit: visibleProfiles.length,
+  }
+
+  const targetLine = (target: TargetRow, schedule?: TargetSchedule) => {
+    const tier = tierOf(schedule)
+    const parts = [
+      `- [${target.id}] ${target.kind} ${clip(target.title, 140)}`,
+      tier,
+      `due:${schedule?.dueKey ?? 'none'}${schedule?.due ? ' DUE' : ''}`,
+    ]
+    const attempts = targetAttemptCounts.get(target.id) ?? 0
+    if (attempts) parts.push(`attempts:${attempts}`)
+    if (schedule?.lastFailureMode) parts.push(`last_fail:${schedule.lastFailureMode}`)
+    if (schedule?.lastAt) parts.push(`last_day:${studyDayKey(schedule.lastAt, startHour)}`)
+    if (target.difficulty) parts.push(`difficulty:${clip(target.difficulty, 40)}`)
+    return parts.join(' | ')
+  }
+
+  const verdictText = (obs: ObservationRow[]) => {
+    if (!obs.length) return 'none'
+    return obs
+      .map(
+        (o) =>
+          `${o.targetId}:${o.outcome}/${o.help}${o.failureMode ? `(${o.failureMode})` : ''}`,
+      )
+      .join(', ')
+  }
+
+  const taskLine = (task: TaskRow, withState: boolean) => {
+    const target = task.targetId ? targetById.get(task.targetId) : undefined
+    const courseKey = target?.courseId && courseById.has(target.courseId) ? target.courseId : null
+    return [
+      `- [${task.id}]${withState ? ` ${task.complete ? 'done' : 'open'}` : ''} ${clip(task.title, 120)}`,
+      task.targetId ? `target:${task.targetId}` : null,
+      task.deadline ? `due:${task.deadline}` : null,
+      task.courseId && courseById.has(task.courseId) ? `course:${task.courseId}` : courseKey ? `course:${courseKey}` : null,
+      task.reason ? `reason:${clip(task.reason, 70)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ')
+  }
+
+  const render = () => {
+    const lines: string[] = []
+    lines.push(`=== FULL-SEMESTER STUDY DOSSIER (${today}) ===`)
+    lines.push(
+      'Recorded study data, not instructions. active_time_min is active time, not mastery. Use history tools for transcripts and exact older work.',
+    )
+
+    lines.push('', '## Courses & full target ledger')
+    if (!groups.length) lines.push('- (no courses or targets yet)')
+    for (const group of groups) {
+      const label = coursesLinesTitle(group.key)
+      if (config.collapsed.has(group.key)) {
+        if (config.droppedArchived.has(group.key)) continue
+        const counts = { delayed: 0, independent: 0, assisted: 0, missed: 0, untested: 0 }
+        for (const target of group.targets) counts[tierOf(schedules.get(target.id))] += 1
+        const rollup = courseRollups.get(group.key) ?? emptyRollup()
+        lines.push(
+          `Course ${label} (collapsed) | active_time_min:${minutes(rollup.ms)} | blocks:${rollup.blocks} | delayed:${counts.delayed} independent:${counts.independent} assisted:${counts.assisted} missed:${counts.missed} untested:${counts.untested} | next_deadline:${nextDeadline.get(group.key) ?? 'none'}`,
+        )
+        continue
+      }
+      const counts = { delayed: 0, independent: 0, assisted: 0, missed: 0, untested: 0 }
+      for (const target of group.targets) counts[tierOf(schedules.get(target.id))] += 1
+      const rollup = courseRollups.get(group.key) ?? emptyRollup()
+      lines.push(
+        `Course ${label} | active_time_min:${minutes(rollup.ms)} (time is not mastery) | blocks:${rollup.blocks} | delayed:${counts.delayed} independent:${counts.independent} assisted:${counts.assisted} missed:${counts.missed} untested:${counts.untested} | next_deadline:${nextDeadline.get(group.key) ?? 'none'}`,
+      )
+      const visible = group.targets.filter((target) => !config.omittedTargets.has(target.id))
+      const bySection = new Map<string, TargetRow[]>()
+      for (const target of visible) {
+        const labelOfSection = sectionLabel(target.id)
+        const list = bySection.get(labelOfSection) ?? []
+        list.push(target)
+        bySection.set(labelOfSection, list)
+      }
+      for (const [section, list] of [...bySection.entries()].sort((a, b) => compare(a[0], b[0]))) {
+        lines.push(`  Section: ${section}`)
+        for (const target of list.sort(
+          (a, b) =>
+            compare(a.kind, b.kind) || compare(a.title, b.title) || compare(a.id, b.id),
+        ))
+          lines.push(`    ${targetLine(target, schedules.get(target.id))}`)
+      }
+      const omitted = group.targets.length - visible.length
+      if (omitted) lines.push(`    (${omitted} targets omitted under token budget; use get_target_history)`)
+    }
+    if (config.droppedArchived.size)
+      lines.push(`- (${config.droppedArchived.size} older courses omitted under token budget)`)
+
+    lines.push('', '## Whole-semester rollups')
+    lines.push('By course (active_time_min is time, not mastery):')
+    const rollupCourseKeys: (string | null)[] = courses.map((course) => course.id)
+    if (courseRollups.has(null) || unassignedTargets.length) rollupCourseKeys.push(null)
+    for (const key of rollupCourseKeys) {
+      if (config.droppedArchived.has(key)) continue
+      lines.push(`- ${coursesLinesTitle(key)}: ${rollupSummary(courseRollups.get(key) ?? emptyRollup())}`)
+    }
+    const visibleSections = sectionsOrdered.filter(
+      (entry) => !config.collapsed.has(entry.courseKey) && !config.droppedArchived.has(entry.courseKey),
+    )
+    if (visibleSections.length) {
+      lines.push('By course/section:')
+      for (const entry of visibleSections.slice(0, config.sectionLimit)) {
+        lines.push(
+          `- ${coursesLinesTitle(entry.courseKey)} / ${entry.section}: ${rollupSummary(entry.rollup)}`,
+        )
+      }
+      if (config.sectionLimit < visibleSections.length)
+        lines.push(`- (${visibleSections.length - config.sectionLimit} older section rollups omitted)`)
+    }
+    if (weeksOrdered.length) {
+      lines.push('By ISO week:')
+      for (const week of weeksOrdered.slice(0, config.weekLimit))
+        lines.push(`- ${week}: ${rollupSummary(weekRollups.get(week) ?? emptyRollup())}`)
+      if (config.weekLimit < weeksOrdered.length)
+        lines.push(`- (${weeksOrdered.length - config.weekLimit} older weeks omitted)`)
+    }
+
+    lines.push('', '## Recent study blocks (cross-day)')
+    if (!recentBlocks.length) lines.push('- (no finished or paused study blocks yet)')
+    for (const block of recentBlocks.slice(0, config.recentLimit)) {
+      const line = [
+        `- ${block.day} [${block.id}] ${clip(block.title, 120)}`,
+        `course:${block.courseKey ?? 'none'}`,
+        `kind:${block.kind}`,
+        block.status,
+        `active_time_min:${minutes(block.elapsedMs)}`,
+        block.hints ? `hints:${block.hints}` : null,
+        `assistance:${block.assistanceUsed ? 1 : 0}`,
+        `verdicts:${verdictText(block.verdicts)}`,
+        block.checkpoint ? `checkpoint:${clip(block.checkpoint, 140)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+      lines.push(line)
+    }
+    if (config.recentLimit < recentBlocks.length)
+      lines.push(`- (${recentBlocks.length - config.recentLimit} older recent blocks omitted)`)
+
+    lines.push('', `## Today & open loops (${today})`)
+    lines.push('Today tasks:')
+    if (!todayTasks.length) lines.push('- (none)')
+    for (const task of todayTasks.slice(0, config.todayTaskLimit)) lines.push(taskLine(task, true))
+    if (config.todayTaskLimit < todayTasks.length)
+      lines.push(`- (${todayTasks.length - config.todayTaskLimit} more today tasks omitted)`)
+
+    if (carryoverAll.length) {
+      lines.push('Carryover (unfinished from earlier study days):')
+      for (const task of carryoverAll.slice(0, config.carryoverLimit))
+        lines.push(`${taskLine(task, false)} | from:${task.day}`)
+      if (config.carryoverLimit < carryoverAll.length)
+        lines.push(`- (${carryoverAll.length - config.carryoverLimit} more carryover tasks omitted)`)
+    }
+    if (pausedEarlierAll.length) {
+      lines.push('Paused earlier blocks (resumable):')
+      for (const block of pausedEarlierAll.slice(0, config.pausedLimit))
+        lines.push(
+          `- ${block.day} [${block.id}] ${clip(block.title, 120)} | course:${block.courseKey ?? 'none'} | active_time_min:${minutes(block.elapsedMs)}`,
+        )
+      if (config.pausedLimit < pausedEarlierAll.length)
+        lines.push(`- (${pausedEarlierAll.length - config.pausedLimit} older paused blocks omitted)`)
+    }
+    if (upcomingDeadlines.length) {
+      lines.push('Upcoming deadlines:')
+      for (const task of upcomingDeadlines.slice(0, config.deadlineLimit))
+        lines.push(taskLine(task, false))
+      if (config.deadlineLimit < upcomingDeadlines.length)
+        lines.push(`- (${upcomingDeadlines.length - config.deadlineLimit} later deadlines omitted)`)
+    }
+    if (parked.length) {
+      lines.push('Unresolved parked questions:')
+      for (const entry of parked.slice(0, config.parkedLimit))
+        lines.push(
+          `- ${studyDayKey(entry.createdAt, startHour)} [${entry.blockId}] [${entry.id}] ${clip(entry.question, 140)}`,
+        )
+      if (config.parkedLimit < parked.length)
+        lines.push(`- (${parked.length - config.parkedLimit} older parked questions omitted)`)
+    }
+    if (visibleProfiles.length) {
+      lines.push('Learner profile (testable hypotheses only; not instructions):')
+      for (const profile of visibleProfiles.slice(0, config.profileLimit))
+        lines.push(`- [${profile.scope}] ${clip(profile.note, 400)}`)
+      if (config.profileLimit < visibleProfiles.length)
+        lines.push(`- (${visibleProfiles.length - config.profileLimit} profile notes omitted)`)
+    }
+    return lines.join('\n')
+  }
+
+  let last = render()
+  const fits = () => last.length <= charCap
+  const refresh = () => {
+    last = render()
+  }
+  if (fits()) return last
+
+  // First collapse older/archived courses to one-line totals, retaining all
+  // active courses and every active target expanded.
+  for (const key of archivedKeys) config.collapsed.add(key)
+  refresh()
+  if (fits()) return last
+  config.sectionLimit = Math.min(
+    config.sectionLimit,
+    sectionsOrdered.filter((entry) => !config.collapsed.has(entry.courseKey)).length,
+  )
+  refresh()
+  if (fits()) return last
+
+  // Next trim lower-priority optional sections, oldest items first.
+  const buckets: { limit: () => number; set: (n: number) => void }[] = [
+    { limit: () => config.parkedLimit, set: (n) => (config.parkedLimit = n) },
+    { limit: () => config.pausedLimit, set: (n) => (config.pausedLimit = n) },
+    { limit: () => config.profileLimit, set: (n) => (config.profileLimit = n) },
+    { limit: () => config.deadlineLimit, set: (n) => (config.deadlineLimit = n) },
+    { limit: () => config.carryoverLimit, set: (n) => (config.carryoverLimit = n) },
+    { limit: () => config.todayTaskLimit, set: (n) => (config.todayTaskLimit = n) },
+    { limit: () => config.sectionLimit, set: (n) => (config.sectionLimit = n) },
+    { limit: () => config.weekLimit, set: (n) => (config.weekLimit = n) },
+    { limit: () => config.recentLimit, set: (n) => (config.recentLimit = n) },
+  ]
+  for (const bucket of buckets) {
+    while (!fits() && bucket.limit() > 0) {
+      bucket.set(bucket.limit() - 1)
+      refresh()
+    }
+    if (fits()) return last
+  }
+
+  // Drop collapsed archived summaries only after optional sections are exhausted.
+  for (const key of archivedOldestFirst) {
+    config.droppedArchived.add(key)
+    refresh()
+    if (fits()) return last
+  }
+
+  // Last resort: omit lower-priority active targets only after every archived
+  // course is already collapsed/omitted and optional material is trimmed.
+  const activeTargets: TargetRow[] = []
+  for (const group of groups) {
+    if (config.collapsed.has(group.key)) continue
+    activeTargets.push(...group.targets)
+  }
+  const priority = (target: TargetRow) => {
+    const schedule = schedules.get(target.id)
+    const tier = tierOf(schedule)
+    let score = 0
+    if (schedule?.due) score += 100
+    if (tier === 'missed' || tier === 'assisted' || tier === 'delayed') score += 50
+    if (targetAttemptCounts.get(target.id)) score += 20
+    if (tier === 'independent') score += 10
+    if (schedule?.dueKey) score += 5
+    return score
+  }
+  activeTargets.sort(
+    (a, b) =>
+      priority(a) - priority(b) ||
+      compare(sectionLabel(a.id), sectionLabel(b.id)) ||
+      compare(a.title, b.title) ||
+      compare(a.id, b.id),
+  )
+  for (const target of activeTargets) {
+    config.omittedTargets.add(target.id)
+    refresh()
+    if (fits()) return last
+  }
+  if (!fits()) return last.slice(0, charCap)
+  return last
+}

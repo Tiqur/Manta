@@ -29,7 +29,7 @@ function required(value: unknown, max = 200) {
   return value.trim()
 }
 
-function taskState(db: DatabaseSync, now: number) {
+export function taskState(db: DatabaseSync, now: number) {
     const credited = new Set<string>()
     const schedules = foldSchedules(loadScheduleEvents(db), now, studyDayStartHour(db), credited)
     const completed = new Set(

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { assessmentFor } from './assessment.ts'
+import { buildSemesterDossier, isOrchestratorBlock } from './dossier.ts'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ImageContent } from '@earendil-works/pi-ai'
@@ -285,6 +286,9 @@ export function registerRelay(
       deliveryId: common.deliveryId,
     })
     if (!started) return
+    const dossier = isOrchestratorBlock(db, target.id)
+      ? buildSemesterDossier(db, store.clock(), { contextWindow: chosen.modelObj.contextWindow })
+      : undefined
 
     // Gather up to 6 other edited pages from the SAME notebook (never cross notebooks),
     // bounded by the model's context budget.
@@ -306,6 +310,7 @@ export function registerRelay(
           800 -
           estimate(started.problem) -
           estimate(promptText) -
+          estimate(dossier ?? '') -
           IMAGE_TOKEN_ESTIMATE
         const maxExtra = Math.min(
           MAX_CONTEXT_PAGES,
@@ -329,7 +334,7 @@ export function registerRelay(
 
     const chat = buildContextChat(
       chosen.modelObj,
-      started,
+      { ...started, dossier },
       {
         provider: chosen.provider,
         model: chosen.model,
@@ -361,6 +366,7 @@ export function registerRelay(
           },
           submit.lib
             ? {
+                dossier,
                 searchFiles: submit.lib.searchFiles,
                 assessment: assessment?.tool,
                 readPages: submit.lib.readPages,
@@ -495,8 +501,11 @@ export function registerRelay(
       }
       pages.set(common.pageNum, { fileId, mimeType, updatedAt: now })
     }
+    // A delivery that arrived while a turn was pending stays staged even if
+    // that turn completes during the ACK request. Never auto-submit stale work.
+    const busyAtReceipt = !!db.prepare("SELECT 1 FROM turns WHERE status='pending' LIMIT 1").get()
     await ack(deliveryId)
-    await maybeAutoSubmit(delivery, common, b64, mimeType)
+    if (!busyAtReceipt) await maybeAutoSubmit(delivery, common, b64, mimeType)
   }
   async function claim(): Promise<boolean> {
     const res = await relayFetch(`/claim?${roomParam()}&${receiverParam()}`, { method: 'POST' })

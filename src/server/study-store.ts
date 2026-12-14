@@ -755,6 +755,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     armedImages,
     lastModelForBlock,
     finish,
+    clock,
     db,
     fts,
     historyFts,

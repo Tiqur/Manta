@@ -543,13 +543,14 @@ export function usePersonal(
         .filter(
           (artifact) =>
             artifact.type !== 'study-card' ||
-            !cards.some(
-              (card) =>
-                card.parentId === t.blockId &&
-                card.kind === artifact.kind &&
-                card.afterOrdinal >= (t.ordinal ?? 0) &&
-                card.title === artifact.topic.slice(0, 200),
-            ),
+            (!cards.some((card) => card.blockId === t.blockId) &&
+              !cards.some(
+                (card) =>
+                  card.parentId === t.blockId &&
+                  card.kind === artifact.kind &&
+                  card.afterOrdinal >= (t.ordinal ?? 0) &&
+                  card.title === artifact.topic.slice(0, 200),
+              )),
         )
         .map<Message>((artifact) => ({
           role: 'assistant',

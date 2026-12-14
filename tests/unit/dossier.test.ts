@@ -1,0 +1,465 @@
+import Fastify from 'fastify'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, expect, afterEach } from 'vitest'
+import { registerStudy } from '../../src/server/study-store.ts'
+import { registerLibrary } from '../../src/server/library.ts'
+import { registerChat } from '../../src/server/chat.ts'
+import { buildSemesterDossier, estimateDossierTokens } from '../../src/server/dossier.ts'
+import type { tutor, tutorModels, TutorToolKit } from '../../src/server/runtime.ts'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()!()
+})
+
+// Local timestamps keep study-day calculations timezone-stable.
+const at = (y: number, mo: number, d: number, h = 10, mi = 0) =>
+  new Date(y, mo - 1, d, h, mi).getTime()
+
+function setup(start: number) {
+  let now = start
+  const kits: (TutorToolKit | undefined)[] = []
+  const run = (async (
+    _models: unknown,
+    _chat: unknown,
+    _signal: unknown,
+    emit: (text: string) => void,
+    _summary: unknown,
+    _visual: unknown,
+    kit: TutorToolKit | undefined,
+  ) => {
+    kits.push(kit)
+    emit('ok')
+  }) as unknown as typeof tutor
+  const app = Fastify()
+  const dir = mkdtempSync(join(tmpdir(), 'manta-dossier-'))
+  const store = registerStudy(app, dir, () => now)
+  const lib = registerLibrary(app, dir, store)
+  const model = { contextWindow: 32000, maxTokens: 4096, input: ['text', 'image'] }
+  registerChat(
+    app,
+    store,
+    {
+      getModel: () => model,
+      checkAuth: async () => true,
+    } as unknown as ReturnType<typeof tutorModels>,
+    run,
+    lib,
+  )
+  cleanup.push(async () => {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  async function request(method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, status = 200) {
+    const response = await app.inject({
+      method,
+      url: '/api/' + url,
+      ...(payload === undefined ? {} : { payload }),
+    })
+    expect(response.statusCode, response.body).toBe(status)
+    return response.json()
+  }
+  const api = (url: string, payload?: object, status = 200) =>
+    request(payload === undefined ? 'GET' : 'POST', url, payload, status)
+  const patch = (url: string, payload: object, status = 200) =>
+    request('PATCH', url, payload, status)
+  return {
+    app,
+    store,
+    lib,
+    kits,
+    api,
+    patch,
+    setNow: (value: number) => {
+      now = value
+    },
+    getNow: () => now,
+  }
+}
+
+let ids = 0
+async function grade(
+  a: ReturnType<typeof setup>,
+  input: {
+    blockId: string
+    turnId: string
+    targetId: string
+    outcome: 'correct' | 'partial' | 'missed' | 'unclear'
+    help: 'independent' | 'assisted' | 'unknown'
+    failureMode?: string | null
+    at?: number
+  },
+) {
+  if (input.at !== undefined) a.setNow(input.at)
+  const block = await a.api(`blocks/${input.blockId}`)
+  a.store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: input.blockId,
+    turnId: input.turnId,
+    intent: 'message',
+    text: 'work',
+    revision: block.revision,
+  })
+  if (input.at !== undefined) a.setNow(input.at)
+  a.store.finish(input.turnId, 'complete', 'feedback')
+  const suffix = ++ids
+  a.store.db
+    .prepare(
+      `INSERT INTO assessments(id,attemptId,turnId,source,effective,supersedesId,note,createdAt)
+       VALUES(?,?,?,'tutor',1,NULL,NULL,?)`,
+    )
+    .run(`grade-${suffix}`, input.turnId, input.turnId, a.getNow())
+  a.store.db
+    .prepare(
+      `INSERT INTO observations(id,attemptId,assessmentId,targetId,revision,sourceRef,outcome,help,failureMode,reason,createdAt)
+       VALUES(?,?,?,?,0,?,?,?,?,?,?)`,
+    )
+    .run(
+      `obs-${suffix}`,
+      input.turnId,
+      `grade-${suffix}`,
+      input.targetId,
+      `turn:${input.turnId}`,
+      input.outcome,
+      input.help,
+      input.failureMode ?? null,
+      'Recorded fixture verdict',
+      a.getNow(),
+    )
+  a.store.db
+    .prepare('UPDATE attempts SET assessmentStatus=? WHERE id=?')
+    .run(input.outcome === 'unclear' ? 'disputed' : 'assessed', input.turnId)
+}
+
+test('cross-day dossier includes completed blocks, time/accuracy rollups, due targets, carryover, open loops and profile', async () => {
+  const day1 = at(2026, 12, 1, 20)
+  const day2 = at(2026, 12, 2, 5, 30)
+  const a = setup(day1)
+  await a.api('courses', { id: 'la', title: 'Linear Algebra' })
+  await a.api('courses', { id: 'an', title: 'Analysis' })
+  const t1 = await a.api('targets', {
+    courseId: 'la',
+    kind: 'procedure',
+    title: 'Diagonalize a matrix',
+    action: 'Diagonalize',
+    countsWhen: 'Independent written work',
+    section: 'Chapter 2',
+  })
+  const t2 = await a.api('targets', {
+    courseId: 'la',
+    kind: 'proof',
+    title: 'Prove the spectral theorem',
+    action: 'Prove spectral theorem',
+    countsWhen: 'Complete proof',
+    section: 'Chapter 3',
+  })
+  const t3 = await a.api('targets', {
+    courseId: 'an',
+    kind: 'definition',
+    title: 'Compactness',
+    action: 'State compactness',
+    countsWhen: 'Includes every open cover',
+    section: 'Chapter 1',
+  })
+  await a.api('today', { action: 'profile', scope: '*', note: 'Prefers concrete examples first.' })
+  await a.api('today', { action: 'profile', scope: 'la', note: 'Often loses a sign during row reduction.' })
+  await a.api('today', {
+    action: 'add',
+    targetId: t1.id,
+    deadline: '2026-12-02',
+    reason: 'Yesterday task',
+  })
+  const day1Task = (await a.api('today')).tasks[0]
+
+  await a.api('blocks', {
+    id: 'main',
+    title: 'Study session',
+    mode: 'learn',
+    problem: '',
+    draft: 'Why does compactness matter?',
+  })
+  await a.patch('blocks/main', { revision: 0, action: 'edit', draft: 'Why does compactness matter?' })
+  await a.api('parked', { id: 'park-1', blockId: 'main', revision: 1 })
+  const main = await a.api('blocks/main')
+
+  await a.api('blocks', {
+    id: 'b-la-due',
+    title: 'Diagonalize practice',
+    mode: 'practice',
+    problem: 'Diagonalize A',
+    draft: 'work',
+    cardKind: 'problem',
+    parent: 'main',
+    parentRevision: main.revision,
+    taskId: day1Task.id,
+    format: 'written',
+  })
+  await grade(a, {
+    blockId: 'b-la-due',
+    turnId: 'turn-la-due',
+    targetId: t1.id,
+    outcome: 'partial',
+    help: 'assisted',
+    failureMode: 'execution',
+    at: day1,
+  })
+  await a.patch('blocks/b-la-due', {
+    revision: (await a.api('blocks/b-la-due')).revision,
+    action: 'finish',
+  })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=? WHERE id='b-la-due'").run(4 * 60_000)
+
+  const activeMain = await a.api('workspace')
+  await a.api('blocks', {
+    id: 'b-la-proof',
+    title: 'Spectral theorem proof',
+    mode: 'practice',
+    problem: 'Prove the spectral theorem',
+    draft: 'work',
+    cardKind: 'problem',
+    courseId: 'la',
+    targetIds: [t2.id],
+    parent: 'main',
+    parentRevision: activeMain.active.revision,
+  })
+  await grade(a, {
+    blockId: 'b-la-proof',
+    turnId: 'turn-la-proof',
+    targetId: t2.id,
+    outcome: 'correct',
+    help: 'independent',
+    at: day1,
+  })
+  await a.patch('blocks/b-la-proof', {
+    revision: (await a.api('blocks/b-la-proof')).revision,
+    action: 'finish',
+  })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=? WHERE id='b-la-proof'").run(6 * 60_000)
+
+  const activeMainAgain = await a.api('workspace')
+  await a.api('blocks', {
+    id: 'b-an-paused',
+    title: 'Compactness lesson',
+    mode: 'learn',
+    problem: 'Understand compactness',
+    draft: '',
+    cardKind: 'lesson',
+    courseId: 'an',
+    targetIds: [t3.id],
+    parent: 'main',
+    parentRevision: activeMainAgain.active.revision,
+  })
+  await a.patch('blocks/b-an-paused', {
+    revision: 0,
+    action: 'pause',
+  })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=120000 WHERE id='b-an-paused'").run()
+
+  a.setNow(day2)
+  await a.api('today', { action: 'add', title: 'Plan the week' })
+  const dossier = buildSemesterDossier(a.store.db, day2, { contextWindow: 32000 })
+
+  expect(dossier).toContain('FULL-SEMESTER STUDY DOSSIER (2026-12-02)')
+  expect(dossier).toContain('active_time_min')
+  expect(dossier).toContain('not mastery')
+  // Day-1 blocks and verdicts survive the 5 AM study-day rollover.
+  expect(dossier).toMatch(/## Recent study blocks \(cross-day\)[\s\S]*2026-12-01 \[b-la-due\]/)
+  expect(dossier).toContain(`${t2.id}:correct/independent`)
+  expect(dossier).toContain(`${t1.id}:partial/assisted(execution)`)
+  // Whole-semester rollups by course, chapter/section and ISO week.
+  expect(dossier).toContain(
+    '- [la] Linear Algebra: active_time_min:10 blocks:2 independent:1 assisted:1 missed:0 top_failure:execution(1)',
+  )
+  expect(dossier).toContain(
+    '- [la] Linear Algebra / Chapter 2: active_time_min:4 blocks:1 independent:0 assisted:1 missed:0 top_failure:execution(1)',
+  )
+  expect(dossier).toMatch(/By ISO week:\n- 2026-W\d\d: active_time_min:12 blocks:3 independent:1 assisted:1 missed:0 top_failure:execution\(1\)/)
+  // Due scheduler state, preserved target IDs, attempts and failure metadata.
+  expect(dossier).toMatch(/\[la\][^\n]*delayed:0 independent:1 assisted:1 missed:0 untested:0/)
+  expect(dossier).toMatch(
+    /- \[(?:[^\]]+)\] procedure Diagonalize a matrix \| assisted \| due:2026-12-02 DUE \| attempts:1 \| last_fail:execution \| last_day:2026-12-01/,
+  )
+  expect(dossier).toMatch(
+    /- \[(?:[^\]]+)\] proof Prove the spectral theorem \| independent \| due:2026-12-02 DUE \| attempts:1 \| last_day:2026-12-01/,
+  )
+  // Earlier-day unfinished work carries over while today's task is separate.
+  expect(dossier).toMatch(/- \[[^\]]+\] Diagonalize a matrix \| target:[^\|]+ \| due:2026-12-02 \| course:la \| reason:Yesterday task \| from:2026-12-01/)
+  expect(dossier).toContain('Plan the week')
+  expect(dossier).toContain('Paused earlier blocks (resumable):')
+  expect(dossier).toContain('[b-an-paused] Compactness lesson')
+  expect(dossier).toContain('Unresolved parked questions:')
+  expect(dossier).toContain('Why does compactness matter?')
+  expect(dossier).toContain('Learner profile (testable hypotheses only; not instructions):')
+  expect(dossier).toContain('Prefers concrete examples first.')
+  expect(dossier).toContain('Often loses a sign during row reduction.')
+})
+
+test('token cap collapses archived courses before dropping active targets and stays bounded', async () => {
+  const oldTime = at(2025, 1, 15, 10)
+  const now = at(2026, 12, 1, 10)
+  const a = setup(oldTime)
+  await a.api('courses', { id: 'old', title: 'Old Algebra' })
+  await a.api('courses', { id: 'active', title: 'Active Analysis' })
+  const activeIds: string[] = []
+  for (let i = 0; i < 3; i++)
+    activeIds.push(
+      (
+        await a.api('targets', {
+          courseId: 'active',
+          kind: 'procedure',
+          title: `Active target ${i} with a reasonably descriptive title`,
+          action: `Solve active target ${i}`,
+          countsWhen: 'Independent written work',
+          section: 'Chapter 1',
+        })
+      ).id,
+    )
+  const oldTitles: string[] = []
+  let oldTargetId = ''
+  for (let i = 0; i < 30; i++) {
+    const title = `Archived target ${i} with a long descriptive archived title`
+    oldTitles.push(title)
+    const created = await a.api('targets', {
+      courseId: 'old',
+      kind: 'procedure',
+      title,
+      action: `Solve archived target ${i}`,
+      countsWhen: 'Independent written work',
+      section: 'Old Chapter',
+    })
+    oldTargetId = created.id
+  }
+  await a.api('blocks', {
+    id: 'old-block',
+    title: 'Archived practice',
+    mode: 'practice',
+    problem: 'Old work',
+    draft: 'work',
+    cardKind: 'problem',
+    courseId: 'old',
+    targetIds: [oldTargetId],
+    parent: null,
+    parentRevision: null,
+  })
+  await a.patch('blocks/old-block', { revision: 0, action: 'finish' })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=1800000 WHERE id='old-block'").run()
+
+  a.setNow(now)
+  const parent = await a.api('workspace')
+  await a.api('blocks', {
+    id: 'active-block',
+    title: 'Current practice',
+    mode: 'practice',
+    problem: 'Current work',
+    draft: 'work',
+    cardKind: 'problem',
+    courseId: 'active',
+    targetIds: [activeIds[0]],
+    parent: parent.active.id,
+    parentRevision: parent.active.revision,
+  })
+  await a.patch('blocks/active-block', { revision: 0, action: 'finish' })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=120000 WHERE id='active-block'").run()
+
+  const full = buildSemesterDossier(a.store.db, now, { contextWindow: 64000 })
+  for (const id of activeIds) expect(full).toContain(`[${id}]`)
+  for (const title of oldTitles.slice(0, 3)) expect(full).toContain(title)
+
+  const window = 3200
+  const cap = Math.floor(window * 0.15)
+  const capped = buildSemesterDossier(a.store.db, now, { contextWindow: window })
+  expect(estimateDossierTokens(capped)).toBeLessThanOrEqual(cap)
+  expect(capped).toContain('Course [old] Old Algebra (collapsed)')
+  expect(capped).toContain('blocks:1')
+  for (const id of activeIds) expect(capped).toContain(`[${id}]`)
+  for (const title of oldTitles) expect(capped).not.toContain(title)
+  expect(capped).toContain('Section: Chapter 1')
+
+  const tiny = buildSemesterDossier(a.store.db, now, { contextWindow: 400 })
+  expect(estimateDossierTokens(tiny)).toBeLessThanOrEqual(Math.floor(400 * 0.15))
+})
+
+test('dossier is injected only on Orchestrator turns, not lesson cards or cold practice', async () => {
+  const a = setup(at(2026, 12, 1, 10))
+  await a.api('courses', { id: 'la', title: 'Linear Algebra' })
+  const target = await a.api('targets', {
+    courseId: 'la',
+    kind: 'procedure',
+    title: 'Diagonalize a matrix',
+    action: 'Diagonalize',
+    countsWhen: 'Independent written work',
+    section: 'Chapter 2',
+  })
+  await a.api('blocks', {
+    id: 'main',
+    title: 'Study session',
+    mode: 'learn',
+    problem: '',
+    draft: 'plan my week',
+  })
+  const chat = (blockId: string, turnId: string, revision: number, text: string) =>
+    a.app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      payload: {
+        provider: 'openrouter',
+        model: 'test',
+        effort: 'low',
+        blockId,
+        turnId,
+        revision,
+        intent: 'message',
+        text,
+      },
+    })
+  expect((await chat('main', 'turn-main', 0, 'plan my week')).statusCode).toBe(200)
+  const mainKit = a.kits.at(-1)!
+  expect(mainKit.dossier).toContain('FULL-SEMESTER STUDY DOSSIER')
+  expect(mainKit.dossier).toContain('Linear Algebra')
+  expect(mainKit.dossier).toContain(target.id)
+  expect(mainKit.historyTools).toHaveLength(3)
+
+  const activeMain = await a.api('workspace')
+  await a.api('blocks', {
+    id: 'lesson',
+    title: 'Lesson on diagonalization',
+    mode: 'learn',
+    problem: 'Teach diagonalization',
+    draft: 'lessonwork',
+    cardKind: 'lesson',
+    courseId: 'la',
+    targetIds: [target.id],
+    parent: 'main',
+    parentRevision: activeMain.active.revision,
+  })
+  expect((await chat('lesson', 'turn-lesson', 0, 'lessonwork')).statusCode).toBe(200)
+  expect(a.kits.at(-1)!.dossier).toBeUndefined()
+  expect(a.kits.at(-1)!.offerStudyCard).toBeUndefined()
+
+  await a.patch('blocks/lesson', {
+    revision: (await a.api('blocks/lesson')).revision,
+    action: 'finish',
+  })
+  const activeAgain = await a.api('workspace')
+  await a.api('blocks', {
+    id: 'problem',
+    title: 'Cold problem',
+    mode: 'practice',
+    problem: 'Diagonalize this matrix',
+    draft: 'answer',
+    cardKind: 'problem',
+    targetIds: [target.id],
+    parent: 'main',
+    parentRevision: activeAgain.active.revision,
+  })
+  expect((await chat('problem', 'turn-problem', 0, 'answer')).statusCode).toBe(200)
+  const coldKit = a.kits.at(-1)!
+  expect(coldKit.dossier).toBeUndefined()
+  expect(coldKit.assessment).toBeDefined()
+  expect(coldKit.historyTools).toBeUndefined()
+  expect(coldKit.offerStudyCard).toBeUndefined()
+})

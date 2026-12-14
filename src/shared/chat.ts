@@ -1,4 +1,5 @@
 export const providers = ['openai-codex', 'openrouter'] as const
+export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 export type Provider = (typeof providers)[number]
 export type Effort = 'low' | 'medium' | 'high'
 export type Choice = { provider: Provider; model: string; effort: Effort }

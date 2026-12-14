@@ -6,6 +6,7 @@ import { test, expect } from 'vitest'
 import { credentialStore } from '../../src/server/storage.ts'
 import { tutor, tutorModels } from '../../src/server/runtime.ts'
 import { isChat } from '../../src/shared/chat.ts'
+import { defaultModel } from '../../src/client/api.ts'
 
 test('credential updates serialize, persist, and never enumerate secrets', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'manta-test-'))
@@ -22,6 +23,14 @@ test('credential updates serialize, persist, and never enumerate secrets', async
   const models = tutorModels(reopened)
   expect((await models.getAuth('openrouter'))?.auth.apiKey).toBe('rotated')
   expect(models.getModels('openai-codex').length).toBeGreaterThan(0)
+  const latest = models.getModel('openrouter', 'deepseek/deepseek-v4.1-flash-1214')
+  expect(latest).toMatchObject({
+    id: 'deepseek/deepseek-v4.1-flash-1214',
+    input: ['text', 'image'],
+    contextWindow: 1048576,
+    maxTokens: 393216,
+  })
+  expect(models.getModels('openrouter').filter((m) => m.id === latest?.id)).toHaveLength(1)
   await reopened.delete('openrouter')
   expect(await store.read('openrouter')).toBeUndefined()
 })
@@ -125,4 +134,15 @@ test('tutor attaches image content parts only to the single prompted turn', asyn
   // Earlier user turn remains text-only.
   const firstUser = msgs.find((m) => m.role === 'user')!
   expect(firstUser.content).toBe('prior question')
+})
+
+
+test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {
+  expect(
+    defaultModel('openrouter', ['other/model', 'deepseek/deepseek-v4.1-flash-1214']),
+  ).toBe('deepseek/deepseek-v4.1-flash-1214')
+  expect(defaultModel('openrouter', ['other/model'])).toBe('other/model')
+  expect(defaultModel('openai-codex', ['deepseek/deepseek-v4.1-flash-1214'])).toBe(
+    'deepseek/deepseek-v4.1-flash-1214',
+  )
 })

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
 import { makeHistoryTools } from './history.ts'
 import { learnerNote } from './today.ts'
+import { buildSemesterDossier, isOrchestratorBlock } from './dossier.ts'
 import {
   isSubmission,
   isChat,
@@ -24,7 +25,14 @@ export const IMAGE_TOKEN_ESTIMATE = 1000
 
 export function buildContextChat(
   model: { contextWindow?: number; maxTokens?: number },
-  start: { topic: string; problem: string; history: Record<string, unknown>[]; recentStudy?: unknown[]; finishedStudy?: unknown },
+  start: {
+    topic: string
+    problem: string
+    history: Record<string, unknown>[]
+    recentStudy?: unknown[]
+    finishedStudy?: unknown
+    dossier?: string
+  },
   submission: { provider: Provider; model: string; effort: Effort; text: string },
   imageCount = 0,
 ): Chat {
@@ -43,6 +51,7 @@ export function buildContextChat(
       800 -
       estimate(start.problem) -
       estimate(recap) -
+      estimate(start.dossier ?? '') -
       estimate(submission.text) -
       imageTokens,
     imageCount > 0 ? 0 : 400,
@@ -125,9 +134,14 @@ export function registerChat(
       (model as { input: string[] }).input.includes('image')
     const armed = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : null
     const images = armed?.images ?? []
+    const contextWindow = (model as { contextWindow?: number }).contextWindow
+    const now = store.clock()
+    const dossier = isOrchestratorBlock(store.db, s.blockId)
+      ? buildSemesterDossier(store.db, now, { contextWindow })
+      : undefined
     const chat = buildContextChat(
       model as { contextWindow?: number; maxTokens?: number },
-      start,
+      { ...start, dossier },
       s,
       images.length,
     )
@@ -138,6 +152,7 @@ export function registerChat(
       images.length ? images : undefined,
       armed?.fileIds.length ? armed.fileIds : undefined,
       images.length ? true : undefined,
+      dossier,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -165,6 +180,7 @@ export function registerChat(
     images?: Parameters<typeof run>[7],
     notebookPageIds?: string[],
     notebookImages?: boolean,
+    dossier?: string,
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -225,13 +241,17 @@ export function registerChat(
           : undefined,
         id && lib
           ? {
+              dossier,
               searchFiles: lib.searchFiles,
               assessment: assessment?.tool,
               readPages: lib.readPages,
               // Scratch/demo never receive a tool kit.
               historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
               // Offers stay available across a block's life, but never during a cold attempt.
-              offerStudyCard: accepted && !coldStart() ? offer => cardLinks(store.db, offer) : undefined,
+              offerStudyCard:
+                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                  ? (offer) => cardLinks(store.db, offer)
+                  : undefined,
               allowGeneratedUi: !!accepted && !coldStart(),
               onVisualPending: (pending) => {
                 if (pending === visualPending) return
@@ -245,7 +265,7 @@ export function registerChat(
                 store.db
                   .prepare("SELECT 1 FROM blocks WHERE id=? AND mode='learn'")
                   .get(accepted.blockId)
-                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, Date.now())
+                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
                 if (artifacts.length < 8) {

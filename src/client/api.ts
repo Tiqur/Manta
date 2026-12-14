@@ -1,7 +1,8 @@
+import { DEFAULT_OPENROUTER_MODEL } from '../shared/chat.ts'
 import type { Chat, Catalog, ContextSnapshot, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
 
 export function defaultModel(provider: Provider, models: string[]) {
-  const preferred = 'deepseek/deepseek-v4.1-flash'
+  const preferred = DEFAULT_OPENROUTER_MODEL
   return provider === 'openrouter' && models.includes(preferred) ? preferred : (models[0] ?? '')
 }
 

@@ -40,6 +40,7 @@ import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Co
 import { Notebook } from './Notebook.tsx'
 import { lessons, general } from './lessons.ts'
 import { api, defaultModel, stream, type Status } from './api.ts'
+import { DEFAULT_OPENROUTER_MODEL } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import type { Message, Choice } from '../shared/chat.ts'
 
@@ -620,7 +621,13 @@ function App() {
       setStatus(data)
       choose((c) => {
         const options = data.catalog[c.provider].models
-        return options.includes(c.model) ? c : { ...c, model: defaultModel(c.provider, options) }
+        const preferred = defaultModel(c.provider, options)
+        const legacyDefault =
+          c.provider === 'openrouter' && c.model === 'deepseek/deepseek-v4.1-flash'
+        return options.includes(c.model) &&
+          !(legacyDefault && preferred === DEFAULT_OPENROUTER_MODEL)
+          ? c
+          : { ...c, model: preferred }
       })
     } catch {
       fail('Could not reach the local server.')

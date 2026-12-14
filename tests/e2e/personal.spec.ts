@@ -53,6 +53,8 @@ async function setup(holdVisual?: Promise<void>) {
         return
       }
       if (last.startsWith('Begin the lesson on this block')) {
+        if (toolKit?.offerStudyCard) throw Error('Study card offers must not be enabled inside a card')
+        toolKit?.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Nested offer should stay hidden' })
         emit('Lesson opener: try an open cover of a closed interval.')
         return
       }
@@ -620,6 +622,7 @@ test('lesson and problem study cards return to the main draft and reopen after r
     await composer.fill('Why do we need an open cover?')
     await composer.press('Enter')
     await expect(page.locator('.activeStudyCard')).toContainText('saved answer')
+    await expect(page.locator('.activeStudyCard .studyCard')).toHaveCount(0)
     await composer.fill('lesson draft')
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     const lesson = page.getByRole('article', { name: 'lesson: Compactness' })
