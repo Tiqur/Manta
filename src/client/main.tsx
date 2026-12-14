@@ -1133,6 +1133,9 @@ function App() {
                               : personal.activeCard.kind === 'lesson'
                                 ? 'Lesson'
                                 : 'Problem'}
+                            <span className="stickyStudyTask" title={personal.active?.problem}>
+                              {personal.active?.problem}
+                            </span>
                           </div>
                         ) : (
                           <div className="chatRole orchestratorRole">Orchestrator</div>
@@ -1399,15 +1402,28 @@ function App() {
               <div className="column">
                 <div className="row between bar">
                   <span>
-                    {!demo && !personal.viewing && (
-                      <strong
-                        className={
-                          personal.inCard ? 'studyComposerRole' : 'orchestratorComposerRole'
-                        }
-                      >
-                        {personal.inCard ? 'Study block' : 'Orchestrator'} ·{' '}
-                      </strong>
-                    )}
+                    {!demo &&
+                      !personal.viewing &&
+                      (personal.inCard ? (
+                        <button
+                          type="button"
+                          className="studyComposerRole jumpToStudy"
+                          onClick={() =>
+                            timeline.current
+                              ?.querySelector('.activeStudyCard')
+                              ?.scrollIntoView({
+                                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                                  ? 'instant'
+                                  : 'smooth',
+                                block: 'start',
+                              })
+                          }
+                        >
+                          Study block ↑
+                        </button>
+                      ) : (
+                        <strong className="orchestratorComposerRole">Orchestrator · </strong>
+                      ))}
                     {demo
                       ? l === general
                         ? 'Today'

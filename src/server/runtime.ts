@@ -85,6 +85,7 @@ export async function tutor(
       thinkingLevel: model.reasoning ? chat.effort : 'off',
       systemPrompt:
         instructions +
+        '\nFor worked math, put key equations and matrices in centered display blocks using $$ on their own lines. Prefer short section headings and separate explanatory paragraphs; keep inline math short.' +
         (toolKit?.offerStudyCard
           ? '\nIf the learner explicitly asks to start a lesson or problem, call offer_study_card. It creates a button; the learner clicks it to start. Do not claim you already switched blocks. For a cold problem put only the question in the card, never an answer.'
           : '') +

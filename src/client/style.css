@@ -268,13 +268,23 @@ strong {
   font-weight: 600;
 }
 .prose {
-  font: 400 17px/1.55 var(--reading);
-  overflow-wrap: anywhere;
+  font: 400 17px/1.65 var(--reading);
+  overflow-wrap: break-word;
   margin-block: 12px;
 }
-.prose p + p,
-.prose pre {
-  margin-top: 12px;
+.prose > * + * {
+  margin-top: 0.85em;
+}
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.12em;
+  line-height: 1.35;
+  font-weight: 650;
+}
+.prose > * + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 1.55em;
+}
+.prose li + li {
+  margin-top: 0.45em;
 }
 .prose ul,
 .prose ol {
@@ -293,9 +303,15 @@ strong {
 }
 .prose .katex {
   font-size: 1em;
+  overflow-wrap: normal;
+}
+.prose .katex:not(.katex-display .katex) > .katex-html {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
 }
 .prose .katex-display {
-  margin: 0.75em 0;
+  margin: 1.25em 0;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 3px 0;
@@ -872,6 +888,21 @@ h3 {
   margin-top: -10px;
   margin-bottom: 8px;
   box-shadow: 0 6px 8px -5px var(--main);
+}
+.stickyStudyTask {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--text);
+  font: 500 15px/1.4 var(--reading);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.jumpToStudy {
+  padding: 0;
+  margin-inline-end: 0.65em;
 }
 .studyRole,
 .studyComposerRole {
