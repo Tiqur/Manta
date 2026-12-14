@@ -668,6 +668,9 @@ test('attached notebook pages ride one typed send with page ids; marks persist; 
   expect((seen[0].images as { mimeType: string }[])[0].mimeType).toBe('image/png')
   const ws = await a.workspace()
   const turn = ws.turns.find((t: { id: string }) => t.id === 'armed-1')
+  expect(turn.attachments).toEqual([
+    { fileId: 'pagefile1', bbox: null, noteName: 'Algebra.note', pageNum: 3 },
+  ])
   expect(turn.artifacts).toEqual([
     {
       type: 'marks',

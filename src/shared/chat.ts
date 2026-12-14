@@ -10,12 +10,19 @@ export type Catalog = Record<
   Provider,
   { connected: boolean; models: string[]; environment: boolean }
 >
+export type TurnAttachment = {
+  fileId: string
+  bbox?: string | null
+  noteName?: string | null
+  pageNum?: number | null
+}
 export type Message = {
   usage?: TurnUsage
   retryText?: string
   feedback?: Feedback[]
   role: 'user' | 'assistant'
   text: string
+  attachments?: TurnAttachment[]
   summary?: string
   visual?: VisualSpec
   visualPending?: true
@@ -430,6 +437,7 @@ export type Turn = {
   status: 'pending' | 'complete' | 'stopped' | 'interrupted'
   visuals?: VisualSpec[]
   artifacts?: ToolArtifact[]
+  attachments?: TurnAttachment[]
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission

@@ -9,6 +9,7 @@ import type {
   StudyQueueItem,
   Submission,
   Turn,
+  TurnAttachment,
 } from '../shared/chat.ts'
 import { lessonOpening, legacyOpening } from '../shared/chat.ts'
 
@@ -444,6 +445,7 @@ export function usePersonal(
     followupCard?: string,
     openLesson?: true,
     withoutPages = false,
+    previewAttachments?: TurnAttachment[],
   ) {
     const automatic = followupCard || openLesson
     const turnId = crypto.randomUUID(),
@@ -505,7 +507,17 @@ export function usePersonal(
           }
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
           show([
-            ...(automatic ? [] : [{ role: 'user' as const, text }]),
+            ...(automatic
+              ? []
+              : [
+                  {
+                    role: 'user' as const,
+                    text,
+                    ...(previewAttachments?.length
+                      ? { attachments: previewAttachments }
+                      : {}),
+                  },
+                ]),
             { role: 'assistant', text: '' },
           ])
           const cancel = async () => {
@@ -562,7 +574,15 @@ export function usePersonal(
   const [context, setContext] = useState<{ blockId: string; snapshot: ContextSnapshot }>()
   const toMessages = (turns: Turn[]): Message[] =>
     turns.flatMap<Message>((t) => [
-      ...([recapPrompt, lessonOpening, legacyOpening].includes(t.userText) ? [] : [{ role: 'user' as const, text: t.userText }]),
+      ...([recapPrompt, lessonOpening, legacyOpening].includes(t.userText)
+        ? []
+        : [
+            {
+              role: 'user' as const,
+              text: t.userText,
+              ...(t.attachments?.length ? { attachments: t.attachments } : {}),
+            },
+          ]),
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),

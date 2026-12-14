@@ -98,12 +98,10 @@ export function StudyBriefView({
   brief,
   meta,
   onOpenCitation,
-  onOpenWork,
 }: {
   brief: StudyBrief
   meta?: { hints?: number; completed?: number; unfinished?: number }
   onOpenCitation?: (fileId: string, page: number) => void
-  onOpenWork?: (blockId: string) => void
 }) {
   return (
     <div className="studyBrief">
@@ -144,7 +142,7 @@ export function StudyBriefView({
           {brief.problems.map((problem) => (
             <li key={problem.blockId}>
               <div className="briefProblemHeader">
-                <strong>{problem.title}</strong>
+                <Prose text={problem.title} className="briefProblemTitle" />
                 <small>
                   {problem.role} · {problem.status === 'finished' ? 'Finished' : problem.status}
                 </small>
@@ -159,11 +157,6 @@ export function StudyBriefView({
                       ? 'Evidence recorded'
                       : 'No recorded evidence (unknown)'}
                 </span>
-                {onOpenWork && (
-                  <button type="button" onClick={() => onOpenWork(problem.blockId)}>
-                    Open original
-                  </button>
-                )}
               </div>
               {problem.targets.some((t) => t.source) && (
                 <div className="briefTargets">
@@ -323,7 +316,6 @@ export function AssignmentTracker({
                       <StudyBriefView
                         brief={openCard.brief}
                         onOpenCitation={onOpenCitation}
-                        onOpenWork={onOpenWork}
                       />
                     ) : (
                       <small>No recorded brief.</small>

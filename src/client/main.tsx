@@ -45,10 +45,12 @@ import {
   type Choice,
   type Message,
   type ModelRole,
+  type PageMark,
   type RoleOverrides,
   type StudyQueueItem,
   type TaskOffer,
   type ProfileOffer,
+  type TurnAttachment,
 } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
@@ -377,6 +379,14 @@ type StagedReceipt = {
   createdAt: number
 }
 type Bbox = { left: number; top: number; right: number; bottom: number }
+function parseBbox(raw?: string | null): Bbox | null {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as Bbox
+  } catch {
+    return null
+  }
+}
 function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const dark = useDarkPages()
@@ -420,6 +430,135 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
         borderRadius: 4,
       }}
     />
+  )
+}
+function PageAnnotationPopover({
+  fileId,
+  title,
+  marks,
+  pending,
+  onOpen,
+  onClose,
+}: {
+  fileId: string
+  title: string
+  marks?: PageMark[]
+  pending?: boolean
+  onOpen: () => void
+  onClose: () => void
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const dark = useDarkPages()
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [active, setActive] = useState(-1)
+  const hasMarks = !!marks?.length
+  useEffect(() => {
+    if (pending && !hasMarks) return
+    let cancelled = false
+    let revoke = ''
+    setState('loading')
+    void (async () => {
+      try {
+        const res = await fetch(`/api/files/${fileId}/original`, {
+          headers: { 'x-manta': '1' },
+        })
+        if (!res.ok) throw Error()
+        revoke = URL.createObjectURL(await res.blob())
+        const img = new Image()
+        img.src = revoke
+        await img.decode()
+        if (cancelled) return
+        const c = canvas.current
+        if (!c) return
+        c.width = img.naturalWidth
+        c.height = img.naturalHeight
+        c.getContext('2d')?.drawImage(img, 0, 0)
+        if (dark) tintDarkCanvas(c)
+        setState('ready')
+      } catch {
+        if (!cancelled) setState('error')
+      }
+    })()
+    return () => {
+      cancelled = true
+      if (revoke) URL.revokeObjectURL(revoke)
+    }
+  }, [fileId, dark, pending, hasMarks])
+  return (
+    <aside className="pagePopover" aria-label="Page annotations">
+      <header className="pagePopoverHeader">
+        <span className="pagePopoverTitle">{title}</span>
+        <button
+          type="button"
+          className="pagePopoverClose"
+          aria-label="Close page annotations"
+          onClick={onClose}
+        >
+          <X />
+        </button>
+      </header>
+      {pending && !marks?.length ? (
+        <div className="pagePopoverSkeleton" role="status" aria-label="Waiting for page annotations">
+          <div className="pagePopoverSkeletonFrame" />
+          <div className="pagePopoverSkeletonBar" />
+          <div className="pagePopoverSkeletonBar short" />
+        </div>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="pagePopoverPreview"
+            onClick={onOpen}
+            aria-label={`Open ${title}`}
+            title="Open full page"
+          >
+            {state === 'loading' && (
+              <div className="pagePopoverSkeletonFrame" role="status" aria-label="Loading page" />
+            )}
+            {state === 'error' && <small>Page preview unavailable.</small>}
+            <span className="pagePopoverImage" hidden={state !== 'ready'}>
+              <canvas ref={canvas} className="pagePopoverCanvas" aria-hidden />
+              {state === 'ready' &&
+                marks?.map((m, i) => {
+                  const [l, t, r, b] = m.box
+                  return (
+                    <span
+                      key={i}
+                      className={`pagePopoverMark ${m.kind}${active === i ? ' active' : ''}`}
+                      title={m.text}
+                      style={{
+                        left: `${l * 100}%`,
+                        top: `${t * 100}%`,
+                        width: `${(r - l) * 100}%`,
+                        height: `${(b - t) * 100}%`,
+                      }}
+                    >
+                      <b>{i + 1}</b>
+                    </span>
+                  )
+                })}
+            </span>
+          </button>
+          {!!marks?.length && (
+            <ul className="pagePopoverMarks" aria-label="Annotations list">
+              {marks.map((m, i) => (
+                <li
+                  key={`${i}-${m.text}`}
+                  className={active === i ? 'active' : undefined}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseLeave={() => setActive(-1)}
+                >
+                  <b className={`pageMarkKind ${m.kind}`} title={m.kind}>
+                    {i + 1}
+                  </b>
+                  <span>{m.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </aside>
   )
 }
 function Turns({
@@ -471,6 +610,24 @@ function Turns({
           </form>
         ) : (
           <>
+            {!!m.attachments?.length && (
+              <div className="userAttachments" aria-label="Pages sent with this message">
+                {m.attachments.map((a) => (
+                  <button
+                    key={a.fileId}
+                    type="button"
+                    className="userAttachment"
+                    title={`${a.noteName ?? 'Notebook'}${a.pageNum ? ` · p.${a.pageNum}` : ''}`}
+                    aria-label={`Open attached page ${a.noteName ?? 'Notebook'}${a.pageNum ? ` · p.${a.pageNum}` : ''}`}
+                    onClick={() => onOpenNotebook?.(a.fileId)}
+                  >
+                    <span className="receiptThumbBox">
+                      <ReceiptThumb fileId={a.fileId} bbox={parseBbox(a.bbox)} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="user">{m.text}</div>
             <div className="turnActions userTurnActions">
               <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
@@ -639,6 +796,7 @@ function App() {
   const [finishedPart, setFinishedPart] = useState<string>()
   const [orchestratorPeek, setOrchestratorPeek] = useState(false)
   const [error, fail] = useState('')
+  const [dismissedPagePreview, setDismissedPagePreview] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const activeReceiptCount = personal.active
     ? stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id).length
@@ -1067,6 +1225,17 @@ function App() {
       wait(true)
       pinned.current = true
       try {
+        const previewAttachments: TurnAttachment[] =
+          intent === 'message' && !withoutPages && includePagesRef.current && personal.active
+            ? stagedReceipts
+                .filter((r) => r.targetBlockId === personal.active!.id && r.fileId)
+                .map((r) => ({
+                  fileId: r.fileId!,
+                  bbox: r.bbox,
+                  noteName: r.noteName,
+                  pageNum: r.pageNum,
+                }))
+            : []
         await personal.submit(
           resolvedChoice(role),
           input,
@@ -1076,6 +1245,7 @@ function App() {
           undefined,
           undefined,
           withoutPages,
+          previewAttachments.length ? previewAttachments : undefined,
         )
         if (intent === 'message') setTarget('')
         loadReceipts()
@@ -1289,6 +1459,54 @@ function App() {
       </form>
     )
   }
+  const messageRows = personal.messages
+  let lastSentPageIndex = -1
+  for (let i = messageRows.length - 1; i >= 0; i--) {
+    if (messageRows[i].role === 'user' && messageRows[i].attachments?.length) {
+      lastSentPageIndex = i
+      break
+    }
+  }
+  const lastSentPage = lastSentPageIndex >= 0 ? messageRows[lastSentPageIndex] : undefined
+  const lastSentAttachment = lastSentPage?.attachments?.[0]
+  let latestAnnotation: { pageId: string; marks: PageMark[] } | undefined
+  for (let i = messageRows.length - 1; i > lastSentPageIndex; i--) {
+    const artifact = messageRows[i].artifact
+    if (artifact?.type === 'marks') {
+      latestAnnotation = { pageId: artifact.pageId, marks: artifact.marks }
+      break
+    }
+  }
+  const annotationKey = latestAnnotation
+    ? `${latestAnnotation.pageId}:${latestAnnotation.marks
+        .map((m) => `${m.kind}:${m.box.join(',')}:${m.text}`)
+        .join('|')}`
+    : ''
+  const pagePreviewKey = latestAnnotation
+    ? annotationKey
+    : lastSentAttachment
+      ? `pending:${lastSentAttachment.fileId}:${lastSentPageIndex}`
+      : ''
+  const waitingForPage = !demo && busy && !!lastSentAttachment && !latestAnnotation
+  const pagePreviewFileId = latestAnnotation?.pageId ?? lastSentAttachment?.fileId
+  const pagePreviewReceipt = pagePreviewFileId
+    ? allReceipts.find((r) => r.fileId === pagePreviewFileId)
+    : undefined
+  const pagePreviewTitle = (() => {
+    const noteName =
+      pagePreviewReceipt?.noteName ?? lastSentAttachment?.noteName ?? 'Notebook'
+    const pageNum = pagePreviewReceipt?.pageNum ?? lastSentAttachment?.pageNum
+    return pageNum !== null && pageNum !== undefined ? `${noteName} · p.${pageNum}` : noteName
+  })()
+  const showPagePreview =
+    !demo &&
+    !!pagePreviewFileId &&
+    (waitingForPage || (!!latestAnnotation && dismissedPagePreview !== pagePreviewKey)) &&
+    dismissedPagePreview !== pagePreviewKey &&
+    !panel &&
+    !scratch &&
+    !mobile &&
+    !notebookFileId
   return (
     <div className="shell">
       {mobile && <div className="shade navShade" onClick={() => setMobile(false)} />}
@@ -1761,7 +1979,6 @@ function App() {
                                                   unfinished: openCard.unfinished,
                                                 }}
                                                 onOpenCitation={openViewer}
-                                                onOpenWork={(id) => void personal.viewBlock(id)}
                                               />
                                             ) : (
                                               <small>No recorded brief.</small>
@@ -2046,98 +2263,73 @@ function App() {
                         >
                           Pages: {includeArmed ? 'on' : 'off'} ({activeReceiptCount} attached)
                         </button>
-                      ) : (
-                        <span className="receiptHint">No active block</span>
-                      )}
-                      <span className="receiptHint">
-                        {includeArmed
-                          ? activeReceiptCount
-                            ? 'Attached pages ride your next send once.'
-                            : 'Attach a page below to include it.'
-                          : 'Text-only send; pages stay attached for later.'}
-                      </span>
+                      ) : null}
                     </div>
                     <div className="receiptList">
                       {stagedReceipts.map((r) => {
-                        let box: Bbox | null = null
-                        try {
-                          box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
-                        } catch {}
+                        const box = parseBbox(r.bbox)
                         const attached = !!personal.active && r.targetBlockId === personal.active.id
-                        const elsewhere = !attached && !!r.targetBlockId
                         const title = `${r.noteName ?? 'Notebook'}${r.pageNum ? ` · p.${r.pageNum}` : ''}`
-                        const kind =
-                          r.payloadType === 'ask'
-                            ? 'Lasso capture'
-                            : r.payloadType === 'attach'
-                              ? 'Notebook page'
-                              : 'Edited page'
                         return (
-                          <article className="receiptChip" key={`${r.room}:${r.deliveryId}`}>
+                          <span
+                            className={`receiptThumb${attached ? ' attached' : ''}`}
+                            key={`${r.room}:${r.deliveryId}`}
+                          >
                             <button
                               type="button"
                               className="receiptPreview"
-                              title={`Open ${title}`}
-                              onClick={() => r.fileId && setNotebookFileId(r.fileId)}
+                              title={
+                                attached
+                                  ? `Open ${title}`
+                                  : `Attach ${title} to this block`
+                              }
+                              aria-label={
+                                attached
+                                  ? `Open ${title}`
+                                  : `Attach ${title} to this block`
+                              }
+                              onClick={async () => {
+                                if (!personal.active) return
+                                if (attached) {
+                                  if (r.fileId) setNotebookFileId(r.fileId)
+                                  return
+                                }
+                                try {
+                                  await api(
+                                    `relay/receipts/${r.room}/${r.deliveryId}/associate`,
+                                    { blockId: personal.active.id },
+                                  )
+                                  loadReceipts()
+                                } catch {
+                                  fail('Could not attach that page.')
+                                }
+                              }}
                             >
                               <span className="receiptThumbBox">
                                 {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
                               </span>
                             </button>
-                            <div className="receiptMeta">
-                              <strong>{title}</strong>
-                              <small>{kind}</small>
-                              {attached ? (
-                                <span className="receiptStatus attached">
-                                  ✓ Attached to this block
-                                </span>
-                              ) : (
-                                <span className="receiptStatus">
-                                  {elsewhere ? 'Attached to another block' : 'Not attached'}
-                                </span>
-                              )}
-                              <div className="receiptActions">
-                                {personal.active && !attached && (
-                                  <button
-                                    type="button"
-                                    className="primary"
-                                    onClick={async () => {
-                                      try {
-                                        await api(
-                                          `relay/receipts/${r.room}/${r.deliveryId}/associate`,
-                                          { blockId: personal.active!.id },
-                                        )
-                                        loadReceipts()
-                                      } catch {
-                                        fail('Could not attach that page.')
-                                      }
-                                    }}
-                                  >
-                                    Attach to this block
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label="Delete staged page"
-                                  title="Delete staged page"
-                                  onClick={async () => {
-                                    try {
-                                      await api(
-                                        `relay/receipts/${r.room}/${r.deliveryId}`,
-                                        undefined,
-                                        'DELETE',
-                                      )
-                                      loadReceipts()
-                                    } catch {
-                                      fail('Could not delete that page.')
-                                    }
-                                  }}
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </div>
-                          </article>
+                            <button
+                              type="button"
+                              className="receiptRemove"
+                              aria-label="Delete staged page"
+                              title="Remove page"
+                              onClick={async () => {
+                                try {
+                                  await api(
+                                    `relay/receipts/${r.room}/${r.deliveryId}`,
+                                    undefined,
+                                    'DELETE',
+                                  )
+                                  loadReceipts()
+                                } catch {
+                                  fail('Could not delete that page.')
+                                }
+                              }}
+                            >
+                              <X />
+                            </button>
+                          </span>
                         )
                       })}
                     </div>
@@ -2751,6 +2943,16 @@ function App() {
             </div>
           </>
         )
+      )}
+      {showPagePreview && pagePreviewFileId && (
+        <PageAnnotationPopover
+          fileId={pagePreviewFileId}
+          title={pagePreviewTitle}
+          marks={latestAnnotation?.marks}
+          pending={waitingForPage}
+          onOpen={() => setNotebookFileId(pagePreviewFileId)}
+          onClose={() => setDismissedPagePreview(pagePreviewKey)}
+        />
       )}
     </div>
   )

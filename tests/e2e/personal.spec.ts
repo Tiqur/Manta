@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
+import { registerRelay } from '../../src/server/relay.ts'
 import type { tutorModels } from '../../src/server/runtime.ts'
 
 async function setup(holdVisual?: Promise<void>) {
@@ -34,12 +35,19 @@ async function setup(holdVisual?: Promise<void>) {
         reason?: string
       }
     | undefined
+  registerRelay(app, dir, store)
   registerChat(
     app,
     store,
-    { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
-      typeof tutorModels
-    >,
+    {
+      getModel: () => ({
+        id: 'test',
+        input: ['text', 'image'],
+        contextWindow: 32000,
+        maxTokens: 4096,
+      }),
+      checkAuth: async () => true,
+    } as unknown as ReturnType<typeof tutorModels>,
     async (_, chat, signal, emit, summary, onVisual, toolKit, _images, _notebook, _ids, diagnostics) => {
       modelsSeen.push({
         provider: chat.provider,
@@ -227,6 +235,20 @@ async function setup(holdVisual?: Promise<void>) {
           question: 'Find a direction where the arrows line up.',
         })
         emit('A direction where Av stays parallel is special.')
+        return
+      }
+      if (last.includes('check my page')) {
+        await new Promise((resolve) => setTimeout(resolve, 700))
+        if (signal.aborted) return
+        toolKit?.onArtifact?.({
+          type: 'marks',
+          pageId: 'pagefile1',
+          marks: [
+            { kind: 'correction', box: [0.1, 0.2, 0.5, 0.4], text: 'Check this line' },
+            { kind: 'key', box: [0.5, 0.5, 0.8, 0.7], text: 'Key step' },
+          ],
+        })
+        emit('Checked your page.')
         return
       }
       if (last.includes('search my notes')) {
@@ -1276,17 +1298,20 @@ test('settings tabs switch sections and themes apply across reloads', async ({ p
       const root = getComputedStyle(document.documentElement)
       return {
         main: root.getPropertyValue('--main').trim(),
+        side: root.getPropertyValue('--side').trim(),
         accent: root.getPropertyValue('--accent').trim(),
+        rail: getComputedStyle(document.querySelector('.orchestratorRole') ?? document.documentElement)
+          .borderInlineStartColor,
         background: getComputedStyle(document.documentElement).backgroundColor,
         stored: localStorage.getItem('manta-theme'),
       }
     })
-    expect(colors).toEqual({
-      main: '#282a36',
-      accent: '#bd93f9',
-      background: 'rgb(40, 42, 54)',
-      stored: 'dracula',
-    })
+    expect(colors.main).toBe('#282a36')
+    expect(colors.side).toBe('#282a36')
+    expect(colors.accent).toBe('#ff79c6')
+    expect(colors.background).toBe('rgb(40, 42, 54)')
+    expect(colors.stored).toBe('dracula')
+    expect(colors.rail).not.toBe('rgba(187, 113, 66, 0.28)')
     await page.reload()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dracula')
     await page.getByText('Settings').click()
@@ -1305,7 +1330,7 @@ test('settings tabs switch sections and themes apply across reloads', async ({ p
   }
 })
 
-test('staged notebook pages show a readable card and attach to the active block', async ({ page }) => {
+test('staged notebook pages show as thumbnails and attach to the active block', async ({ page }) => {
   const { app, store, dir, url } = await setup()
   try {
     await app.inject({
@@ -1332,50 +1357,79 @@ test('staged notebook pages show a readable card and attach to the active block'
          VALUES('r','d1','c1','attach','pagefile1','staged',NULL,'Algebra.note','k1',3,0,1,1,1)`,
       )
       .run()
-    let staged = {
-      room: 'r',
-      deliveryId: 'd1',
-      captureId: 'c1',
-      payloadType: 'attach',
-      fileId: 'pagefile1',
-      state: 'staged',
-      targetBlockId: null as string | null,
-      noteName: 'Algebra.note',
-      pageKey: 'k1',
-      pageNum: 3,
-      queuedMs: 0,
-      attempt: 1,
-      bbox: null,
-      createdAt: 1,
-      updatedAt: 1,
-    }
-    await page.route('**/api/relay/receipts**', (route) => {
-      const request = route.request()
-      const url = request.url()
-      if (request.method() === 'POST' && url.endsWith('/associate')) {
-        staged = { ...staged, targetBlockId: 'blk1' }
-        return route.fulfill({ json: staged })
-      }
-      if (request.method() === 'DELETE') {
-        staged = { ...staged, state: 'deleted' }
-        return route.fulfill({ json: { ok: true } })
-      }
-      return route.fulfill({ json: staged.state === 'staged' ? [staged] : [] })
-    })
     await page.goto(url)
     const tray = page.getByLabel('Staged notebook pages')
     await expect(tray).toBeVisible()
-    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('width', '96px')
-    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('height', '84px')
+    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('width', '84px')
+    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('height', '108px')
     await expect(tray.getByRole('button', { name: /Pages: on \(0 attached\)/ })).toBeVisible()
-    await expect(tray).toContainText('Algebra.note · p.3')
-    await expect(tray).toContainText('Not attached')
-    await tray.getByRole('button', { name: 'Attach to this block' }).click()
+    await expect(tray).not.toContainText('Algebra.note')
+    await expect(tray).not.toContainText('Remove')
+    await expect(tray.locator('.receiptRemove')).toHaveCSS('opacity', '0')
+    await tray.getByRole('button', { name: 'Attach Algebra.note · p.3 to this block' }).click()
     await expect(tray.getByRole('button', { name: /Pages: on \(1 attached\)/ })).toBeVisible()
-    await expect(tray).toContainText('Attached to this block')
-    await expect(tray.getByRole('button', { name: 'Attach to this block' })).toHaveCount(0)
+    await expect(tray.getByRole('button', { name: 'Attach Algebra.note · p.3 to this block' })).toHaveCount(0)
+    await tray.locator('.receiptThumb').hover()
+    await expect(tray.locator('.receiptRemove')).toHaveCSS('opacity', '1')
     await tray.getByRole('button', { name: 'Delete staged page' }).click()
     await expect(tray).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('sent Supernote page shows in the message and annotated pages pop up bottom right', async ({
+  page,
+}) => {
+  const { app, store, dir, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'blk1', title: 'Limits', mode: 'learn', problem: 'Find the limit.', draft: '' },
+    })
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    mkdirSync(join(dir, 'files'), { recursive: true })
+    writeFileSync(join(dir, 'files', 'pagefile1'), png)
+    store.db.prepare("INSERT INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+    store.db
+      .prepare(
+        "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('pagefile1','nb','Algebra.note p.3 attach','image','material','ready','h','pagefile1',1)",
+      )
+      .run()
+    store.db.prepare("INSERT INTO pages(fileId,number,text) VALUES('pagefile1',1,'')").run()
+    store.db
+      .prepare(
+        `INSERT INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
+         VALUES('r','d1','c1','attach','pagefile1','staged','blk1','Algebra.note','k1',3,0,1,1,1)`,
+      )
+      .run()
+    await page.goto(url)
+    await expect(page.getByLabel('Staged notebook pages')).toContainText(/Pages: on \(1 attached\)/)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('check my page')
+    await composer.press('Enter')
+    const popover = page.locator('.pagePopover')
+    await expect(popover).toBeVisible()
+    const skeleton = popover.locator('.pagePopoverSkeletonFrame')
+    await expect(skeleton).toBeVisible()
+    await expect(skeleton).toHaveCSS('animation-name', 'pageShimmer')
+    await expect(popover).toContainText('Check this line')
+    await expect(popover).toContainText('Key step')
+    await expect(popover.locator('.pagePopoverMark.correction')).toHaveCount(1)
+    await expect(popover.locator('.pagePopoverMark.key')).toHaveCount(1)
+    await expect(popover.locator('.pagePopoverCanvas')).toBeVisible()
+    await expect(popover).toContainText('Algebra.note · p.3')
+    const sent = page.locator('.userTurn').last()
+    await expect(sent.locator('.user')).toHaveText('check my page')
+    await expect(sent.locator('.userAttachments .receiptThumbBox')).toBeVisible()
+    await expect(page.getByLabel('Staged notebook pages')).toHaveCount(0)
+    await popover.getByRole('button', { name: 'Close page annotations' }).click()
+    await expect(popover).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

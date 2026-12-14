@@ -231,6 +231,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   const feedbackFor = db.prepare(
     `SELECT o.id,o.attemptId,t.blockId,o.targetId,o.revision,g.title,o.outcome,o.help,o.reason,o.sourceRef,o.failureMode FROM attempt_work w JOIN turns t ON t.id=w.turnId JOIN assessments a ON a.attemptId=w.attemptId AND a.effective=1 JOIN observations o ON o.assessmentId=a.id AND o.revision=w.revision JOIN targets g ON g.id=o.targetId WHERE w.turnId=?`,
   )
+  const attachmentsFor = db.prepare(
+    `SELECT fileId,bbox,noteName,pageNum FROM relay_receipts
+     WHERE turnId=? AND fileId IS NOT NULL ORDER BY createdAt,rowid`,
+  )
   function turnOut(row: Record<string, unknown>): Turn {
     const {
       visuals,
@@ -247,11 +251,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     const parsedVisuals = parseVisuals(visuals)
     const parsedArtifacts = parseArtifacts(artifacts)
     const feedback = feedbackFor.all(rest.id) as Turn['feedback']
+    const attachments = attachmentsFor.all(rest.id) as NonNullable<Turn['attachments']>
     return {
       ...rest,
       ...(feedback?.length ? { feedback } : {}),
       ...(parsedVisuals ? { visuals: parsedVisuals } : {}),
       ...(parsedArtifacts ? { artifacts: parsedArtifacts } : {}),
+      ...(attachments?.length ? { attachments } : {}),
     }
   }
   function block(key: string) {

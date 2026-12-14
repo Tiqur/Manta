@@ -42,7 +42,7 @@
   --scrollbar: #434343;
   --dot: #555555;
   --check-mark: #141414;
-  --orch-rail: rgba(187, 113, 66, 0.28);
+  --orch-rail: color-mix(in srgb, var(--study-rail) 38%, transparent);
   --thinking: #85bcee;
   --shadow-drawer: -6px 6px 30px rgba(0, 0, 0, 0.2);
   --shadow-dialog: 0 24px 88px rgba(0, 0, 0, 0.6);
@@ -60,46 +60,46 @@
 
 :root[data-theme='dracula'] {
   --main: #282a36;
-  --side: #1e1f29;
+  --side: #282a36;
   --raised: #343746;
-  --elevated: #3d4052;
+  --elevated: #424558;
   --hover: rgba(255, 255, 255, 0.06);
   --selected: #44475a;
   --text: #f8f8f2;
   --sub: #c5c8d6;
-  --muted: #9a9fb8;
-  --line: #3b3d4e;
-  --edge: #565970;
-  --focus: #6272a4;
-  --accent: #bd93f9;
-  --accent-hover: #d3b4ff;
+  --muted: #9297b4;
+  --line: #3f4254;
+  --edge: #5b5f7a;
+  --focus: #ff79c6;
+  --accent: #ff79c6;
+  --accent-hover: #ff92d0;
   --accent-text: #1e1f29;
   --link: #8be9fd;
   --green: #50fa7b;
   --gold: #f1fa8c;
-  --danger: #ff7a7a;
-  --user-bg: #43324a;
+  --danger: #ff5555;
+  --user-bg: #40344f;
   --user-text: #f8f8f2;
-  --card-bg: #323544;
-  --card-border: #4a4d64;
-  --card-nested: #2b2e3b;
-  --card-btn-bg: #3e4155;
+  --card-bg: #343746;
+  --card-border: #4b4e66;
+  --card-nested: #292b36;
+  --card-btn-bg: #414459;
   --card-btn-border: #5a5d78;
   --card-btn-text: #f8f8f2;
   --study-bg: #303342;
   --study-border: #4f5270;
-  --study-rail: #bd93f9;
-  --study-text: #d7c4ff;
+  --study-rail: #ff79c6;
+  --study-text: #ffb3e6;
   --study-composer-bg: #2f3240;
   --study-composer-border: #5c5f84;
-  --primary-bg: #bd93f9;
-  --primary-hover: #d0b2ff;
+  --primary-bg: #ff79c6;
+  --primary-hover: #ff92d0;
   --primary-text: #1e1f29;
   --selection: #565970;
   --scrollbar: #4c4f66;
   --dot: #6272a4;
   --check-mark: #1e1f29;
-  --orch-rail: rgba(255, 184, 108, 0.35);
+  --orch-rail: color-mix(in srgb, var(--study-rail) 38%, transparent);
   --thinking: #8be9fd;
 }
 
@@ -144,7 +144,7 @@
   --scrollbar: #4c566a;
   --dot: #4c566a;
   --check-mark: #232831;
-  --orch-rail: rgba(208, 135, 112, 0.32);
+  --orch-rail: color-mix(in srgb, var(--study-rail) 38%, transparent);
   --thinking: #88c0d0;
 }
 
@@ -189,7 +189,7 @@
   --scrollbar: #504945;
   --dot: #665c54;
   --check-mark: #282828;
-  --orch-rail: rgba(254, 128, 25, 0.3);
+  --orch-rail: color-mix(in srgb, var(--study-rail) 38%, transparent);
   --thinking: #fabd2f;
 }
 
@@ -707,96 +707,279 @@ textarea::placeholder {
 .receiptToggle[aria-pressed='true']::before {
   background: var(--primary-bg);
 }
-.receiptHint {
-  color: var(--muted);
-  font: 11px/1.4 var(--chrome);
-}
 .receiptList {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-}
-.receiptChip {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  padding: 8px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 12px;
-  max-width: 100%;
+}
+.receiptThumb {
+  position: relative;
+  display: inline-flex;
+  flex: none;
 }
 .receiptPreview {
   padding: 0;
   border: 0;
   background: none;
-  border-radius: 8px;
+  border-radius: 9px;
   flex: none;
 }
 .receiptPreview:hover:not(:disabled) {
   background: none;
 }
 .receiptThumbBox {
-  width: 96px;
-  height: 84px;
+  width: 84px;
+  height: 108px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
   background: var(--main);
 }
-.receiptPreview:hover .receiptThumbBox {
+.receiptThumb:not(.attached) .receiptThumbBox {
+  border-style: dashed;
+}
+.receiptPreview:hover .receiptThumbBox,
+.receiptPreview:focus-visible .receiptThumbBox {
   border-color: var(--study-rail);
 }
-.receiptMeta {
+.receiptRemove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+  background: var(--raised);
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 0.14s ease, background-color 0.14s;
+}
+.receiptRemove svg {
+  width: 12px;
+  height: 12px;
+}
+.receiptThumb:hover .receiptRemove,
+.receiptThumb:focus-within .receiptRemove {
+  opacity: 1;
+}
+.receiptRemove:hover:not(:disabled),
+.receiptRemove:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--main);
+}
+@media (hover: none) {
+  .receiptRemove {
+    opacity: 0.9;
+  }
+}
+.pagePopover {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 5;
+  width: min(262px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  max-width: 220px;
+  gap: 8px;
+  padding: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-popover);
 }
-.receiptMeta strong {
-  font: 600 13px/1.3 var(--reading);
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.receiptMeta small {
-  font-size: 11px;
-  color: var(--muted);
-}
-.receiptStatus {
-  font-size: 11px;
-  color: var(--muted);
-}
-.receiptStatus.attached {
-  color: var(--green);
-}
-.receiptActions {
+.pagePopoverHeader {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 2px;
+  align-items: center;
+  gap: 8px;
 }
-.receiptActions button {
-  padding: 4px 8px;
-  font-size: 11px;
-  border: 1px solid var(--card-btn-border);
-  background: var(--card-btn-bg);
-  color: var(--card-btn-text);
+.pagePopoverTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 12px var(--chrome);
+  color: var(--muted);
 }
-.receiptActions button.primary,
-.receiptActions button.primary:hover:not(:disabled) {
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  color: var(--primary-text);
-  font-weight: 600;
+.pagePopoverClose {
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
 }
-.receiptActions button.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
+.pagePopoverClose:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+.pagePopoverClose svg {
+  width: 14px;
+  height: 14px;
+}
+.pagePopoverPreview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--main);
+  overflow: hidden;
+  text-align: left;
+  white-space: normal;
+}
+.pagePopoverPreview:hover:not(:disabled) {
+  background: var(--main);
+  border-color: var(--study-rail);
+}
+.pagePopoverPreview > small {
+  display: block;
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pagePopoverImage {
+  position: relative;
+  display: block;
+  line-height: 0;
+}
+.pagePopoverCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.pagePopoverMark {
+  position: absolute;
+  border: 2px solid;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.pagePopoverMark b {
+  position: absolute;
+  left: -2px;
+  top: -17px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px 3px 0 0;
+  font: 700 10px/1 var(--chrome);
+  color: var(--main);
+}
+.pagePopoverMark.correction {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+.pagePopoverMark.correction b {
+  background: var(--danger);
+}
+.pagePopoverMark.hint {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+}
+.pagePopoverMark.hint b {
+  background: var(--gold);
+}
+.pagePopoverMark.key {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 18%, transparent);
+}
+.pagePopoverMark.key b {
+  background: var(--green);
+}
+.pagePopoverMark.active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 28%, transparent);
+}
+.pagePopoverMarks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  max-height: 148px;
+  overflow: auto;
+}
+.pagePopoverMarks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 5px;
+  border-radius: 6px;
+  font: 12px/1.35 var(--reading);
+  color: var(--sub);
+}
+.pagePopoverMarks li.active {
+  background: var(--hover);
+  color: var(--text);
+}
+.pageMarkKind {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 10px/1 var(--chrome);
+  color: var(--main);
+}
+.pageMarkKind.correction {
+  background: var(--danger);
+}
+.pageMarkKind.hint {
+  background: var(--gold);
+}
+.pageMarkKind.key {
+  background: var(--green);
+}
+.pagePopoverSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pagePopoverSkeletonFrame,
+.pagePopoverSkeletonBar {
+  background: linear-gradient(100deg, var(--main) 30%, var(--elevated) 50%, var(--main) 70%);
+  background-size: 200% 100%;
+  animation: pageShimmer 1.5s linear infinite;
+}
+.pagePopoverSkeletonFrame {
+  width: 100%;
+  height: 230px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.pagePopoverSkeletonBar {
+  width: 100%;
+  height: 10px;
+  border-radius: 4px;
+}
+.pagePopoverSkeletonBar.short {
+  width: 62%;
+}
+@keyframes pageShimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (max-width: 800px) {
+  .pagePopover {
+    right: 12px;
+    bottom: 84px;
+    width: min(220px, calc(100vw - 24px));
+  }
 }
 .shade {
   position: fixed;
@@ -1370,7 +1553,7 @@ input[type='checkbox']:disabled {
 .studyCard {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.5rem;
   padding: 0.85rem 1rem;
   background: var(--card-bg);
@@ -1386,6 +1569,9 @@ input[type='checkbox']:disabled {
   background: var(--card-btn-bg);
   border: 1px solid var(--card-btn-border);
   color: var(--card-btn-text);
+}
+.studyCard > button {
+  margin-top: 2px;
 }
 .studyCard button.primary,
 .studyCard button.primary:hover:not(:disabled) {
@@ -1666,6 +1852,19 @@ input[type='checkbox']:disabled {
   justify-content: space-between;
   gap: 8px;
 }
+.briefProblemTitle {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.briefProblemTitle.prose {
+  margin: 0;
+  font: 600 13px/1.4 var(--reading);
+  line-height: 1.4;
+}
+.briefProblemTitle p {
+  margin: 0;
+}
 .briefProblemHeader small {
   color: var(--muted);
   font-size: 11px;
@@ -1792,6 +1991,31 @@ input[type='checkbox']:disabled {
 .turnActions button svg { width: 0.95rem; height: 0.95rem; }
 .userTurn { margin: 20px 0; }
 .userTurn > .user { margin-block: 0; }
+.userAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.userAttachment {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  flex: none;
+}
+.userAttachment:hover:not(:disabled) {
+  background: none;
+}
+.userAttachment .receiptThumbBox {
+  width: 72px;
+  height: 96px;
+}
+.userAttachment:hover .receiptThumbBox,
+.userAttachment:focus-visible .receiptThumbBox {
+  border-color: var(--study-rail);
+}
 .userTurnActions { justify-content: flex-end; }
 .userEdit { width: min(34rem, 86%); }
 .userEdit textarea { min-height: 4rem; font: inherit; color: inherit; }
