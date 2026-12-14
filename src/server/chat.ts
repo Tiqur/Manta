@@ -22,7 +22,8 @@ import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
 import { cardLinks } from './card-links.ts'
 import { taskLinks } from './task-links.ts'
-import { offerContext } from './today.ts'
+import { profileLinks } from './profile-links.ts'
+import { offerContext, taskChangeTool } from './today.ts'
 
 type Library = ReturnType<typeof registerLibrary>
 
@@ -264,6 +265,18 @@ export function registerChat(
               offerTask:
                 accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
                   ? (offer) => taskLinks(store.db, offer)
+                  : undefined,
+              taskChange: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                ? taskChangeTool(store.db, (artifact) => {
+                    if (artifacts.length >= 8) return false
+                    artifacts.push(artifact)
+                    send({ tool: artifact })
+                    return true
+                  })
+                : undefined,
+              proposeProfileUpdate:
+                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                  ? (offer) => profileLinks(store.db, offer)
                   : undefined,
               allowGeneratedUi: !!accepted && !coldStart(),
               onVisualPending: (pending) => {

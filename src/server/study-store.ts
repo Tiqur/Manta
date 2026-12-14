@@ -130,7 +130,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11 || version === 12
+      version === 11 || version === 12 || version === 13
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -157,6 +157,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (version < 9) db.exec(REVIEW_SQL)
       if (version < 10) makeHistoryFts(db)
       db.exec(TODAY_SQL)
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='dismissed'").get())
+        db.exec('ALTER TABLE tasks ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0')
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -358,7 +360,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         : undefined
       if (b.taskId) {
         const target = db
-          .prepare('SELECT g.kind FROM tasks k JOIN targets g ON g.id=k.targetId WHERE k.id=?')
+          .prepare('SELECT g.kind FROM tasks k JOIN targets g ON g.id=k.targetId WHERE k.id=? AND k.dismissed=0')
           .get(id(b.taskId))
         if (
           !target ||

@@ -64,6 +64,12 @@ export type TaskOffer = {
   planTitle?: string
   tasks: TaskOfferItem[]
 }
+export type ProfileOffer = {
+  type: 'profile-offer'
+  scope: string
+  scopeTitle?: string
+  note: string
+}
 export type ToolArtifact =
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
@@ -77,6 +83,8 @@ export type ToolArtifact =
   | { type: 'marks'; pageId: string; marks: PageMark[] }
   | CardOffer
   | TaskOffer
+  | { type: 'task-change'; id: string; title: string; operation: 'done' | 'reopen' | 'delete' }
+  | ProfileOffer
   | { type: 'thinking'; text: string }
   | TurnUsage
 export function isToolArtifact(value: unknown): value is ToolArtifact {
@@ -84,6 +92,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const v = value as Record<string, unknown>
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
   const id = (x: unknown) => str(x, 128)
+  const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
   if (v.type === 'study-card')
     return (
       (v.kind === 'lesson' || v.kind === 'problem' || v.kind === 'check') &&
@@ -95,6 +104,8 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
       !!v.topic.trim() &&
       v.topic.length <= 4000
     )
+  if (v.type === 'task-change') return !!v.id && id(v.id) && str(v.title, 200) &&
+    (v.operation === 'done' || v.operation === 'reopen' || v.operation === 'delete')
   if (v.type === 'task-offer') {
     const title = (x: unknown, max: number) =>
       typeof x === 'string' && !!x.trim() && x.length <= max
@@ -118,6 +129,20 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
           (t.deadline === undefined || date(t.deadline))
         )
       })
+    )
+  }
+  if (v.type === 'profile-offer') {
+    const byteLength = (x: string) => new TextEncoder().encode(x).length
+    return (
+      typeof v.scope === 'string' &&
+      (v.scope === '*' || (!!v.scope && id(v.scope))) &&
+      (v.scopeTitle === undefined ||
+        (typeof v.scopeTitle === 'string' &&
+          !!v.scopeTitle.trim() &&
+          v.scopeTitle.length <= 200)) &&
+      typeof v.note === 'string' &&
+      !!v.note.trim() &&
+      noteOk(v.note)
     )
   }
   if (v.type === 'thinking') return str(v.text, 12000)

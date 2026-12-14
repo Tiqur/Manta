@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ListTodo, X } from 'lucide-react'
+import { ListTodo, Trash2, X } from 'lucide-react'
 import { api } from './api.ts'
 
 type Task = {
@@ -51,6 +51,20 @@ export function Today({
       )
     } catch {
       fail('Could not update task.')
+    } finally {
+      wait(false)
+    }
+  }
+
+  async function remove(task: Task) {
+    if (!window.confirm(`Remove “${task.title}” from Today?`)) return
+    wait(true)
+    fail('')
+    try {
+      await api('today', { action: 'manage', id: task.id, operation: 'delete' })
+      setTasks((items) => items?.filter((item) => item.id !== task.id))
+    } catch {
+      fail('Could not remove task.')
     } finally {
       wait(false)
     }
@@ -110,6 +124,7 @@ export function Today({
                   />
                 </label>
               )}
+              <div className="taskBody">
               <span className={task.complete ? 'doneTask' : undefined}>{task.title}</span>
               {task.deadline && <small>{task.deadline}</small>}
               {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind) && (
@@ -117,6 +132,8 @@ export function Today({
                   Quick Check
                 </button>
               )}
+              </div>
+              <button className="removeTask" aria-label={`Remove ${task.title}`} title="Remove task" disabled={busy} onClick={() => void remove(task)}><Trash2 /></button>
             </li>
           ))}
         </ul>

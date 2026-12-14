@@ -62,6 +62,8 @@ async function setup(holdVisual?: Promise<void>) {
       if (last.startsWith('Begin the lesson on this block')) {
         if (toolKit?.offerStudyCard) throw Error('Study card offers must not be enabled inside a card')
         if (toolKit?.offerTask) throw Error('Task offers must not be enabled inside a card')
+        if (toolKit?.proposeProfileUpdate)
+          throw Error('Profile update proposals must not be enabled inside a card')
         toolKit?.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Nested offer should stay hidden' })
         summary('Lesson opener thinking preview')
         emit('Lesson opener: try an open cover of a closed interval.')
@@ -73,6 +75,19 @@ async function setup(holdVisual?: Promise<void>) {
           toolKit.onArtifact?.({ type: 'study-card', kind: 'problem', topic: 'Compactness follow-up' })
         }
         emit('Study debrief received.')
+        return
+      }
+      if (last === 'remember that I prefer examples') {
+        if (!toolKit?.proposeProfileUpdate) throw Error('Profile update tool not enabled')
+        const offer = {
+          type: 'profile-offer' as const,
+          scope: '*',
+          scopeTitle: 'Global',
+          note: 'Prefers concrete examples first.',
+        }
+        toolKit.proposeProfileUpdate(offer)
+        toolKit.onArtifact?.(offer)
+        emit('I can remember that as a profile hypothesis.')
         return
       }
       if (last === 'add 10 tasks to test') {
@@ -88,6 +103,12 @@ async function setup(holdVisual?: Promise<void>) {
         toolKit.offerTask(offer)
         toolKit.onArtifact?.(offer)
         emit('Review these tasks and choose which to add.')
+        return
+      }
+      if (last.startsWith('mark test task done: ')) {
+        const result = await toolKit?.taskChange?.execute('change', { id: last.split(': ')[1], operation: 'done' })
+        if (!result || result.isError) throw Error('Task change rejected')
+        emit('Confirm the task change.')
         return
       }
       const offer = /^start (lesson|problem):\s*(.+)$/.exec(last.trim())
@@ -839,6 +860,46 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     const planner = page.getByLabel('Today planner')
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
     await expect(planner.getByText('Test task 1', { exact: true })).toHaveCount(0)
+    const task = today.tasks.find((item: { title: string }) => item.title === 'Test task 2')
+    await composer.fill(`mark test task done: ${task.id}`)
+    await composer.press('Enter')
+    const change = page.getByLabel('Suggested task change')
+    const checkbox = planner.getByRole('checkbox', { name: task.title, exact: true })
+    await expect(change).toBeVisible()
+    await expect(checkbox).not.toBeChecked()
+    await change.getByRole('button', { name: 'Mark done' }).click()
+    await expect(checkbox).toBeChecked()
+    await checkbox.click()
+    await expect(checkbox).not.toBeChecked()
+    page.once('dialog', (dialog) => dialog.accept())
+    await planner.getByRole('button', { name: 'Remove Test task 2', exact: true }).click()
+    await expect(checkbox).toHaveCount(0)
+    await page.reload()
+    await expect(planner.getByText('Test task 3', { exact: true })).toBeVisible()
+    await expect(checkbox).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Orchestrator profile proposals require acceptance and save the note', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('remember that I prefer examples')
+    await composer.press('Enter')
+    await expect(page.getByText('I can remember that as a profile hypothesis.')).toBeVisible()
+    const card = page.getByLabel('Suggested profile update: Global')
+    await expect(card).toBeVisible()
+    await expect(card).toContainText('Prefers concrete examples first.')
+    expect((await app.inject('/api/today')).json().profiles).toEqual([])
+    await card.getByRole('button', { name: 'Update profile' }).click()
+    await expect(card).toContainText('Profile updated')
+    expect((await app.inject('/api/today')).json().profiles).toEqual([
+      { scope: '*', note: 'Prefers concrete examples first.' },
+    ])
   } finally {
     app.server.closeAllConnections()
     await app.close()

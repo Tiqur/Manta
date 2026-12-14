@@ -7,6 +7,7 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { taskLinks } from '../../src/server/task-links.ts'
+import { profileLinks } from '../../src/server/profile-links.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { tutorModels, tutor } from '../../src/server/runtime.ts'
 import {
@@ -573,6 +574,28 @@ test('task offer artifacts are bounded and resolve target links', () => {
   expect(taskLinks(db, good)).toEqual(good)
   expect(() => taskLinks(db, { ...good, tasks: [{ title: 'Task', targetId: 'missing' }] })).toThrow()
   expect(() => taskLinks(db, { ...good, tasks: [{ title: 'Task', targetId: '' }] })).toThrow()
+})
+
+test('profile offer artifacts enforce byte bounds and valid scopes', () => {
+  const good = {
+    type: 'profile-offer',
+    scope: '*',
+    scopeTitle: 'Global',
+    note: 'Prefers concrete examples first.',
+  }
+  expect(isToolArtifact(good)).toBe(true)
+  expect(isToolArtifact({ ...good, scope: 'course-1' })).toBe(true)
+  expect(isToolArtifact({ ...good, scope: '' })).toBe(false)
+  expect(isToolArtifact({ ...good, scopeTitle: '' })).toBe(false)
+  expect(isToolArtifact({ ...good, note: '' })).toBe(false)
+  expect(isToolArtifact({ ...good, note: 'é'.repeat(76) })).toBe(false)
+  expect(isToolArtifact({ ...good, note: 'é'.repeat(75) })).toBe(true)
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE courses(id TEXT PRIMARY KEY)')
+  db.prepare('INSERT INTO courses VALUES(?)').run('course-1')
+  expect(profileLinks(db, good)).toEqual(good)
+  expect(profileLinks(db, { ...good, scope: 'course-1' })).toEqual({ ...good, scope: 'course-1' })
+  expect(() => profileLinks(db, { ...good, scope: 'missing' })).toThrow()
 })
 
 test('attached notebook pages ride one typed send with page ids; marks persist; toggle-off resends nothing', async () => {

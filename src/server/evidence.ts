@@ -148,7 +148,8 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
               ? db
                   .prepare('SELECT * FROM section_targets WHERE targetId=? AND section=?')
                   .get(key, String(row.section))
-              : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
+               : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
+        if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (existing) {
           if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
           continue

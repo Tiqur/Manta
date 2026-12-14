@@ -213,13 +213,18 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
       offerTask: (offer) => {
         artifacts.push(offer)
       },
+      proposeProfileUpdate: (offer) => {
+        artifacts.push(offer)
+      },
       onArtifact: (artifact) => {
         artifacts.push(artifact)
       },
     },
   )
   expect(seen[0].text).toContain('Call offer_task')
-  expect(seen[0].tools).toContain('offer_task')
+  expect(seen[0].text).toContain('Call propose_profile_update')
+  expect(seen[0].text).toContain('already in your context')
+  expect(seen[0].tools).toEqual(expect.arrayContaining(['offer_task', 'propose_profile_update']))
   expect(artifacts).toEqual([])
   await tutor(
     models,
@@ -231,7 +236,9 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
     { searchFiles: () => ({ hits: [] }), readPages: () => ({ excerpts: [] }) },
   )
   expect(seen[1].text).not.toContain('offer_task')
+  expect(seen[1].text).not.toContain('propose_profile_update')
   expect(seen[1].tools).not.toContain('offer_task')
+  expect(seen[1].tools).not.toContain('propose_profile_update')
 })
 
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {

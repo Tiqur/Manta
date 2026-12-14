@@ -429,6 +429,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(mainKit.historyTools).toHaveLength(3)
   expect(mainKit.coursesNote).toContain('Profiles stay on the Orchestrator.')
   expect(mainKit.offerTask).toBeDefined()
+  expect(mainKit.proposeProfileUpdate).toBeDefined()
 
   const activeMain = await a.api('workspace')
   await a.api('blocks', {
@@ -447,6 +448,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(a.kits.at(-1)!.dossier).toBeUndefined()
   expect(a.kits.at(-1)!.offerStudyCard).toBeUndefined()
   expect(a.kits.at(-1)!.offerTask).toBeUndefined()
+  expect(a.kits.at(-1)!.proposeProfileUpdate).toBeUndefined()
   expect(a.kits.at(-1)!.coursesNote).not.toContain('Profiles stay on the Orchestrator.')
 
   await a.patch('blocks/lesson', {
@@ -472,6 +474,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(coldKit.historyTools).toBeUndefined()
   expect(coldKit.offerStudyCard).toBeUndefined()
   expect(coldKit.offerTask).toBeUndefined()
+  expect(coldKit.proposeProfileUpdate).toBeUndefined()
 })
 
 
@@ -715,6 +718,7 @@ test('graded main-chat turn withholds dossier and offers; a later ordinary turn 
   expect(graded.dossier).toBeUndefined()
   expect(graded.offerStudyCard).toBeUndefined()
   expect(graded.offerTask).toBeUndefined()
+  expect(graded.proposeProfileUpdate).toBeUndefined()
   expect(graded.historyTools).toBeUndefined()
   expect(graded.coursesNote).not.toContain('Keep profile on ordinary turns.')
 
@@ -730,6 +734,7 @@ test('graded main-chat turn withholds dossier and offers; a later ordinary turn 
   expect(plan.dossier).toContain('FULL-SEMESTER STUDY DOSSIER')
   expect(plan.offerStudyCard).toBeDefined()
   expect(plan.offerTask).toBeDefined()
+  expect(plan.proposeProfileUpdate).toBeDefined()
   expect(plan.historyTools).toHaveLength(3)
   expect(plan.coursesNote).toContain('Keep profile on ordinary turns.')
 })

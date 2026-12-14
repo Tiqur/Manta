@@ -1,14 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+import type { ToolArtifact } from '../shared/chat.ts'
 import { randomUUID } from 'node:crypto'
 import { foldSchedules, loadScheduleEvents, studyDayKey, studyDayStartHour } from './reviews.ts'
 
-export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT) STRICT;
+export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT, dismissed INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE IF NOT EXISTS focus(blockId TEXT PRIMARY KEY REFERENCES blocks(id), taskId TEXT NOT NULL REFERENCES tasks(id), format TEXT NOT NULL CHECK(format IN ('written','recall'))) STRICT;
 CREATE TABLE IF NOT EXISTS study_cards(blockId TEXT PRIMARY KEY REFERENCES blocks(id), parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('lesson','problem','check'))) STRICT;
 CREATE TABLE IF NOT EXISTS profiles(scope TEXT PRIMARY KEY, note TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS card_links(blockId TEXT PRIMARY KEY REFERENCES study_cards(blockId), courseId TEXT REFERENCES courses(id), targetIds TEXT NOT NULL CHECK(json_type(targetIds)='array')) STRICT;
-PRAGMA user_version=12;`
+PRAGMA user_version=13;`
 
 export function learnerNote(db: DatabaseSync, blockId: string) {
   const notes = db
@@ -41,7 +43,7 @@ export function taskState(db: DatabaseSync, now: number) {
     )
     const tasks = db
       .prepare(
-        `SELECT k.*,c.title course,g.kind,g.action,g.courseId FROM tasks k LEFT JOIN targets g ON g.id=k.targetId LEFT JOIN courses c ON c.id=g.courseId ORDER BY deadline IS NULL,deadline,k.rowid`,
+        `SELECT k.*,c.title course,g.kind,g.action,g.courseId FROM tasks k LEFT JOIN targets g ON g.id=k.targetId LEFT JOIN courses c ON c.id=g.courseId WHERE k.dismissed=0 ORDER BY deadline IS NULL,deadline,k.rowid`,
       )
       .all()
       .map((t) => ({
@@ -52,6 +54,36 @@ export function taskState(db: DatabaseSync, now: number) {
         schedule: schedules.get(String(t.targetId)),
       }))
     return { tasks, schedules }
+}
+
+export function updateTask(db: DatabaseSync, taskId: unknown, operation: unknown) {
+  const id = required(taskId, 128)
+  if (operation !== 'delete' && operation !== 'done' && operation !== 'reopen') reject('Invalid task operation')
+  const result = operation === 'delete'
+    ? db.prepare('UPDATE tasks SET dismissed=1 WHERE id=?').run(id)
+    : db.prepare('UPDATE tasks SET done=? WHERE id=? AND dismissed=0 AND targetId IS NULL').run(operation === 'done' ? 1 : 0, id)
+  if (!result.changes) reject('Task unavailable or requires study evidence')
+}
+
+export function taskChangeTool(db: DatabaseSync, offer: (artifact: ToolArtifact) => boolean): AgentTool {
+  return {
+    name: 'offer_task_change',
+    label: 'Offer task change',
+    description: 'On explicit request, propose marking a manual task done, reopening it, or removing a task from Today. Use the task ID from context; ask if ambiguous. The learner must confirm. Removing a task preserves study evidence.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['id', 'operation'],
+      properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['done', 'reopen', 'delete'] } },
+    },
+    execute: async (_, input: unknown) => {
+      const { id, operation } = (input ?? {}) as Record<string, unknown>
+      const task = typeof id === 'string' && id.length <= 128
+        ? db.prepare('SELECT title,targetId FROM tasks WHERE id=? AND dismissed=0').get(id) : undefined
+      const ok = typeof id === 'string' && typeof task?.title === 'string' &&
+        (operation === 'delete' || (!task.targetId && (operation === 'done' || operation === 'reopen'))) &&
+        offer({ type: 'task-change', id, title: task.title, operation })
+      return { content: [{ type: 'text', text: ok ? 'Confirmation offered; nothing changed yet.' : 'Cannot offer that change. Use an existing task ID; target-linked completion requires evidence.' }], details: {}, isError: !ok }
+    },
+  }
 }
 
 export function offerContext(db: DatabaseSync, blockId: string, now: number) {
@@ -134,12 +166,13 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
         required(b.reason ?? 'Manual'),
         deadline,
       )
-    } else if (b.action === 'carry')
+    } else if (b.action === 'manage') updateTask(db, b.id, b.operation)
+    else if (b.action === 'carry')
       db.prepare('UPDATE tasks SET day=? WHERE id=? AND day<?').run(day(), required(b.id), day())
     else if (b.action === 'toggle') {
       if (
         !db
-          .prepare('UPDATE tasks SET done=1-done WHERE id=? AND targetId IS NULL')
+          .prepare('UPDATE tasks SET done=1-done WHERE id=? AND targetId IS NULL AND dismissed=0')
           .run(required(b.id)).changes
       )
         reject('Evidence required')

@@ -47,6 +47,7 @@ import {
   type ModelRole,
   type RoleOverrides,
   type TaskOffer,
+  type ProfileOffer,
 } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
@@ -184,20 +185,100 @@ function TaskOfferCard({
   )
 }
 
+function ProfileOfferCard({
+  offer,
+  onSaveProfile,
+}: {
+  offer: ProfileOffer
+  onSaveProfile?: (offer: ProfileOffer) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [skipped, setSkipped] = useState(false)
+  const [error, setError] = useState('')
+  if (skipped) return null
+  const scope = offer.scope === '*' ? 'Global' : offer.scopeTitle ?? offer.scope
+  async function save() {
+    if (!onSaveProfile || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await onSaveProfile(offer)
+      setSaved(true)
+    } catch {
+      setError('Could not update the learner profile.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <article
+      className="studyCard profileOffer"
+      aria-label={`Suggested profile update: ${scope}`}
+    >
+      <div>
+        <small>Suggested learner profile</small>
+        <strong className="taskOfferTitle">{scope}</strong>
+        <p className="profileOfferNote">{offer.note}</p>
+      </div>
+      {saved ? (
+        <span className="profileSaved">Profile updated</span>
+      ) : (
+        <div className="row profileOfferActions">
+          <button disabled={!onSaveProfile || busy} onClick={() => void save()}>
+            {busy ? 'Updating…' : 'Update profile'}
+          </button>
+          <button disabled={busy} onClick={() => setSkipped(true)}>
+            Skip
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </article>
+  )
+}
+
+function TaskChangeCard({ change, refresh }: {
+  change: Extract<NonNullable<Message['artifact']>, { type: 'task-change' }>
+  refresh?: () => void
+}) {
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const label = { done: 'Mark done', reopen: 'Reopen', delete: 'Remove task' }[change.operation]
+  return <article className="studyCard" aria-label="Suggested task change">
+    <div><small>{label}</small><div>{change.title}</div></div>
+    <button disabled={!refresh || state === 'saving' || state === 'saved'} onClick={async () => {
+      setState('saving')
+      try {
+        await api('today', { action: 'manage', id: change.id, operation: change.operation })
+        setState('saved')
+        refresh?.()
+      } catch { setState('error') }
+    }}>{state === 'saved' ? 'Applied' : state === 'saving' ? 'Applying…' : label}</button>
+    {state === 'error' && <p role="alert">Could not update this task.</p>}
+  </article>
+}
+
 function ArtifactView({
   artifact,
   onOpen,
   onOpenNotebook,
   onStartCard,
   onAddTasks,
+  onSaveProfile,
+  onTaskChanged,
 }: {
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
   onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
+  onSaveProfile?: (offer: ProfileOffer) => Promise<void>
+  onTaskChanged?: () => void
 }) {
   if (!artifact || artifact.type === 'usage') return null
+  if (artifact.type === 'task-change') return <TaskChangeCard change={artifact} refresh={onTaskChanged} />
+  if (artifact.type === 'profile-offer')
+    return <ProfileOfferCard offer={artifact} onSaveProfile={onSaveProfile} />
   if (artifact.type === 'task-offer')
     return <TaskOfferCard offer={artifact} onAddTasks={onAddTasks} />
   if (artifact.type === 'thinking')
@@ -337,6 +418,8 @@ function Turns({
   between,
   onStartCard,
   onAddTasks,
+  onSaveProfile,
+  onTaskChanged,
   orchestrator = false,
   onEdit,
   onRetry,
@@ -349,6 +432,8 @@ function Turns({
   between?: (index: number) => ReactNode
   onStartCard?: (offer: import('../shared/chat').CardOffer) => void
   onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
+  onSaveProfile?: (offer: ProfileOffer) => Promise<void>
+  onTaskChanged?: () => void
   orchestrator?: boolean
   onEdit?: (text: string) => boolean
   onRetry?: (text: string) => void
@@ -392,6 +477,8 @@ function Turns({
             onOpenNotebook={onOpenNotebook}
             onStartCard={onStartCard}
             onAddTasks={onAddTasks}
+            onSaveProfile={onSaveProfile}
+            onTaskChanged={onTaskChanged}
           />
         )}
         {m.summary ? (
@@ -554,6 +641,10 @@ function App() {
         reason: task.reason ?? 'Suggested by tutor',
       })
     }
+    refreshPlan((n) => n + 1)
+  }
+  const saveProfileOffer = async (offer: ProfileOffer) => {
+    await api('today', { action: 'profile', scope: offer.scope, note: offer.note })
     refreshPlan((n) => n + 1)
   }
   useEffect(() => {
@@ -1328,6 +1419,8 @@ function App() {
                       onOpenCitation={openViewer}
                       onOpenNotebook={setNotebookFileId}
                       onAddTasks={!busy ? addOfferedTasks : undefined}
+                      onSaveProfile={!busy ? saveProfileOffer : undefined}
+                      onTaskChanged={!busy ? () => refreshPlan((n) => n + 1) : undefined}
                     />
                   </section>
                 )}
@@ -1525,6 +1618,8 @@ function App() {
                               : undefined
                           }
                           onAddTasks={!busy && !demo ? addOfferedTasks : undefined}
+                          onSaveProfile={!busy && !demo ? saveProfileOffer : undefined}
+                          onTaskChanged={!busy && !personal.inCard ? () => refreshPlan((n) => n + 1) : undefined}
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
                         />
