@@ -147,7 +147,6 @@ test('correct a grade and inspect the old verdict after reload', async ({ page }
       return route.continue()
     })
     await page.goto(url)
-    await page.getByRole('button', { name: 'Plan', exact: true }).click() // collapse default-open Plan
     await page.getByLabel('Assess this submission').selectOption(targetId)
     const draft = page.getByLabel('Message tutor')
     await draft.fill('The factor is nonzero, so cancellation is valid.')
@@ -252,7 +251,6 @@ test('recovery: autosave, switch, park, finish, view and two-tab conflict', asyn
   const { app, url } = await setup()
   try {
     await page.goto(url)
-    await page.getByRole('button', { name: 'Plan', exact: true }).click() // collapse default-open Plan
     const draft = page.getByLabel('Message tutor')
     await draft.fill('first draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
@@ -344,7 +342,7 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
 
     await draft.fill('eigenvector stop-visual')
     await draft.press('Enter')
-    await expect(slider).toBeVisible()
+    await expect(slider).toHaveCount(2)
     await page.getByRole('button', { name: 'Stop' }).click()
     await expect(page.getByText('Turn stopped.')).toBeVisible()
     await expect(slider).toHaveCount(1)
@@ -386,6 +384,7 @@ test('Today saves the draft and starts a private focused recall check', async ({
       payload: { action: 'add', targetId: target.json().id },
     })
     expect(task.statusCode).toBe(200)
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(url)
     const composer = page.getByLabel('Message tutor')
     await composer.fill('Add review limits to my to-do list')
@@ -395,11 +394,15 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await page.getByLabel('Message tutor').fill('keep my draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
     const planner = page.getByLabel('Today planner')
-    await expect(planner).toBeVisible() // Plan is open by default, top right
-    await page.getByRole('button', { name: 'Plan', exact: true }).click()
-    await expect(planner).toHaveCount(0) // collapses
-    await page.getByRole('button', { name: 'Plan', exact: true }).click()
-    await expect(planner).toBeVisible() // and reopens
+    await expect(planner).toBeVisible()
+    await expect(page.getByRole('button', { name: /^(Plan|Collapse Today)$/ })).toHaveCount(0)
+    const workspace = (await page.locator('.workspaceBody').boundingBox())!
+    const column = (await page.locator('footer .column').boundingBox())!
+    const list = (await planner.boundingBox())!
+    expect(
+      Math.abs(column.x + column.width / 2 - (workspace.x + workspace.width / 2)),
+    ).toBeLessThan(1)
+    expect(list.x).toBeGreaterThanOrEqual(column.x + column.width)
     await expect(planner.getByRole('textbox')).toHaveCount(0)
     await expect(planner.getByText('Learner profile')).toHaveCount(0)
     await planner.getByRole('button', { name: 'Quick Check' }).click()

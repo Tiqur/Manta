@@ -312,7 +312,6 @@ function App() {
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
-  const [planning, plan] = useState(true)
   const [planRevision, refreshPlan] = useState(0)
   const [addingTask, setAddingTask] = useState(false)
   useEffect(() => {
@@ -596,7 +595,6 @@ function App() {
         await api('today', { action: 'add', title: addTask[1] })
         personal.clearDraftIf(input)
         refreshPlan((n) => n + 1)
-        plan(true)
       } catch {
         fail('Could not add that task. Use a title of 200 characters or fewer and try again.')
       } finally {
@@ -906,13 +904,6 @@ function App() {
           )}
           {!demo && (
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                aria-expanded={planning}
-                aria-controls="today-plan"
-                onClick={() => plan(!planning)}
-              >
-                Plan
-              </button>
               <button
                 type="button"
                 title="Notebook relay — status and controls"
@@ -1314,10 +1305,9 @@ function App() {
               </div>
             </footer>
           </div>
-          {!demo && planning && (
+          {!demo && (
             <Today
               revision={`${planRevision}:${busy}`}
-              close={() => plan(false)}
               flush={async () => !busy && !detour && personal.ready && personal.flush()}
               reload={personal.reload}
             />

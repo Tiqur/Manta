@@ -183,6 +183,11 @@ h4 {
   min-height: 0;
   min-width: 0;
 }
+.workspaceBody {
+  position: relative;
+  container-type: inline-size;
+  flex-direction: column;
+}
 .chatPane {
   flex-direction: column;
 }
@@ -682,26 +687,36 @@ h3 {
 }
 .planPanel {
   flex: none;
-  align-self: flex-start;
-  width: clamp(200px, 21vw, 300px);
-  max-height: 100%;
+  order: -1;
+  width: min(100%, 740px);
+  margin-inline: auto;
+  max-height: 23dvh;
   overflow: auto;
-  padding: 12px 16px;
+  padding: 12px 24px 4px;
   color: var(--sub);
 }
-@media (max-width: 1050px) {
-  .workspaceBody {
-    flex-direction: column;
-  }
+@container (min-width: 1140px) {
   .planPanel {
-    order: -1;
-    width: 100%;
-    max-height: 28dvh;
+    position: absolute;
+    inset: 22px max(16px, calc((100% - 1340px) / 2)) auto auto;
+    width: 176px;
+    max-height: calc(100% - 44px);
+    padding: 0;
   }
 }
 .planPanel h2 {
-  font: 600 15px var(--reading);
-  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 10px var(--chrome);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+.planPanel h2 svg {
+  width: 13px;
+  height: 13px;
 }
 .planPanel ul {
   list-style: none;
@@ -715,6 +730,37 @@ h3 {
   gap: 7px;
   padding-block: 4px;
   overflow-wrap: anywhere;
+  font: 14px/1.35 var(--reading);
+}
+.taskCheck {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  cursor: pointer;
+}
+.taskCheck > * {
+  grid-area: 1 / 1;
+}
+.taskCheck input {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  cursor: inherit;
+}
+.taskCheck input:hover,
+.taskCheck input:checked {
+  border-color: var(--sub);
+}
+.taskCheck svg {
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.taskCheck input:checked + svg {
+  visibility: visible;
 }
 .planPanel small,
 .planPanel .doneTask {

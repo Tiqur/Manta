@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronUp } from 'lucide-react'
+import { Check, ListTodo } from 'lucide-react'
 import { api } from './api.ts'
 
 type Task = {
@@ -12,12 +12,10 @@ type Task = {
 }
 
 export function Today({
-  close,
   flush,
   reload,
   revision,
 }: {
-  close: () => void
   flush: () => Promise<boolean>
   reload: () => Promise<void>
   revision: string
@@ -71,7 +69,6 @@ export function Today({
         parentRevision: active?.revision ?? null,
       })
       await reload()
-      close()
     } catch {
       fail('Could not start the check.')
     } finally {
@@ -81,12 +78,9 @@ export function Today({
 
   return (
     <section id="today-plan" className="planPanel" aria-label="Today planner">
-      <div className="row between">
-        <h2>Today</h2>
-        <button type="button" aria-label="Collapse Today" onClick={close}>
-          <ChevronUp />
-        </button>
-      </div>
+      <h2>
+        <ListTodo aria-hidden="true" /> Today
+      </h2>
       {error && <p role="alert">{error}</p>}
       {tasks?.length === 0 && <small>No tasks yet.</small>}
       {!!tasks?.length && (
@@ -96,13 +90,16 @@ export function Today({
               {task.targetId ? (
                 <span aria-hidden="true">{task.complete ? '✓' : '○'}</span>
               ) : (
-                <input
-                  type="checkbox"
-                  aria-label={task.title}
-                  checked={task.complete}
-                  disabled={busy}
-                  onChange={() => void toggle(task)}
-                />
+                <label className="taskCheck">
+                  <input
+                    type="checkbox"
+                    aria-label={task.title}
+                    checked={task.complete}
+                    disabled={busy}
+                    onChange={() => void toggle(task)}
+                  />
+                  <Check aria-hidden="true" />
+                </label>
               )}
               <span className={task.complete ? 'doneTask' : undefined}>{task.title}</span>
               {task.deadline && <small>{task.deadline}</small>}
