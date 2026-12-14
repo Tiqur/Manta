@@ -7,6 +7,7 @@ export type Catalog = Record<
   { connected: boolean; models: string[]; environment: boolean }
 >
 export type Message = {
+  feedback?: Feedback[]
   role: 'user' | 'assistant'
   text: string
   summary?: string
@@ -153,7 +154,16 @@ export type Submission = Choice & {
   text: string
   intent: 'message' | 'hint'
 }
+export type Feedback = {
+  title: string
+  outcome: string
+  help: string
+  reason: string
+  sourceRef: string
+  failureMode: string | null
+}
 export type Turn = {
+  feedback?: Feedback[]
   id: string
   blockId: string
   userText: string
@@ -167,7 +177,16 @@ export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
   return (
     !!v &&
-    Object.keys(v).length === 8 &&
+    Object.keys(v).length === (v.evidence === undefined ? 8 : 9) &&
+    (v.evidence === undefined ||
+      (v.intent === 'message' &&
+        !!v.evidence &&
+        typeof v.evidence === 'object' &&
+        Object.keys(v.evidence).length === 1 &&
+        ('repairOf' in v.evidence
+          ? typeof v.evidence.repairOf === 'string'
+          : Array.isArray(v.evidence.targetIds) &&
+            v.evidence.targetIds.every((id) => typeof id === 'string')))) &&
     providers.includes(v.provider) &&
     typeof v.model === 'string' &&
     ['low', 'medium', 'high'].includes(v.effort) &&

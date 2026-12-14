@@ -33,6 +33,8 @@ References point to saved messages, hints, page versions or regions on that atte
 
 **M8c M tests:** an eigenvalue exercise with correct cofactor expansion, later sign hint for factoring, and independent null-space step must not mark every target assisted. A triangular shortcut earns no expansion credit. A valid different proof earns credit only for observed skills. Resubmitting the same assessment doubles nothing. Click a disputed observation → inspect original line → correct it → see affected dates recompute.
 
+M8b implementation contract: grade only explicitly targeted submissions. Bind tool input to the current saved turn/revision, intended target IDs and attached sources. Stage one batch; only the winning complete transition writes an assessment. A repair copies earlier observations into the new effective assessment without changing their original sources. Prior unscoped help prevents independent credit; no retroactive changes after Scratch. Test Stop after staging and replay. See `src/server/{evidence,study-store,chat,runtime}.ts`.
+
 ## M9 · One scheduler
 
 **M9a M:** pure `src/server/reviews.ts` folds accepted first-performance observations chronologically. No model calls. Proposed initial gaps in local calendar days: `[1,3,7,14,30,60]`. Start at index 0. Use a stable tie breaker for equal timestamps. A target without evidence starts untested, not overdue. Compute local study dates using a configurable `studyDayStartHour` (default `5` AM local) so late-night study past midnight stays on the same study day.

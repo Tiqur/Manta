@@ -219,6 +219,17 @@ function Turns({
           )
         )}
         {m.text && <Prose text={m.text} />}
+        {m.feedback?.map((f) => (
+          <details className="reason" key={f.title + f.sourceRef}>
+            <summary>
+              {f.title} · {f.outcome} · {f.help === 'unknown' ? 'help uncertain' : f.help}
+            </summary>
+            <Prose text={f.reason} />
+            <small>
+              {f.failureMode?.replace('_', ' ')} · {f.sourceRef}
+            </small>
+          </details>
+        ))}
       </div>
     ),
   )
@@ -278,6 +289,15 @@ function App() {
   const [draft, type] = useState('')
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
+  const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
+  const [target, setTarget] = useState('')
+  useEffect(() => {
+    if (!demo)
+      void api('targets')
+        .then(setTargets)
+        .catch(() => fail('Could not load assessment targets.'))
+  }, [])
+  useEffect(() => setTarget(''), [personal.active?.id])
   const retry = personal.retry
   const [busy, wait] = useState(false)
   const [scratch, openScratch] = useState(false)
@@ -531,7 +551,14 @@ function App() {
       wait(true)
       pinned.current = true
       try {
-        await personal.submit(choice, input, intent, intent === 'message' ? input : draft)
+        await personal.submit(
+          choice,
+          input,
+          intent,
+          intent === 'message' ? input : draft,
+          intent === 'message' && target ? { targetIds: [target] } : undefined,
+        )
+        if (intent === 'message') setTarget('')
       } finally {
         wait(false)
       }
@@ -666,6 +693,22 @@ function App() {
                 <button type="button" title="Notebook preview" onClick={() => show('Notebook')}>
                   <NotebookPen />
                 </button>
+                {!demo && targets.length > 0 && (
+                  <select
+                    aria-label="Assess this submission"
+                    style={{ maxWidth: '35vw' }}
+                    value={target}
+                    disabled={busy}
+                    onChange={(e) => setTarget(e.target.value)}
+                  >
+                    <option value="">No assessment</option>
+                    {targets.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   title={detour ? 'Finish the detour first (no nesting)' : 'Scratch chat (Ctrl+J)'}

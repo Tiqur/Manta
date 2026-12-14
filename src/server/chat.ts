@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
+import { assessmentFor } from './assessment.ts'
 import {
   isSubmission,
   isChat,
@@ -172,6 +173,7 @@ export function registerChat(
     try {
       res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       if (accepted) send({ accepted: true, ...accepted })
+      const assessment = id && lib ? assessmentFor(store.db, id) : undefined
       await run(
         models,
         chat,
@@ -192,6 +194,7 @@ export function registerChat(
         id && lib
           ? {
               searchFiles: lib.searchFiles,
+              assessment: assessment?.tool,
               readPages: lib.readPages,
               coursesNote: lib.courseNote(),
               onArtifact: (artifact: ToolArtifact) => {
@@ -207,7 +210,9 @@ export function registerChat(
         notebookPageIds,
       )
       if (!answer.trim() || controller.signal.aborted) throw Error('Incomplete')
-      const turn = id ? store.finish(id, 'complete', answer, visuals, artifacts) : undefined
+      const turn = id
+        ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit)
+        : undefined
       send({ done: true, turn })
     } catch {
       if (id) send({ done: true, turn: store.finish(id, 'interrupted') })

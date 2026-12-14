@@ -147,6 +147,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
+  const feedbackFor = db.prepare(
+    `SELECT g.title,o.outcome,o.help,o.reason,o.sourceRef,o.failureMode FROM attempt_work w JOIN assessments a ON a.attemptId=w.attemptId AND a.effective=1 JOIN observations o ON o.assessmentId=a.id AND o.revision=w.revision JOIN targets g ON g.id=o.targetId WHERE w.turnId=?`,
+  )
   function turnOut(row: Record<string, unknown>): Turn {
     const {
       visuals,
@@ -162,8 +165,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     }
     const parsedVisuals = parseVisuals(visuals)
     const parsedArtifacts = parseArtifacts(artifacts)
+    const feedback = feedbackFor.all(rest.id) as Turn['feedback']
     return {
       ...rest,
+      ...(feedback?.length ? { feedback } : {}),
       ...(parsedVisuals ? { visuals: parsedVisuals } : {}),
       ...(parsedArtifacts ? { artifacts: parsedArtifacts } : {}),
     }
@@ -457,8 +462,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     answer: string | null = null,
     visuals?: VisualSpec[],
     artifacts?: ToolArtifact[],
+    commitAssessment?: (turnId: string, now: number) => void,
   ) {
     return atomic(() => {
+      if (get(key).status !== 'pending') return get(key)
       if (visuals?.length || artifacts?.length)
         db.prepare(
           "UPDATE turns SET status=?,tutorText=?,visuals=?,artifacts=? WHERE id=? AND status='pending'",
@@ -475,6 +482,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           answer,
           id(key),
         )
+      if (status === 'complete') commitAssessment?.(key, clock())
       return get(key)
     })
   }

@@ -363,6 +363,7 @@ export function usePersonal(
     text: string,
     intent: Submission['intent'],
     draftText: string,
+    evidence?: Submission['evidence'],
   ) {
     const turnId = crypto.randomUUID(),
       controller = new AbortController()
@@ -391,6 +392,7 @@ export function usePersonal(
         turnId,
         text,
         intent,
+        evidence,
       }
       dispatched = true
       const result = await stream(
@@ -470,6 +472,7 @@ export function usePersonal(
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
+        feedback: t.feedback,
       },
       ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
       ...(t.artifacts ?? []).map<Message>((artifact) => ({

@@ -72,6 +72,67 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test.each(['complete', 'stop', 'invalid', 'hint'])(
+  'M8b: scoped assessment %s',
+  async (scenario) => {
+    let targetId = '',
+      calls = 0
+    const a = setup(async (_, chat, signal, emit, summary, visual, kit) => {
+      calls++
+      const tool = kit?.assessment
+      if (!tool) throw Error('missing tool')
+      await tool.execute('call', {
+        observations: [
+          {
+            targetId,
+            sourceRef: scenario === 'invalid' ? 'turn:forged' : 'turn:one',
+            outcome: 'correct',
+            help: 'independent',
+            reason: 'Correct expansion',
+          },
+        ],
+      })
+      if (scenario === 'stop') a.store.finish('one', 'stopped')
+      emit('feedback')
+    })
+    try {
+      await a.post('blocks', initial)
+      targetId = (
+        await a.post('targets', {
+          kind: 'procedure',
+          title: 'Expansion',
+          action: 'Expand',
+          countsWhen: 'Without cues',
+        })
+      ).json().id
+      if (scenario === 'hint') {
+        a.store.begin({ ...request, turnId: 'cue', intent: 'hint', text: 'Hint' })
+        a.store.finish('cue', 'stopped')
+      }
+      const payload = {
+        ...request,
+        revision: scenario === 'hint' ? 1 : 0,
+        evidence: { targetIds: [targetId] },
+      }
+      await a.post('chat', payload)
+      const replay = (await a.post('chat', payload)).json()
+      expect(calls).toBe(1)
+      expect(replay.status).toBe(scenario === 'stop' ? 'stopped' : 'complete')
+      const [attempt] = (await a.app.inject('/api/blocks/b/attempts')).json()
+      if (scenario === 'invalid' || scenario === 'stop') {
+        expect(attempt.assessments).toEqual([])
+        expect(attempt.assessmentStatus).toBe('pending')
+      } else {
+        expect(attempt.assessments).toHaveLength(1)
+        expect(replay.feedback).toMatchObject([
+          { help: scenario === 'hint' ? 'unknown' : 'independent', reason: 'Correct expansion' },
+        ])
+      }
+    } finally {
+      await a.app.close()
+    }
+  },
+)
 test('commit, stale replay, hint privacy, provider failure, restart and retry context', async () => {
   const prompts: string[][] = []
   const run: typeof tutor = async (_, chat, signal, emit) => {
