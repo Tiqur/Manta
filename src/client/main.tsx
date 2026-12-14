@@ -275,13 +275,13 @@ function Turns({
       </div>
     ),
   )
-  return between ? (
+  return between || orchestrator ? (
     <>
-      {between(0)}
+      {between?.(0)}
       {rows.map((row, i) => (
         <Fragment key={i}>
           {orchestrator ? <div className="orchestratorTurn">{row}</div> : row}
-          {between(i + 1)}
+          {between?.(i + 1)}
         </Fragment>
       ))}
     </>
@@ -1028,10 +1028,15 @@ function App() {
                   </details>
                 ))}
                 {!demo && personal.activeCard && !personal.viewing && (
-                  <aside className="orchestratorPreview" aria-label="Previous orchestrator reply">
-                    <span>Orchestrator</span>
-                    {personal.orchestratorPreview && <p>{personal.orchestratorPreview}</p>}
-                  </aside>
+                  <section className="orchestratorContext" aria-label="Orchestrator chat">
+                    <div className="chatRole orchestratorRole">Orchestrator</div>
+                    <Turns
+                      messages={personal.orchestratorMessages}
+                      orchestrator
+                      onOpenCitation={openViewer}
+                      onOpenNotebook={setNotebookFileId}
+                    />
+                  </section>
                 )}
                 <article
                   className={

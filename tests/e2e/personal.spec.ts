@@ -483,10 +483,13 @@ test('lesson and problem study cards return to the main draft and reopen after r
     await page.getByLabel('Lesson topic').fill('Compactness')
     await page.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(composer).toHaveValue('')
-    await expect(
-      page.getByRole('complementary', { name: 'Previous orchestrator reply' }),
-    ).toContainText('saved answer')
-    await expect(page.locator('.activeStudyCard')).toContainText('Compactness')
+    await expect(page.getByRole('region', { name: 'Orchestrator chat' })).toContainText(
+      'saved answer',
+    )
+    await expect(page.locator('.orchestratorContext + .activeStudyCard')).toContainText(
+      'Compactness',
+    )
+    await expect(page).toHaveURL(url + '/')
     await composer.fill('lesson draft')
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     const lesson = page.getByRole('article', { name: 'lesson: Compactness' })

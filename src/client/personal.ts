@@ -20,7 +20,7 @@ export type Active = Summary & {
 }
 export type Parked = { id: string; blockId: string; question: string; createdAt: number }
 type Snapshot = {
-  orchestratorPreview?: string | null
+  orchestratorTurns?: Turn[]
   cards: {
     blockId: string
     parentId: string
@@ -546,7 +546,7 @@ export function usePersonal(
       })),
     inCard: cards.some((c) => c.blockId === activeId),
     activeCard: cards.find((c) => c.blockId === activeId),
-    orchestratorPreview: state?.orchestratorPreview,
+    orchestratorMessages: toMessages(state?.orchestratorTurns ?? []),
     startCard,
     viewing: viewing ? { ...viewing, messages: toMessages(viewing.turns) } : undefined,
     saveStatus,
