@@ -4,4 +4,6 @@ cd "$(dirname "$0")/.."
 if ! command -v node >/dev/null; then exec nix develop -c bash scripts/study "$@"; fi
 if [ ! -d node_modules ]; then npm ci; fi
 if [ "$#" -eq 0 ]; then set -- run dev; fi
+# One canonical preview port unless the owner explicitly overrides MANTA_PORT.
+export MANTA_PORT="${MANTA_PORT:-4317}"
 exec npm "$@"
