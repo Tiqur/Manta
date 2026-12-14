@@ -27,12 +27,124 @@ async function upload(courseId: string, file: File, role: string) {
   return res.json()
 }
 
+type CoverageRow = {
+  id: string
+  kind: string
+  title: string
+  group: string
+  sourceFileId?: string | null
+  sourcePage?: number | null
+  schedule: {
+    status: 'untested' | 'assisted' | 'missed' | 'independent'
+    due: boolean
+    dueKey: string | null
+    lastFailureMode: string | null
+    lastAt: number | null
+  }
+}
+
+const statusLabel = {
+  untested: 'Untested',
+  assisted: 'Assisted',
+  missed: 'Missed',
+  independent: 'First independent',
+} as const
+
+export function CoveragePanel({
+  courseId,
+  fail,
+  openViewer,
+  openBlock,
+}: {
+  courseId: string
+  fail: (s: string) => void
+  openViewer: (fileId: string, page: number) => void
+  openBlock?: (blockId: string) => void
+}) {
+  const [group, setGroup] = useState<'section' | 'type'>('section')
+  const [dueOnly, setDueOnly] = useState(false)
+  const [rows, setRows] = useState<CoverageRow[]>([])
+  useEffect(() => {
+    if (!courseId) return
+    void api(
+      `coverage?courseId=${encodeURIComponent(courseId)}&group=${group}${dueOnly ? '&due=1' : ''}`,
+    )
+      .then((r) => setRows(r as CoverageRow[]))
+      .catch(() => fail('Could not load coverage.'))
+  }, [courseId, group, dueOnly, fail])
+  const groups = [...new Set(rows.map((r) => r.group))]
+  return (
+    <section aria-label="Course coverage">
+      <h3>Coverage</h3>
+      <div className="row">
+        <label>
+          Group by
+          <select
+            aria-label="Coverage grouping"
+            value={group}
+            onChange={(e) => setGroup(e.target.value as 'section' | 'type')}
+          >
+            <option value="section">Section</option>
+            <option value="type">Type</option>
+          </select>
+        </label>
+        <label className="row" style={{ alignItems: 'center', gap: 6 }}>
+          <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
+          Due only
+        </label>
+      </div>
+      {rows.length === 0 && <p>No targets yet. Add one from a study session to start coverage.</p>}
+      {groups.map((g) => (
+        <div key={g}>
+          <h4>{g}</h4>
+          {rows
+            .filter((r) => r.group === g)
+            .map((r) => (
+              <div className="row between" key={r.id + r.group}>
+                <span>
+                  {r.title} · {r.kind} · {statusLabel[r.schedule.status]}
+                  {r.schedule.due ? ` · Due ${r.schedule.dueKey ?? ''}` : ''}
+                  {r.schedule.lastFailureMode && r.schedule.status !== 'independent'
+                    ? ` · last: ${r.schedule.lastFailureMode}`
+                    : ''}
+                </span>
+                <span className="row">
+                  {r.sourceFileId && (
+                    <button onClick={() => openViewer(r.sourceFileId!, r.sourcePage ?? 1)}>Source</button>
+                  )}
+                  <button
+                    disabled={!r.schedule.lastAt}
+                    onClick={async () => {
+                      try {
+                        const history = (await api(`targets/${r.id}/history`)) as {
+                          attempts: { blockId: string }[]
+                        }
+                        const last = history.attempts.at(-1)
+                        if (last) openBlock?.(last.blockId)
+                      } catch {
+                        fail('Could not open the original attempt.')
+                      }
+                    }}
+                  >
+                    Attempts
+                  </button>
+                </span>
+              </div>
+            ))}
+        </div>
+      ))}
+    </section>
+  )
+}
+
 export function CoursesPanel({
   fail,
   openViewer,
+  openBlock,
 }: {
   fail: (s: string) => void
   openViewer: (fileId: string, page: number) => void
+  openBlock?: (blockId: string) => void
 }) {
   const [courses, setCourses] = useState<Course[]>([])
   const [selected, setSelected] = useState('')
@@ -183,6 +295,7 @@ export function CoursesPanel({
               </button>
             </div>
           ))}
+          <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} />
           <form
             className="row"
             onSubmit={(e) => {

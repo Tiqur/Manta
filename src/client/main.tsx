@@ -1580,7 +1580,13 @@ function App() {
                   ))}
                 </>
               )}
-              {panel === 'Courses' && <CoursesPanel fail={fail} openViewer={openViewer} />}
+              {panel === 'Courses' && (
+                <CoursesPanel
+                  fail={fail}
+                  openViewer={openViewer}
+                  openBlock={(blockId) => void personal.viewBlock(blockId)}
+                />
+              )}
               {panel === 'Document' &&
                 (viewer ? (
                   <DocumentViewer

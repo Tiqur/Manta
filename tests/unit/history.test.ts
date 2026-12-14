@@ -1,0 +1,244 @@
+import Fastify from 'fastify'
+import { test, expect, afterEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { registerStudy } from '../../src/server/study-store.ts'
+import { registerLibrary } from '../../src/server/library.ts'
+import { registerChat } from '../../src/server/chat.ts'
+import { makeHistory } from '../../src/server/history.ts'
+import type { tutorModels, tutor, TutorToolKit } from '../../src/server/runtime.ts'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()!()
+})
+
+function setup(dir = mkdtempSync(join(tmpdir(), 'manta-history-'))) {
+  const kits: (TutorToolKit | undefined)[] = []
+  const run = (async (
+    _models: unknown,
+    _chat: unknown,
+    _signal: unknown,
+    emit: (t: string) => void,
+    _summary: unknown,
+    _visual: unknown,
+    kit: TutorToolKit | undefined,
+  ) => {
+    kits.push(kit)
+    emit('ok')
+  }) as unknown as typeof tutor
+  const app = Fastify(),
+    store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
+  registerChat(
+    app,
+    store,
+    { getModel: () => true, checkAuth: async () => true } as unknown as ReturnType<
+      typeof tutorModels
+    >,
+    run,
+    lib,
+  )
+  cleanup.push(async () => {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  async function api(url: string, payload?: object, status = 200) {
+    const r = await app.inject({ url: '/api/' + url, method: payload ? 'POST' : 'GET', payload })
+    expect(r.statusCode, r.body).toBe(status)
+    return r.json()
+  }
+  const chat = (over: object = {}) =>
+    app.inject({
+      url: '/api/chat',
+      method: 'POST',
+      payload: {
+        provider: 'openrouter',
+        model: 'test',
+        effort: 'low',
+        blockId: 'b',
+        turnId: 't1',
+        intent: 'message',
+        text: 'diagonalizable eigenvalue work',
+        revision: 0,
+        ...over,
+      },
+    })
+  return { api, app, store, dir, kits, chat }
+}
+
+const targetBody = {
+  kind: 'procedure',
+  title: 'Diagonalize',
+  action: 'Diagonalize a matrix',
+  countsWhen: 'Independent written diagonalization',
+}
+
+test('history FTS recalls turns across blocks and read_block clamps ranges', async () => {
+  const { api, store, chat } = setup()
+  await api('blocks', {
+    id: 'b',
+    mode: 'learn',
+    title: 'Eigen deep dive',
+    problem: 'Show the matrix has eigenvalue diagonalizable form',
+    draft: 'diagonalizable eigenvalue work',
+  })
+  const r = await chat()
+  expect(r.statusCode).toBe(200)
+  const history = makeHistory(store.db, store.historyFts)
+  const found = history.searchHistory({ query: 'diagonalizable eigenvalue' })
+  expect(found.error).toBeUndefined()
+  expect(found.hits.some((h) => h.blockId === 'b' && h.kind === 'turn')).toBe(true)
+  expect(found.hits.some((h) => h.kind === 'block')).toBe(true)
+  const range = history.readBlock({ blockId: 'b', from: 1, to: 999 })
+  expect('error' in range).toBe(false)
+  if (!('error' in range)) {
+    expect(range.turns).toHaveLength(1)
+    expect(range.turns[0].tutorText).toBe('ok')
+  }
+  expect(history.readBlock({ blockId: 'nope' })).toMatchObject({ error: 'unknown-block' })
+  expect(history.searchHistory({ query: 'diagonalizable', courseId: 'ghost' })).toMatchObject({
+    error: 'unknown-course',
+  })
+})
+
+test('history tools are withheld from a cold practice attempt but present for learn and later practice', async () => {
+  const { api, kits, chat } = setup()
+  await api('blocks', {
+    id: 'b',
+    mode: 'practice',
+    title: 'Cold',
+    problem: 'Factor x^2-1',
+    draft: 'diagonalizable eigenvalue work',
+  })
+  await chat()
+  expect(kits.at(-1)?.historyTools).toBeUndefined() // cold first attempt
+  await api('blocks', {
+    id: 'learn1',
+    mode: 'learn',
+    title: 'Learn',
+    problem: 'Why eigenvectors',
+    draft: 'diagonalizable eigenvalue work',
+  })
+  await chat({ blockId: 'learn1', turnId: 't2' })
+  expect(kits.at(-1)?.historyTools?.map((t) => t.name)).toEqual([
+    'search_history',
+    'read_block',
+    'get_target_history',
+  ])
+  // Practice block now has a completed turn: recall is allowed.
+  await chat({ turnId: 't3', intent: 'hint' })
+  expect(kits.at(-1)?.historyTools).toHaveLength(3)
+})
+
+test('coverage shows due evidence, disputes drop out of the schedule, and links never certify', async () => {
+  const { api, store } = setup()
+  const course = await api('courses', { id: 'c1', title: 'LinAlg' })
+  expect(course.id).toBe('c1')
+  const t = await api('targets', { ...targetBody, courseId: 'c1', section: 'Chapter 2' })
+  const other = await api('targets', {
+    ...targetBody,
+    title: 'Eigenbasis',
+    courseId: 'c1',
+    section: 'Chapter 2',
+  })
+  await api('blocks', {
+    id: 'b',
+    mode: 'practice',
+    title: 'Practice',
+    problem: 'Diagonalize',
+    draft: 'work',
+  })
+  store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: 'b',
+    turnId: 'one',
+    intent: 'message',
+    text: 'work',
+    revision: 0,
+    evidence: { targetIds: [t.id] },
+  } as never)
+  store.finish('one', 'complete', 'ok')
+  store.db.exec(`INSERT INTO assessments VALUES('grade','one','one','tutor',1,NULL,NULL,1);
+    UPDATE attempts SET assessmentStatus='assessed', submittedAt=${Date.now() - 2 * 86_400_000};`)
+  store.db
+    .prepare(
+      "INSERT INTO observations VALUES('obs','one','grade',?,0,'turn:one','correct','independent','execution','solid',1)",
+    )
+    .run(t.id)
+
+  const coverage = await api('coverage?courseId=c1&group=section')
+  const dueRow = coverage.find((r: { id: string }) => r.id === t.id)
+  expect(dueRow).toMatchObject({
+    group: 'Chapter 2',
+    schedule: { status: 'independent', due: true, lastFailureMode: 'execution' },
+  })
+  expect(coverage.find((r: { id: string }) => r.id === other.id).schedule.status).toBe('untested')
+  const dueOnly = await api('coverage?courseId=c1&due=1')
+  expect(dueOnly.map((r: { id: string }) => r.id)).toEqual([t.id])
+  const byType = await api('coverage?courseId=c1&group=type')
+  expect(byType.find((r: { id: string }) => r.id === t.id).group).toBe('procedure')
+
+  // Dispute the grade: the schedule effect disappears on the next fold.
+  const disputed = await api('attempts/one/override', {
+    observationId: 'obs',
+    outcome: 'unclear',
+    reason: 'I misread my own work.',
+  })
+  expect(disputed.assessmentStatus).toBe('disputed')
+  const after = await api(`targets/${t.id}/schedule`)
+  expect(after.schedule).toMatchObject({ status: 'untested', dueKey: null, due: false })
+
+  // A prerequisite link suggests a diagnostic; it never certifies the linked target.
+  await api('target-links', { fromId: t.id, toId: other.id, relation: 'prerequisite' })
+  const linked = await api('coverage?courseId=c1')
+  expect(linked.find((r: { id: string }) => r.id === other.id).schedule.status).toBe('untested')
+  expect(await api(`target-links?targetId=${other.id}`)).toHaveLength(1)
+  expect(await api('target-links', { fromId: t.id, toId: t.id, relation: 'related' }, 400).catch((e) => e)).toBeTruthy()
+})
+
+test('settings round-trip and exports preserve sections, links and rebuilt history', async () => {
+  const { api, store } = setup()
+  expect(await api('settings')).toEqual({ studyDayStartHour: 5 })
+  expect(await api('settings', { studyDayStartHour: 4 })).toEqual({ studyDayStartHour: 4 })
+  expect(await api('settings', { studyDayStartHour: 24 }, 400)).toBeTruthy()
+  const t = await api('targets', { ...targetBody, section: 'Chapter 1' })
+  await api('sections/targets', { targetId: t.id, section: 'Chapter 3' })
+  const u = await api('targets', { ...targetBody, title: 'Second' })
+  await api('target-links', { fromId: t.id, toId: u.id, relation: 'prerequisite', conditions: 'needs basis' })
+  await api('blocks', {
+    id: 'b',
+    mode: 'learn',
+    title: 'Recall me',
+    problem: 'eigenvalue diagonalizable',
+    draft: 'eigenvalue diagonalizable attempt',
+  })
+  store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: 'b',
+    turnId: 'one',
+    intent: 'message',
+    text: 'eigenvalue diagonalizable attempt',
+    revision: 0,
+  } as never)
+  store.finish('one', 'complete', 'eigenvalue diagonalizable feedback')
+
+  const archive = await api('export')
+  const dest = setup()
+  await dest.api('import', archive)
+  await dest.api('import', archive) // idempotent, including two sections on one target
+  const coverage = await dest.api('coverage')
+  expect(coverage.filter((r: { id: string }) => r.id === t.id).map((r: { group: string }) => r.group).sort()).toEqual([
+    'Chapter 1',
+    'Chapter 3',
+  ])
+  expect(await dest.api('target-links')).toHaveLength(1)
+  expect(await dest.api('settings')).toEqual({ studyDayStartHour: 4 })
+  const destHistory = makeHistory(dest.store.db, dest.store.historyFts)
+  expect(destHistory.searchHistory({ query: 'eigenvalue diagonalizable' }).hits.length).toBeGreaterThan(0)
+})

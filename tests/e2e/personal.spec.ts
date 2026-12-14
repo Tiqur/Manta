@@ -328,6 +328,40 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
   }
 })
 
+test('coverage: course panel lists targets by section with untested status', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/courses',
+      payload: { id: 'c9', title: 'Coverage Course' },
+    })
+    await app.inject({
+      method: 'POST',
+      url: '/api/targets',
+      payload: {
+        kind: 'procedure',
+        title: 'Diagonalize a matrix',
+        action: 'Diagonalize',
+        countsWhen: 'Independent written work',
+        courseId: 'c9',
+        section: 'Chapter 3',
+      },
+    })
+    await page.goto(url)
+    await page.getByRole('button', { name: 'Courses' }).click()
+    await page.getByRole('button', { name: /Coverage Course/ }).click()
+    await expect(page.getByRole('heading', { name: 'Coverage' })).toBeVisible()
+    await expect(page.getByText('Chapter 3')).toBeVisible()
+    await expect(page.getByText(/Diagonalize a matrix · procedure · Untested/)).toBeVisible()
+    await page.getByLabel('Coverage grouping').selectOption('type')
+    await expect(page.getByText('procedure', { exact: true }).first()).toBeVisible()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('library: upload in Courses, tutor citation opens the document viewer', async ({ page }) => {
   const { app, url } = await setup()
   try {

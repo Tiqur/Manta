@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { exportEvidence, importEvidence } from './evidence.ts'
+import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
@@ -517,6 +517,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
         )
       }
       importEvidence(db, b.evidence)
+      rebuildHistory(db)
     })
     return { ok: true, counts }
   })

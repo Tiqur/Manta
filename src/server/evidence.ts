@@ -2,6 +2,21 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { outcomes, targetKinds } from '../shared/evidence.ts'
+import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.ts'
+import { makeHistory } from './history.ts'
+
+export const HISTORY_BACKFILL_SQL = `
+INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+SELECT userText || ' ' || coalesce(tutorText,''),blockId,id,'turn',NULL,createdAt FROM turns;
+INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+SELECT title || ' ' || problem,id,id,'block',NULL,updatedAt FROM blocks;
+INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+SELECT reason,(SELECT blockId FROM attempts WHERE id=attemptId),id,'observation',targetId,createdAt FROM observations;`
+// Imported turns/blocks/observations fire the history triggers, but a legacy archive
+// may restore rows in an order that double-counts; a clean rebuild is simplest.
+export function rebuildHistory(db: DatabaseSync) {
+  db.exec('DELETE FROM history_fts;' + HISTORY_BACKFILL_SQL)
+}
 
 export const EVIDENCE_SQL = `CREATE TABLE IF NOT EXISTS targets (
   id TEXT PRIMARY KEY,
@@ -81,7 +96,12 @@ const tables = [
   'attempt_work',
   'assessments',
   'observations',
+  'section_targets',
+  'target_links',
+  'settings',
 ] as const
+// Added in v9: older archives legitimately lack these.
+const optionalTables: readonly string[] = ['section_targets', 'target_links', 'settings']
 export function exportEvidence(db: DatabaseSync) {
   return Object.fromEntries(
     tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]),
@@ -93,19 +113,25 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
   const data = object(value)
   try {
     for (const table of tables) {
-      const rows = data[table]
+      let rows = data[table]
+      if (!Array.isArray(rows) && optionalTables.includes(table)) rows = []
       if (!Array.isArray(rows)) invalid('Incomplete evidence archive')
       const columns = db
         .prepare(`PRAGMA table_info(${table})`)
         .all()
         .map((c) => String(c.name))
       const pk = columns[0]
-      const lookup = db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`)
       const insert = db.prepare(`INSERT INTO ${table} VALUES(${columns.map(() => '?').join(',')})`)
       for (const item of rows) {
         const row = object(item),
           key = field(row[pk], 128),
-          existing = lookup.get(key)
+          // section_targets has a composite key; the first column alone is not unique.
+          existing =
+            table === 'section_targets'
+              ? db
+                  .prepare('SELECT * FROM section_targets WHERE targetId=? AND section=?')
+                  .get(key, String(row.section))
+              : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
         if (existing) {
           if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
           continue
@@ -298,6 +324,13 @@ export function registerEvidence(
       page ?? null,
       clock(),
     )
+    if (b.section !== undefined)
+      db.prepare('INSERT INTO section_targets VALUES(?,?,?,?)').run(
+        id,
+        field(b.section, 200),
+        course,
+        clock(),
+      )
     return db.prepare('SELECT * FROM targets WHERE id=?').get(id)
   })
   app.get('/api/targets', async (req) => {
@@ -347,5 +380,130 @@ export function registerEvidence(
             .map((r) => ({ ...r, effective: !!r.effective, observations: observations.all(r.id) })),
         }
       })
+  })
+
+  // --- M9/M10: settings, schedules, coverage, sections, links ---
+
+  app.get('/api/settings', async () => ({ studyDayStartHour: studyDayStartHour(db) }))
+  app.post('/api/settings', async (req) =>
+    atomic(() => {
+      const b = object(req.body)
+      if (Object.keys(b).length !== 1 || b.studyDayStartHour === undefined)
+        invalid('Expected studyDayStartHour')
+      const hour = b.studyDayStartHour
+      if (typeof hour !== 'number' || !Number.isSafeInteger(hour) || hour < 0 || hour > 23)
+        invalid('Study day must start at hour 0-23')
+      db.prepare('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
+        'studyDayStartHour',
+        String(hour),
+      )
+      return { studyDayStartHour: hour }
+    }),
+  )
+
+  const untested = (targetId: string): TargetSchedule => ({
+    targetId,
+    status: 'untested',
+    intervalIndex: null,
+    dueKey: null,
+    due: false,
+    lastFailureMode: null,
+    lastAt: null,
+    advances: 0,
+  })
+
+  app.get<{ Params: { id: string } }>('/api/targets/:id/schedule', async (req, res) => {
+    const targetId = field(req.params.id, 128)
+    const target = db.prepare('SELECT * FROM targets WHERE id=?').get(targetId)
+    if (!target) return res.code(404).send({ error: 'Unknown target' })
+    return { target, schedule: allSchedules(db, clock()).get(targetId) ?? untested(targetId) }
+  })
+
+  app.get<{ Params: { id: string } }>('/api/targets/:id/history', async (req, res) => {
+    const targetId = field(req.params.id, 128)
+    const result = makeHistory(db, false).getTargetHistory({ targetId })
+    if ('error' in result) return res.code(404).send({ error: result.error })
+    return result
+  })
+
+  app.get('/api/coverage', async (req) => {
+    const q = object(req.query),
+      course = q.courseId === undefined ? null : field(q.courseId, 128),
+      byType = q.group === 'type',
+      dueOnly = q.due === '1'
+    const schedules = allSchedules(db, clock())
+    const sectionRows = db.prepare('SELECT targetId,section FROM section_targets').all() as {
+      targetId: string
+      section: string
+    }[]
+    const sectionsOf = new Map<string, string[]>()
+    for (const r of sectionRows) sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
+    const targets = db
+      .prepare('SELECT * FROM targets WHERE (? IS NULL OR courseId=?) ORDER BY kind,title')
+      .all(course, course)
+    const rows = []
+    for (const t of targets as Record<string, unknown>[]) {
+      const schedule = schedules.get(String(t.id)) ?? untested(String(t.id))
+      if (dueOnly && !schedule.due) continue
+      const base = { ...t, schedule, sections: sectionsOf.get(String(t.id)) ?? [] }
+      if (byType) rows.push({ ...base, group: String(t.kind) })
+      else
+        for (const section of base.sections.length ? base.sections : ['No section'])
+          rows.push({ ...base, group: section })
+    }
+    return rows
+  })
+
+  app.post('/api/sections/targets', async (req) =>
+    atomic(() => {
+      const b = object(req.body)
+      if (Object.keys(b).length !== 2) invalid('Expected targetId and section')
+      const targetId = field(b.targetId, 128),
+        section = field(b.section, 200)
+      const target = db.prepare('SELECT courseId FROM targets WHERE id=?').get(targetId) as
+        | { courseId: string | null }
+        | undefined
+      if (!target) invalid('Unknown target')
+      db.prepare('INSERT OR IGNORE INTO section_targets VALUES(?,?,?,?)').run(
+        targetId,
+        section,
+        target.courseId,
+        clock(),
+      )
+      return { targetId, section }
+    }),
+  )
+
+  const linkRelations = ['prerequisite', 'related', 'implication', 'part_of'] as const
+  app.post('/api/target-links', async (req) =>
+    atomic(() => {
+      const b = object(req.body)
+      const fromId = field(b.fromId, 128),
+        toId = field(b.toId, 128),
+        relation = field(b.relation)
+      if (fromId === toId || !linkRelations.some((r) => r === relation)) invalid('Invalid link')
+      for (const targetId of [fromId, toId])
+        if (!db.prepare('SELECT 1 FROM targets WHERE id=?').get(targetId)) invalid('Unknown target')
+      const id = randomUUID()
+      db.prepare('INSERT INTO target_links VALUES(?,?,?,?,?,?,?)').run(
+        id,
+        fromId,
+        relation,
+        toId,
+        b.conditions === undefined ? null : field(b.conditions),
+        b.sourceRef === undefined ? null : field(b.sourceRef),
+        clock(),
+      )
+      return db.prepare('SELECT * FROM target_links WHERE id=?').get(id)
+    }),
+  )
+  app.get('/api/target-links', async (req) => {
+    const q = object(req.query)
+    if (q.targetId === undefined)
+      return db.prepare('SELECT * FROM target_links ORDER BY createdAt,rowid').all()
+    const targetId = field(q.targetId, 128)
+    return db
+      .prepare('SELECT * FROM target_links WHERE fromId=? OR toId=? ORDER BY createdAt,rowid')
+      .all(targetId, targetId)
   })
 }

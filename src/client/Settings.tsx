@@ -49,6 +49,12 @@ export function Settings({
   const [working, setWorking] = useState(false)
   const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
   const [darkPages, setDarkPages] = useState(() => localStorage.getItem('manta-dark-pages') !== '0')
+  const [studyDayHour, setStudyDayHour] = useState(5)
+  useEffect(() => {
+    void api('settings')
+      .then((s) => setStudyDayHour((s as { studyDayStartHour: number }).studyDayStartHour))
+      .catch(() => {})
+  }, [])
   useEffect(() => {
     void api('relay/status')
       .then(setRelay)
@@ -233,6 +239,24 @@ export function Settings({
           <option value="low">Low</option>
           <option value="medium">Medium</option>
           <option value="high">High</option>
+        </select>
+      </label>
+      <label>
+        Study day starts at
+        <select
+          aria-label="Study day starts at"
+          value={studyDayHour}
+          onChange={(e) => {
+            const hour = Number(e.target.value)
+            setStudyDayHour(hour)
+            void api('settings', { studyDayStartHour: hour }).catch(() => setError('Could not save the study day start.'))
+          }}
+        >
+          {Array.from({ length: 24 }, (_, h) => (
+            <option key={h} value={h}>
+              {String(h).padStart(2, '0')}:00
+            </option>
+          ))}
         </select>
       </label>
       <p>

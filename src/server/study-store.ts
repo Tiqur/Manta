@@ -1,5 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import { EVIDENCE_SQL, registerEvidence, captureWork, snapshotFiles } from './evidence.ts'
+import {
+  EVIDENCE_SQL,
+  HISTORY_BACKFILL_SQL,
+  registerEvidence,
+  captureWork,
+  snapshotFiles,
+} from './evidence.ts'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -29,6 +35,37 @@ const LIBRARY_SQL = `CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,titl
   CREATE INDEX files_course ON files(courseId,createdAt);
   CREATE TABLE IF NOT EXISTS pages(fileId TEXT NOT NULL REFERENCES files(id),number INTEGER NOT NULL,
   text TEXT NOT NULL,PRIMARY KEY(fileId,number)) STRICT`
+const REVIEW_SQL = `CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS section_targets(
+  targetId TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,section TEXT NOT NULL,
+  courseId TEXT REFERENCES courses(id),createdAt INTEGER NOT NULL,PRIMARY KEY(targetId,section)) STRICT;
+CREATE INDEX IF NOT EXISTS section_targets_course ON section_targets(courseId,section);
+CREATE TABLE IF NOT EXISTS target_links(
+  id TEXT PRIMARY KEY,fromId TEXT NOT NULL REFERENCES targets(id),relation TEXT NOT NULL
+  CHECK(relation IN ('prerequisite','related','implication','part_of')),
+  toId TEXT NOT NULL REFERENCES targets(id),conditions TEXT,sourceRef TEXT,createdAt INTEGER NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS target_links_from ON target_links(fromId);
+CREATE INDEX IF NOT EXISTS target_links_to ON target_links(toId);
+PRAGMA user_version=9;`
+const HISTORY_TRIGGERS_SQL = `
+CREATE TRIGGER IF NOT EXISTS history_turn_insert AFTER INSERT ON turns BEGIN
+  INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+  VALUES(NEW.userText || ' ' || coalesce(NEW.tutorText,''),NEW.blockId,NEW.id,'turn',NULL,NEW.createdAt);
+END;
+CREATE TRIGGER IF NOT EXISTS history_turn_update AFTER UPDATE OF tutorText ON turns BEGIN
+  DELETE FROM history_fts WHERE refId=NEW.id AND kind='turn';
+  INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+  VALUES(NEW.userText || ' ' || coalesce(NEW.tutorText,''),NEW.blockId,NEW.id,'turn',NULL,NEW.createdAt);
+END;
+CREATE TRIGGER IF NOT EXISTS history_block_insert AFTER INSERT ON blocks BEGIN
+  INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+  VALUES(NEW.title || ' ' || NEW.problem,NEW.id,NEW.id,'block',NULL,NEW.updatedAt);
+END;
+CREATE TRIGGER IF NOT EXISTS history_obs_insert AFTER INSERT ON observations BEGIN
+  INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+  VALUES(NEW.reason,(SELECT blockId FROM attempts WHERE id=NEW.attemptId),NEW.id,'observation',NEW.targetId,NEW.createdAt);
+END;`
+
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -79,7 +116,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 5 ||
       version === 6 ||
       version === 7 ||
-      version === 8
+      version === 8 ||
+      version === 9
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -103,6 +141,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7',
         )
       if (version < 8) db.exec(EVIDENCE_SQL)
+      if (version < 9) {
+        db.exec(REVIEW_SQL)
+        makeHistoryFts(db)
+      }
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -126,8 +168,22 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6;
       ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7;`)
     db.exec(EVIDENCE_SQL)
+    db.exec(REVIEW_SQL)
+    makeHistoryFts(db)
     makeFts(db)
   })
+  function makeHistoryFts(handle: typeof db) {
+    try {
+      handle.exec(
+        'CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(body,blockId UNINDEXED,refId UNINDEXED,kind UNINDEXED,targetId UNINDEXED,createdAt UNINDEXED)',
+      )
+    } catch {
+      handle.exec(
+        'CREATE TABLE IF NOT EXISTS history_fts(body TEXT,blockId TEXT,refId TEXT,kind TEXT,targetId TEXT,createdAt INTEGER)',
+      )
+    }
+    handle.exec(`${HISTORY_TRIGGERS_SQL}; ${HISTORY_BACKFILL_SQL}`)
+  }
   function makeFts(handle: typeof db) {
     try {
       handle.exec(
@@ -139,6 +195,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   }
   const fts = !!db
     .prepare("SELECT sql FROM sqlite_master WHERE name='pages_fts'")
+    .get()
+    ?.sql?.toString()
+    .includes('fts5')
+  const historyFts = !!db
+    .prepare("SELECT sql FROM sqlite_master WHERE name='history_fts'")
     .get()
     ?.sql?.toString()
     .includes('fts5')
@@ -530,5 +591,5 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     if (claimedFileIds.length) snapshotFiles(db, turnId)
     return { images, fileIds: claimedFileIds }
   }
-  return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts }
+  return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts, historyFts }
 }

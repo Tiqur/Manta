@@ -25,6 +25,7 @@ export type TutorToolKit = {
   }
   onArtifact?: (artifact: ToolArtifact) => void
   coursesNote?: string
+  historyTools?: AgentTool[]
 }
 
 export function tutorModels(credentials: CredentialStore) {
@@ -76,13 +77,14 @@ export async function tutor(
           ? '\nWhen a vector transformation or eigenvector would help, call visualize once with a small-number 2x2 matrix and a starting angle, then continue in text without giving away the discovery.'
           : '') +
         (toolKit
-          ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.`
+          ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.${toolKit.historyTools?.length ? ' Use search_history, read_block and get_target_history to recall the student\'s past work when it would help; cite the block id you found. Past worked answers are for review, not for spoiling a fresh attempt.' : ''}`
           : '') +
         (notebookImages && images?.length
           ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}`
           : ''),
       tools: [
         ...(toolKit?.assessment ? [toolKit.assessment] : []),
+        ...(toolKit?.historyTools ?? []),
         ...(onVisual
           ? [
               {

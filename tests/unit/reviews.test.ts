@@ -1,0 +1,144 @@
+import { test, expect } from 'vitest'
+import {
+  foldSchedules,
+  studyDayKey,
+  addStudyDays,
+  retires,
+  type ScheduleEvent,
+} from '../../src/server/reviews.ts'
+
+// Local times: build timestamps from local components so tests are timezone-stable.
+const at = (y: number, mo: number, d: number, h = 10, mi = 0) =>
+  new Date(y, mo - 1, d, h, mi).getTime()
+
+let seq = 0
+function ev(partial: Partial<ScheduleEvent>): ScheduleEvent {
+  seq += 1
+  return {
+    targetId: 't1',
+    kind: 'procedure',
+    attemptId: `a${seq}`,
+    submittedAt: at(2026, 1, 5, 10),
+    revision: 0,
+    outcome: 'correct',
+    help: 'independent',
+    ...partial,
+  }
+}
+
+test('study day rolls over at 5 AM, and day addition crosses months', () => {
+  expect(studyDayKey(at(2026, 1, 6, 4, 30))).toBe('2026-01-05')
+  expect(studyDayKey(at(2026, 1, 6, 5, 0))).toBe('2026-01-06')
+  expect(studyDayKey(at(2026, 1, 6, 4, 30), 0)).toBe('2026-01-06')
+  expect(addStudyDays('2026-01-31', 1)).toBe('2026-02-01')
+  expect(addStudyDays('2026-12-31', 3)).toBe('2027-01-03')
+  // US spring-forward 2026-03-08: calendar-day math is DST-immune.
+  expect(addStudyDays(studyDayKey(at(2026, 3, 7, 23)), 1)).toBe('2026-03-08')
+  expect(addStudyDays(studyDayKey(at(2026, 3, 8, 1, 30)), 1)).toBe('2026-03-08') // 1:30 AM is still Mar 7 study day
+})
+
+test('acceptance: help Monday, repair Monday, independent Tuesday -> due Friday; Thursday repeat cannot move it', () => {
+  const mon = at(2026, 1, 5, 10) // Monday
+  const tue = at(2026, 1, 6, 10)
+  const thu = at(2026, 1, 8, 10)
+  const fri = at(2026, 1, 9, 10)
+  const events = [
+    ev({ submittedAt: mon, outcome: 'partial', help: 'assisted', attemptId: 'mon-first' }),
+    ev({ submittedAt: mon, outcome: 'correct', help: 'independent', revision: 1, attemptId: 'mon-repair' }),
+    ev({ submittedAt: tue, attemptId: 'tue' }),
+  ]
+  const afterTue = foldSchedules(events, tue).get('t1')!
+  expect(afterTue).toMatchObject({ status: 'independent', intervalIndex: 1, dueKey: '2026-01-09' })
+  const afterThu = foldSchedules([...events, ev({ submittedAt: thu, attemptId: 'thu' })], thu).get('t1')!
+  expect(afterThu.dueKey).toBe('2026-01-09') // early repeat logs only
+  expect(afterThu.due).toBe(false)
+  const onFri = foldSchedules(events, fri).get('t1')!
+  expect(onFri.due).toBe(true) // missing Friday does not move the check, only urgency
+})
+
+test('first independent success is due in 1 day; same-day repeats cannot extend repeatedly; cap at 60', () => {
+  const day = at(2026, 2, 2, 10)
+  const one = foldSchedules([ev({ submittedAt: day })], day).get('t1')!
+  expect(one).toMatchObject({ intervalIndex: 0, dueKey: '2026-02-03', advances: 1 })
+  const sameDay = [
+    ev({ submittedAt: day }),
+    ev({ submittedAt: day + 60_000 }),
+    ev({ submittedAt: day + 120_000 }),
+  ]
+  expect(foldSchedules(sameDay, day).get('t1')!.dueKey).toBe('2026-02-03')
+  let events = [ev({ submittedAt: at(2026, 1, 1, 10) })]
+  let cursor = at(2026, 1, 1, 10)
+  for (let i = 0; i < 10; i++) {
+    const s = foldSchedules(events, cursor).get('t1')!
+    const [y, m, d] = s.dueKey!.split('-').map(Number)
+    cursor = at(y, m, d, 10)
+    events = [...events, ev({ submittedAt: cursor })]
+  }
+  const capped = foldSchedules(events, cursor).get('t1')!
+  expect(capped.intervalIndex).toBe(5)
+  expect(capped.dueKey).toBe(addStudyDays(studyDayKey(cursor), 60))
+})
+
+test('unclear, unknown help and later revisions never change the schedule; a dispute removes the effect', () => {
+  const day = at(2026, 3, 2, 10)
+  const pass = ev({ submittedAt: day })
+  const skipped = foldSchedules(
+    [
+      pass,
+      ev({ submittedAt: day + 86_400_000, outcome: 'unclear' }),
+      ev({ submittedAt: day + 2 * 86_400_000, help: 'unknown' }),
+      ev({ submittedAt: day + 3 * 86_400_000, revision: 2, outcome: 'missed' }),
+    ],
+    day,
+  ).get('t1')!
+  expect(skipped).toMatchObject({ intervalIndex: 0, dueKey: '2026-03-03', advances: 1 })
+  // Disputed: the effective observation is now 'unclear', so folding sees no pass.
+  const disputed = foldSchedules([ev({ submittedAt: day, outcome: 'unclear' })], day).get('t1')!
+  expect(disputed).toMatchObject({ status: 'untested', intervalIndex: null, dueKey: null })
+})
+
+test('miss, partial and assisted restart at the 1-day interval; pacing does not block an independent pass', () => {
+  const mon = at(2026, 4, 6, 10)
+  const base = [ev({ submittedAt: mon }), ev({ submittedAt: at(2026, 4, 7, 10) })] // interval 1, due +3
+  for (const bad of [
+    { outcome: 'missed', help: 'independent' },
+    { outcome: 'partial', help: 'independent', failureMode: 'execution' },
+    { outcome: 'correct', help: 'assisted' },
+  ]) {
+    const s = foldSchedules([...base, ev({ submittedAt: at(2026, 4, 10, 10), ...bad })], mon).get('t1')!
+    expect(s.intervalIndex).toBe(0)
+    expect(s.dueKey).toBe('2026-04-11')
+    expect(s.status).toBe(bad.help === 'assisted' ? 'assisted' : 'missed')
+    if (bad.failureMode) expect(s.lastFailureMode).toBe('execution')
+  }
+  const paced = foldSchedules(
+    [ev({ submittedAt: mon }), ev({ submittedAt: at(2026, 4, 7, 10), failureMode: 'pacing' })],
+    mon,
+  ).get('t1')!
+  expect(paced).toMatchObject({ intervalIndex: 1, status: 'independent', lastFailureMode: 'pacing' })
+})
+
+test('countsWhen guard: recognition formats cannot retire production targets', () => {
+  expect(retires('proof', 'mcq')).toBe(false)
+  expect(retires('procedure', 'mcq')).toBe(false)
+  expect(retires('definition', 'mcq')).toBe(true)
+  expect(retires('problem_family', 'recall')).toBe(false)
+  expect(retires('procedure', 'recall')).toBe(false)
+  expect(retires('theorem', 'recall')).toBe(true)
+  expect(retires('proof', 'written')).toBe(true)
+  const day = at(2026, 5, 4, 10)
+  const mcqPass = foldSchedules(
+    [ev({ submittedAt: day, kind: 'proof', format: 'mcq' })],
+    day,
+  ).get('t1')!
+  expect(mcqPass.status).toBe('untested')
+})
+
+test('equal timestamps fold in stable attempt order', () => {
+  const day = at(2026, 6, 1, 10)
+  const a = ev({ submittedAt: day, attemptId: 'a-same', outcome: 'missed' })
+  const b = ev({ submittedAt: day, attemptId: 'b-same', outcome: 'correct' })
+  const forward = foldSchedules([a, b], day).get('t1')!
+  const reverse = foldSchedules([b, a], day).get('t1')!
+  expect(forward).toEqual(reverse)
+})

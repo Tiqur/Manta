@@ -1,0 +1,210 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+import { allSchedules } from './reviews.ts'
+
+// M10d history recall: FTS5 over past blocks/turns/observations, mirrored on
+// search_files/read_pages. The caller (chat.ts) withholds these tools from cold
+// attempts, Scratch and demo turns. Results are pointers plus short snippets;
+// read_block fetches the exact exchange on demand.
+
+export type HistoryHit = {
+  blockId: string
+  refId: string
+  kind: string
+  snippet: string
+  createdAt: number
+}
+
+function termsOf(query: string) {
+  return query
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter((t) => t.length > 0)
+    .slice(0, 16)
+}
+
+const validId = (v: unknown): v is string =>
+  typeof v === 'string' && v.length >= 1 && v.length <= 128 && !v.includes('\0')
+
+export function makeHistory(db: DatabaseSync, fts: boolean) {
+  function searchHistory(args: { query: unknown; courseId?: unknown; limit?: unknown }) {
+    if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500)
+      return { error: 'invalid-query', hits: [] as HistoryHit[] }
+    const courseId = typeof args.courseId === 'string' && args.courseId ? args.courseId : null
+    if (courseId && !db.prepare('SELECT 1 FROM courses WHERE id=?').get(courseId))
+      return { error: 'unknown-course', hits: [] as HistoryHit[] }
+    const terms = termsOf(args.query)
+    if (!terms.length) return { hits: [] as HistoryHit[] }
+    const cap = Math.min(Math.max(typeof args.limit === 'number' ? Math.floor(args.limit) : 10, 1), 20)
+    const courseClause = courseId
+      ? `AND (h.targetId IN (SELECT id FROM targets WHERE courseId=?)
+           OR h.blockId IN (SELECT a.blockId FROM attempts a
+             JOIN json_each(a.intended) j JOIN targets t ON t.id=j.value WHERE t.courseId=?))`
+      : ''
+    const courseParams = courseId ? [courseId, courseId] : []
+    if (fts) {
+      const match = terms.map((t) => `"${t.replaceAll('"', '')}"`).join(' AND ')
+      return {
+        hits: db
+          .prepare(
+            `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,
+             snippet(history_fts,0,'<mark>','</mark>','…',16) AS snippet,h.createdAt AS createdAt
+             FROM history_fts h WHERE history_fts MATCH ? ${courseClause}
+             ORDER BY bm25(history_fts) LIMIT ?`,
+          )
+          .all(match, ...courseParams, cap) as HistoryHit[],
+      }
+    }
+    const like = `%${terms[0].replaceAll('%', '\\%').replaceAll('_', '\\_')}%`
+    return {
+      hits: db
+        .prepare(
+          `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,substr(h.body,1,240) AS snippet,h.createdAt AS createdAt
+           FROM history_fts h WHERE h.body LIKE ? ESCAPE '\\' ${courseClause}
+           ORDER BY h.createdAt DESC LIMIT ?`,
+        )
+        .all(like, ...courseParams, cap) as HistoryHit[],
+    }
+  }
+
+  function readBlock(args: { blockId?: unknown; from?: unknown; to?: unknown }) {
+    if (!validId(args.blockId)) return { error: 'invalid-block', turns: [] }
+    const block = db
+      .prepare('SELECT id,title,mode,problem,status FROM blocks WHERE id=?')
+      .get(args.blockId)
+    if (!block) return { error: 'unknown-block', turns: [] }
+    const from = Math.max(1, typeof args.from === 'number' && Number.isFinite(args.from) ? Math.floor(args.from) : 1)
+    const last = (
+      db.prepare('SELECT max(ordinal) AS m FROM turns WHERE blockId=?').get(args.blockId) as {
+        m: number | null
+      }
+    ).m
+    if (last === null) return { block, turns: [] }
+    const to = Math.min(
+      last,
+      Math.max(from, typeof args.to === 'number' && Number.isFinite(args.to) ? Math.floor(args.to) : from + 9),
+      from + 49,
+    )
+    const turns = (
+      db
+        .prepare(
+          'SELECT ordinal,intent,status,userText,tutorText FROM turns WHERE blockId=? AND ordinal BETWEEN ? AND ? ORDER BY ordinal',
+        )
+        .all(args.blockId, from, to) as {
+        ordinal: number
+        intent: string
+        status: string
+        userText: string
+        tutorText: string | null
+      }[]
+    ).map((t) => ({
+      ordinal: t.ordinal,
+      intent: t.intent,
+      status: t.status,
+      userText: t.userText.slice(0, 2000),
+      tutorText: t.tutorText?.slice(0, 2000) ?? null,
+    }))
+    return { block, from, to, turns }
+  }
+
+  function getTargetHistory(args: { targetId?: unknown }) {
+    if (!validId(args.targetId)) return { error: 'invalid-target' }
+    const target = db.prepare('SELECT * FROM targets WHERE id=?').get(args.targetId)
+    if (!target) return { error: 'unknown-target' }
+    const attempts = db
+      .prepare(
+        `SELECT a.id,a.blockId,a.promptAsShown,a.submittedAt,a.mode,a.assessmentStatus FROM attempts a
+         JOIN json_each(a.intended) j ON j.value=? ORDER BY a.submittedAt,a.id`,
+      )
+      .all(args.targetId)
+    const observations = db
+      .prepare(
+        `SELECT o.id,o.attemptId,a.blockId,o.revision,o.sourceRef,o.outcome,o.help,o.failureMode,o.reason,o.createdAt
+         FROM observations o JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
+         JOIN attempts a ON a.id=o.attemptId WHERE o.targetId=? ORDER BY a.submittedAt,o.attemptId,o.revision`,
+      )
+      .all(args.targetId)
+    return { target, attempts, observations, schedule: allSchedules(db).get(args.targetId) ?? null }
+  }
+
+  return { searchHistory, readBlock, getTargetHistory }
+}
+
+const text = (value: unknown) => ({
+  content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+  details: {},
+})
+
+export function makeHistoryTools(db: DatabaseSync, fts: boolean): AgentTool[] {
+  const history = makeHistory(db, fts)
+  return [
+    {
+      name: 'search_history',
+      label: 'Search past study',
+      description:
+        'Search past study blocks, turns and graded observations by keywords (optionally within one course). Returns block ids and snippets; follow up with read_block for the exact exchange.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Keywords to search past study work for.' },
+          courseId: { type: 'string', description: 'Optional course ID; omit to search all study.' },
+          limit: { type: 'number', description: 'Optional maximum hits (1-20, default 10).' },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+      execute: async (_id: string, params: unknown) => {
+        const p = params as Record<string, unknown>
+        const result = history.searchHistory({
+          query: p.query,
+          ...(typeof p.courseId === 'string' && p.courseId ? { courseId: p.courseId } : {}),
+          ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
+        })
+        return result.error
+          ? { content: [{ type: 'text' as const, text: `search_history failed: ${result.error}` }], details: { error: result.error }, isError: true }
+          : text(result)
+      },
+    } satisfies AgentTool,
+    {
+      name: 'read_block',
+      label: 'Read a past block',
+      description:
+        'Read the turns of a past study block by id (from search_history), optionally an ordinal range. Each read is capped at 50 turns.',
+      parameters: {
+        type: 'object',
+        properties: {
+          blockId: { type: 'string' },
+          from: { type: 'number', description: 'First turn ordinal (1-based, default 1).' },
+          to: { type: 'number', description: 'Last turn ordinal (default from+9).' },
+        },
+        required: ['blockId'],
+        additionalProperties: false,
+      },
+      execute: async (_id: string, params: unknown) => {
+        const p = params as Record<string, unknown>
+        const result = history.readBlock(p)
+        return 'error' in result
+          ? { content: [{ type: 'text' as const, text: `read_block failed: ${result.error}` }], details: { error: result.error }, isError: true }
+          : text(result)
+      },
+    } satisfies AgentTool,
+    {
+      name: 'get_target_history',
+      label: 'Target history',
+      description:
+        'Show every past attempt and effective observation for one target, plus its current review schedule. A directed prerequisite link never creates this history.',
+      parameters: {
+        type: 'object',
+        properties: { targetId: { type: 'string' } },
+        required: ['targetId'],
+        additionalProperties: false,
+      },
+      execute: async (_id: string, params: unknown) => {
+        const p = params as Record<string, unknown>
+        const result = history.getTargetHistory(p)
+        return 'error' in result
+          ? { content: [{ type: 'text' as const, text: `get_target_history failed: ${result.error}` }], details: { error: result.error }, isError: true }
+          : text(result)
+      },
+    } satisfies AgentTool,
+  ]
+}

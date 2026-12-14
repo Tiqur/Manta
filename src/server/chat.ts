@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
+import { makeHistoryTools } from './history.ts'
 import {
   isSubmission,
   isChat,
@@ -174,6 +175,16 @@ export function registerChat(
       res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       if (accepted) send({ accepted: true, ...accepted })
       const assessment = id && lib ? assessmentFor(store.db, id) : undefined
+      const coldStart = () => {
+        if (!id || !accepted) return false
+        const block = store.db.prepare('SELECT mode FROM blocks WHERE id=?').get(accepted.blockId) as
+          | { mode: string }
+          | undefined
+        if (!block || block.mode !== 'practice') return false
+        return !store.db
+          .prepare("SELECT 1 FROM turns WHERE blockId=? AND status='complete' LIMIT 1")
+          .get(accepted.blockId)
+      }
       await run(
         models,
         chat,
@@ -196,6 +207,13 @@ export function registerChat(
               searchFiles: lib.searchFiles,
               assessment: assessment?.tool,
               readPages: lib.readPages,
+              // M10d: history recall is withheld from a cold attempt (a practice
+              // block with no completed tutor turn yet) so worked solutions from
+              // weeks ago cannot spoil the first move. Scratch/demo never get a
+              // tool kit at all.
+              historyTools: coldStart()
+                ? undefined
+                : makeHistoryTools(store.db, store.historyFts),
               coursesNote: lib.courseNote(),
               onArtifact: (artifact: ToolArtifact) => {
                 if (artifacts.length < 8) {
