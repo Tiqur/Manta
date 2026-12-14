@@ -292,7 +292,7 @@ function App() {
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
-  const [planning,plan]=useState(false)
+  const [planning, plan] = useState(false)
   useEffect(() => {
     if (!demo)
       void api('targets')
@@ -318,7 +318,9 @@ function App() {
   }
   const [detour, setDetour] = useState<DetourState | null>(() => {
     try {
-      return demo ? null : JSON.parse(localStorage.getItem('manta-detour') ?? 'null') as DetourState | null
+      return demo
+        ? null
+        : (JSON.parse(localStorage.getItem('manta-detour') ?? 'null') as DetourState | null)
     } catch {
       return null
     }
@@ -369,11 +371,23 @@ function App() {
     setDetourInput('')
   }
   useEffect(() => {
-    if (detour && personal.ready && (detour.parentId !== personal.active?.id || detour.expiresAt <= nowTick)) void finishDetour('gotit')
+    if (
+      detour &&
+      personal.ready &&
+      (detour.parentId !== personal.active?.id || detour.expiresAt <= nowTick)
+    )
+      void finishDetour('gotit')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detour, nowTick, personal.ready, personal.active?.id])
   const sendDetour = async () => {
-    if (!detour || detourBusy || !detourInput.trim() || !personal.ready || detour.parentId !== personal.active?.id) return
+    if (
+      !detour ||
+      detourBusy ||
+      !detourInput.trim() ||
+      !personal.ready ||
+      detour.parentId !== personal.active?.id
+    )
+      return
     const input = detourInput.trim()
     const user: Message = { role: 'user', text: input }
     const controller = new AbortController()
@@ -851,7 +865,12 @@ function App() {
           )}
           {!demo && (
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button disabled={busy||!!detour||!personal.ready} onClick={()=>plan(!planning)}>Plan</button>
+              <button
+                disabled={busy || !!detour || !personal.ready}
+                onClick={() => plan(!planning)}
+              >
+                Plan
+              </button>
               <button
                 type="button"
                 title="Notebook relay connection — open Settings"
@@ -951,32 +970,39 @@ function App() {
                       onOpenNotebook={setNotebookFileId}
                     />
                     <div className="row actions">
-                      {personal.active && (
-                        <button
-                          disabled={busy || !personal.ready}
-                          onClick={() => void send('Give me one small hint.', false, 'hint')}
-                        >
-                          <Lightbulb />
-                          Hint
-                        </button>
-                      )}
-                      {!demo && personal.active && (
-                        <button
-                          disabled={busy || !!detour || !personal.active || demo}
-                          title={
-                            detour
-                              ? 'A detour is already running (no nesting)'
-                              : 'Park the current step for a 5-minute prerequisite detour'
-                          }
-                          style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
-                          onClick={() => {
-                            setDetourTopicInput('')
-                            setDetourArming(true)
-                          }}
-                        >
-                          Detour
-                        </button>
-                      )}
+                      {personal.active &&
+                        (personal.active.problem?.trim() ||
+                          personal.messages.length > 0 ||
+                          draft.trim()) && (
+                          <button
+                            disabled={busy || !personal.ready}
+                            onClick={() => void send('Give me one small hint.', false, 'hint')}
+                          >
+                            <Lightbulb />
+                            Hint
+                          </button>
+                        )}
+                      {!demo &&
+                        personal.active &&
+                        (personal.active.problem?.trim() ||
+                          personal.messages.length > 0 ||
+                          draft.trim()) && (
+                          <button
+                            disabled={busy || !!detour || !personal.active || demo}
+                            title={
+                              detour
+                                ? 'A detour is already running (no nesting)'
+                                : 'Park the current step for a 5-minute prerequisite detour'
+                            }
+                            style={{ background: '#8a6d2f', color: '#fff', borderColor: '#8a6d2f' }}
+                            onClick={() => {
+                              setDetourTopicInput('')
+                              setDetourArming(true)
+                            }}
+                          >
+                            Detour
+                          </button>
+                        )}
                       {retry && (
                         <button
                           disabled={
@@ -990,15 +1016,18 @@ function App() {
                           Retry
                         </button>
                       )}
-                      {personal.active && (
-                        <button
-                          className="finish"
-                          disabled={busy || !personal.ready}
-                          onClick={() => void personal.finishBlock()}
-                        >
-                          Finish <Check />
-                        </button>
-                      )}
+                      {personal.active &&
+                        (personal.active.problem?.trim() ||
+                          personal.messages.length > 0 ||
+                          draft.trim()) && (
+                          <button
+                            className="finish"
+                            disabled={busy || !personal.ready}
+                            onClick={() => void personal.finishBlock()}
+                          >
+                            Finish <Check />
+                          </button>
+                        )}
                     </div>
                   </>
                 )
@@ -1053,9 +1082,11 @@ function App() {
                   ? l === general
                     ? 'Today'
                     : `Practice · ${l.section}`
-                  : personal.active
+                  : personal.active?.problem?.trim() || personal.messages.length > 0 || draft.trim()
                     ? `Session elapsed ${format(personal.elapsedSec)}${personal.active?.assistanceUsed ? ' · assistance used' : ''}`
-                    : 'Today'}
+                    : personal.active?.assistanceUsed
+                      ? 'Assistance used'
+                      : 'Today'}
               </span>
               {demo ? (
                 <button
@@ -1072,7 +1103,7 @@ function App() {
               ) : (
                 <>
                   <small>
-                    {personal.saveStatus === 'saved' && personal.active
+                    {personal.saveStatus === 'saved' && personal.active && draft.trim()
                       ? 'Draft saved'
                       : personal.saveStatus === 'unsaved'
                         ? 'Unsaved changes'
@@ -1082,13 +1113,15 @@ function App() {
                             ? 'Not saved · retrying'
                             : ''}
                   </small>
-                  <button
-                    onClick={() => void personal.park()}
-                    disabled={!personal.active || !draft.trim() || busy}
-                  >
-                    <Bookmark />
-                    Park question
-                  </button>
+                  {draft.trim() && (
+                    <button
+                      onClick={() => void personal.park()}
+                      disabled={!personal.active || busy}
+                    >
+                      <Bookmark />
+                      Park question
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -1328,7 +1361,9 @@ function App() {
           )}
         </div>
       )}
-      {planning&&<Today close={()=>plan(false)} flush={personal.flush} reload={personal.reload}/>}
+      {planning && (
+        <Today close={() => plan(false)} flush={personal.flush} reload={personal.reload} />
+      )}
       {scratch && (
         <div className="scratch">
           <div className="row between">

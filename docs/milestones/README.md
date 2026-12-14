@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M11 follow-up and 55+ review.** Plan opens the Today panel. Tasks, carry-over, budgeted suggestions, profile editing and focused recall/written checks are wired offline. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
+**Next: M11 follow-up and 55+ review.** The 4317 server runs the current build and migrated `data/study.sqlite` v7→v11; problem controls hide on an empty chat. Plan opens the Today panel. Tasks, carry-over, budgeted suggestions, profile editing and focused recall/written checks are wired offline. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
 
 Handwriting receiver setup: `MANTA_RELAY=1` + `MANTA_RELAY_URL`/`TOKEN`/`ROOM` (optional `MANTA_RELAY_MODEL`). M6 rectangle actions attach the full page rather than a crop; marks only exist on notebook-image turns. M7 Scratch inherits a frozen context and its memory-only images clear on discard, close or reload. Only an assistance marker persists by default. Detours run with a checkpointed parent draft and reload-persistent five-minute timer; Got It resumes without credit. Detours cannot nest.
 

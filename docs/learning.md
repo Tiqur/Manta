@@ -76,6 +76,8 @@ early practice or immediate repetition → log; keep the existing delayed check
 
 ## M11 · Today, collaborative task list & learner profile
 
+**Personal stream decision:** one main learn chat. Explicit problem starts (including Today checks) anchor a separate flat block at the main chat's current turn ordinal. Save the visible draft first. Pause/Finish returns to the same main chat in one transaction, never nesting or merging transcripts. Resume a paused problem at the end. Prior cards open for inspection; cold prompts see only the focused block. Existing unlinked blocks stay accessible in History. See `src/server/study-store.ts`, `src/client/personal.ts` and `src/client/Today.tsx`.
+
 Decision: persist accepted tasks and bind each focused practice block to one task and response format. Derive completion from effective independent correct original work in linked blocks only; manual completion never writes grades. Reuse M9 for intervals. Flush drafts before starting, reject stale active revisions, never switch on rollover. Only ordinary learn turns may receive profile hypotheses; no private task text in cold prompts. See study-store.ts, reviews.ts, chat.ts.
 
 Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by section rather than nesting a cold problem under a worked lesson. Only the M7 detour nests one level. Return checkpoints, validated evidence and task/review changes to Today instead of copying transcripts.

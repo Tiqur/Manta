@@ -213,6 +213,31 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
   }
 })
 
+test('empty chat hides problem controls until there is work', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('temporary')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await draft.fill('')
+    await expect
+      .poll(async () => (await (await app.inject('/api/workspace')).json()).active?.draft)
+      .toBe('')
+    await expect(page.getByText('Draft saved')).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Hint', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Detour', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Finish', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Park question' })).toHaveCount(0)
+    await expect(page.getByText(/Session elapsed/)).toHaveCount(0)
+    await draft.fill('real work')
+    await expect(page.getByRole('button', { name: 'Park question' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('recovery: autosave, switch, park, finish, view and two-tab conflict', async ({ page }) => {
   const { app, url } = await setup()
   try {
