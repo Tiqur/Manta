@@ -1459,17 +1459,19 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
       url: '/api/blocks',
       payload: { id: 'blk1', title: 'Limits', mode: 'learn', problem: 'Find the limit.', draft: '' },
     })
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-      'base64',
-    )
+    const pngs = [
+      'iVBORw0KGgoAAAANSUhEUgAAADwAAACMCAIAAACvVF1QAAAAgUlEQVR42u3OQQkAAAgEsIvj0wD2z2UNhcECLNXzTqSlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaUvWEgd+U+fz3bdAAAAAElFTkSuQmCC',
+      'iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAo0lEQVR42u3RQQ0AAAjEsJPDEwH414UPaDIFa6pHh4sFgAVYgAVYgAVYgAELsAALsAALsAADFmABFmABFmABFmDAAizAAizAAizAgAVYgAVYgAVYgAELsAALsAALsAALMGABFmABFmABFmDAAizAAizAAizAgF0ALMACLMACLMACDFiABViABViABRiwAAuwAAuwAAuwAAMWYAEWYAEWYAH+1QKpkIbhJzltrQAAAABJRU5ErkJggg==',
+    ]
     mkdirSync(join(dir, 'files'), { recursive: true })
     store.db.prepare("INSERT INTO courses(id,title) VALUES('nb','Notebook captures')").run()
-    for (const [id, pageNum] of [
-      ['pagefile1', 3],
-      ['pagefile2', 4],
-    ] as const) {
-      writeFileSync(join(dir, 'files', id), png)
+    for (const [index, [id, pageNum]] of (
+      [
+        ['pagefile1', 3],
+        ['pagefile2', 4],
+      ] as const
+    ).entries()) {
+      writeFileSync(join(dir, 'files', id), Buffer.from(pngs[index], 'base64'))
       store.db
         .prepare(
           "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES(?,'nb',?,'image','material','ready',?,?,1)",
@@ -1503,7 +1505,8 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
     await expect(popover).toContainText('Key step')
     await expect(popover.locator('.pagePopoverMark.correction')).toHaveCount(1)
     const previewBox = popover.locator('.pagePopoverPreview')
-    const beforeBox = (await previewBox.boundingBox())!
+    const beforeBox = (await popover.boundingBox())!
+    const beforePreview = (await previewBox.boundingBox())!
     await page.evaluate(() => {
       const w = window as unknown as { __skeletonHits: number; __skeletonObs: MutationObserver }
       w.__skeletonHits = 0
@@ -1527,9 +1530,17 @@ test('annotated pages across multiple sent pages navigate with arrows and page c
     await expect(popover).toContainText('Check second page')
     await expect(popover).not.toContainText('Check this line')
     await expect(popover.locator('.pagePopoverSkeletonFrame')).toHaveCount(0)
-    const afterBox = (await previewBox.boundingBox())!
+    const afterBox = (await popover.boundingBox())!
+    const afterPreview = (await previewBox.boundingBox())!
     expect(Math.abs(afterBox.height - beforeBox.height)).toBeLessThan(1)
+    expect(Math.abs(afterPreview.height - beforePreview.height)).toBeLessThan(1)
     await expect(popover.locator('.pagePopoverMark.hint')).toHaveCount(1)
+    const markBox = (await popover.locator('.pagePopoverMark.hint').boundingBox())!
+    const canvasBox = (await popover.locator('.pagePopoverCanvas').boundingBox())!
+    expect(markBox.x).toBeGreaterThanOrEqual(canvasBox.x - 1)
+    expect(markBox.x + markBox.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 1)
+    expect(markBox.y).toBeGreaterThanOrEqual(canvasBox.y - 1)
+    expect(markBox.y + markBox.height).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 1)
     expect(
       await page.evaluate(() => {
         const w = window as unknown as { __skeletonHits: number; __skeletonObs: MutationObserver }
