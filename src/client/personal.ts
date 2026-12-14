@@ -490,6 +490,9 @@ export function usePersonal(
   const lastTurn = state?.turns.at(-1)
   return {
     editDraft,
+    clearDraftIf: (value: string) => {
+      if (draftRef.current === value) editDraft('')
+    },
     ready: demo || (!!state && !pending && !uncertain && !viewing),
     loaded: !!state,
     active: state?.active,

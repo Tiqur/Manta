@@ -313,6 +313,8 @@ function App() {
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
   const [planning, plan] = useState(true)
+  const [planRevision, refreshPlan] = useState(0)
+  const [addingTask, setAddingTask] = useState(false)
   useEffect(() => {
     if (!demo)
       void api('targets')
@@ -580,7 +582,28 @@ function App() {
     }
   }
   async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message') {
-    if (busy || !input.trim() || !personal.ready) return
+    if (busy || addingTask || !input.trim() || !personal.ready) return
+    const addTask =
+      !demo &&
+      !temp &&
+      intent === 'message' &&
+      !target &&
+      /^add\s+(.+?)\s+to (?:my |the )?(?:to[- ]?do list|plan)[.!]?$/i.exec(input.trim())
+    if (addTask) {
+      setAddingTask(true)
+      fail('')
+      try {
+        await api('today', { action: 'add', title: addTask[1] })
+        personal.clearDraftIf(input)
+        refreshPlan((n) => n + 1)
+        plan(true)
+      } catch {
+        fail('Could not add that task. Use a title of 200 characters or fewer and try again.')
+      } finally {
+        setAddingTask(false)
+      }
+      return
+    }
     if (!live) {
       show('Settings')
       return
@@ -1293,6 +1316,7 @@ function App() {
           </div>
           {!demo && planning && (
             <Today
+              revision={`${planRevision}:${busy}`}
               close={() => plan(false)}
               flush={async () => !busy && !detour && personal.ready && personal.flush()}
               reload={personal.reload}

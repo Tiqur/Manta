@@ -369,7 +369,29 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
 test('Today saves the draft and starts a private focused recall check', async ({ page }) => {
   const { app, url } = await setup()
   try {
+    const target = await app.inject({
+      method: 'POST',
+      url: '/api/targets',
+      payload: {
+        kind: 'definition',
+        title: 'Continuity',
+        action: 'State definition',
+        countsWhen: 'Includes every quantifier',
+      },
+    })
+    expect(target.statusCode).toBe(200)
+    const task = await app.inject({
+      method: 'POST',
+      url: '/api/today',
+      payload: { action: 'add', targetId: target.json().id },
+    })
+    expect(task.statusCode).toBe(200)
     await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('Add review limits to my to-do list')
+    await composer.press('Enter')
+    await expect(page.getByRole('checkbox', { name: 'review limits' })).toBeVisible()
+    await expect(composer).toHaveValue('')
     await page.getByLabel('Message tutor').fill('keep my draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
     const planner = page.getByLabel('Today planner')
@@ -378,12 +400,9 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(planner).toHaveCount(0) // collapses
     await page.getByRole('button', { name: 'Plan', exact: true }).click()
     await expect(planner).toBeVisible() // and reopens
-    await page.getByText('New assessment target').click()
-    await page.getByPlaceholder('Target title').fill('Continuity')
-    await page.getByPlaceholder('Skill to demonstrate').fill('State definition')
-    await page.getByPlaceholder('What counts as success?').fill('Includes every quantifier')
-    await page.getByText('Create and add').click()
-    await page.getByText('Quick Check · 5 min').click()
+    await expect(planner.getByRole('textbox')).toHaveCount(0)
+    await expect(planner.getByText('Learner profile')).toHaveCount(0)
+    await planner.getByRole('button', { name: 'Quick Check' }).click()
     await expect(page.getByText(/State Continuity from memory/)).toBeVisible()
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
@@ -438,7 +457,9 @@ test('coverage: course panel lists targets by section with untested status', asy
     await expect(page.getByText('Chapter 3')).toBeVisible()
     await expect(page.getByText(/Diagonalize a matrix · procedure · Untested/)).toBeVisible()
     await page.getByLabel('Coverage grouping').selectOption('type')
-    await expect(page.getByRole('dialog', { name: 'Courses' }).getByText('procedure', { exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('dialog', { name: 'Courses' }).getByText('procedure', { exact: true }),
+    ).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()
