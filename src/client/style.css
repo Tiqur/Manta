@@ -811,6 +811,7 @@ h3 {
 }
 .studyCard {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   padding: 0.65rem 0.8rem;
@@ -826,6 +827,12 @@ h3 {
 .studyCard small {
   opacity: 0.7;
 }
+.inlineCardTranscript {
+  flex: 0 0 100%;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+}
 .chatRole,
 .orchestratorPreview > span {
   font: 11px var(--chrome);
@@ -834,13 +841,13 @@ h3 {
 }
 .orchestratorRole,
 .orchestratorTurn {
-  border-inline-start: 2px solid #bb7142;
+  border-inline-start: 1px solid color-mix(in srgb, #bb7142 28%, transparent);
   padding-inline-start: 12px;
   display: flow-root;
 }
 .orchestratorRole,
 .orchestratorComposerRole {
-  color: #e7a26f;
+  color: var(--muted);
 }
 .orchestratorRole {
   padding-block: 5px;
@@ -850,7 +857,7 @@ h3 {
   top: 0;
   z-index: 1;
   background: var(--main);
-  border-inline-start: 2px solid #8a5638;
+  border-inline-start: 1px solid color-mix(in srgb, #bb7142 22%, transparent);
   color: var(--muted);
   padding-inline-start: 12px;
   margin-bottom: 14px;

@@ -562,6 +562,10 @@ export function usePersonal(
     newSession,
     finishBlock,
     viewBlock,
+    readCard: async (id: string) => {
+      const block = (await api('blocks/' + encodeURIComponent(id))) as Active & { turns: Turn[] }
+      return { problem: block.problem, messages: toMessages(block.turns) }
+    },
     back: () => setViewing(undefined),
     park,
     restore,

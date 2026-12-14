@@ -506,7 +506,9 @@ test('lesson and problem study cards return to the main draft and reopen after r
       .getByRole('article', { name: 'problem: Prove uniqueness of limits' })
       .getByRole('button', { name: 'Open' })
       .click()
-    await expect(page.getByRole('button', { name: 'Back to Today' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
+    await expect(page.locator('.inlineCardTranscript')).toContainText('Prove uniqueness of limits')
+    await expect(composer).toHaveValue('main draft')
   } finally {
     app.server.closeAllConnections()
     await app.close()

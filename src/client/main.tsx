@@ -353,6 +353,7 @@ function App() {
   const [history, save] = useState<Block[]>([])
   const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
+  const [openCard, setOpenCard] = useState<{ id: string; problem: string; messages: Message[] }>()
   const [cardKind, setCardKind] = useState<'lesson' | 'problem'>()
   const [cardTopic, setCardTopic] = useState('')
   const [startingCard, setStartingCard] = useState(false)
@@ -1107,9 +1108,21 @@ function App() {
                                   </div>
                                   <button
                                     disabled={busy}
-                                    onClick={() => void personal.viewBlock(card.blockId)}
+                                    aria-expanded={openCard?.id === card.blockId}
+                                    onClick={async () => {
+                                      if (openCard?.id === card.blockId)
+                                        return setOpenCard(undefined)
+                                      try {
+                                        setOpenCard({
+                                          id: card.blockId,
+                                          ...(await personal.readCard(card.blockId)),
+                                        })
+                                      } catch {
+                                        fail('Could not open that study card.')
+                                      }
+                                    }}
                                   >
-                                    Open
+                                    {openCard?.id === card.blockId ? 'Collapse' : 'Open'}
                                   </button>
                                   {card.status === 'paused' && (
                                     <button
@@ -1118,6 +1131,22 @@ function App() {
                                     >
                                       Resume
                                     </button>
+                                  )}
+                                  {openCard?.id === card.blockId && (
+                                    <div className="inlineCardTranscript">
+                                      {openCard.problem && <Prose text={openCard.problem} />}
+                                      <Turns
+                                        messages={openCard.messages}
+                                        onOpenCitation={openViewer}
+                                        onOpenNotebook={setNotebookFileId}
+                                        refreshGrades={async () =>
+                                          setOpenCard({
+                                            id: card.blockId,
+                                            ...(await personal.readCard(card.blockId)),
+                                          })
+                                        }
+                                      />
+                                    </div>
                                   )}
                                 </article>
                               ))
