@@ -10,15 +10,51 @@ import { taskState } from './today.ts'
 // Deterministic full-semester dossier for Orchestrator turns. It is rebuilt from
 // SQLite on each turn; active time is never treated as mastery evidence.
 
-export const estimateDossierTokens = (text: string) => Math.ceil(text.length / 4)
+// Conservative mixed-script token estimate: ~4 ASCII chars/token, ~1 token
+// per non-ASCII BMP char and ~2 per supplementary-plane char (emoji).
+export function estimateDossierTokens(text: string): number {
+  let ascii = 0
+  let other = 0
+  for (const char of text.toWellFormed()) {
+    const cp = char.codePointAt(0)!
+    if (cp <= 0x7f) ascii += 1
+    else if (cp <= 0xffff) other += 1
+    else other += 2
+  }
+  return Math.ceil(ascii / 4) + other
+}
 
 function clip(value: unknown, max: number): string {
   const text = String(value ?? '')
+    .toWellFormed()
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   const chars = Array.from(text)
   return chars.length <= max ? text : chars.slice(0, max - 1).join('') + '…'
+}
+
+function fitDossier(text: string, capTokens: number): string {
+  const safe = text.toWellFormed()
+  if (estimateDossierTokens(safe) <= capTokens) return safe
+  const lines = safe.split('\n')
+  const kept: string[] = []
+  for (const line of lines) {
+    const candidate = kept.length ? kept.join('\n') + '\n' + line : line
+    if (estimateDossierTokens(candidate) > capTokens) break
+    kept.push(line)
+  }
+  if (kept.length) return kept.join('\n')
+  const first = Array.from(lines[0] ?? '')
+  let low = 0
+  let high = first.length
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    const candidate = first.slice(0, mid).join('') + (mid < first.length ? '…' : '')
+    if (estimateDossierTokens(candidate) <= capTokens) low = mid
+    else high = mid - 1
+  }
+  return (first.slice(0, low).join('') + (low < first.length ? '…' : '')).toWellFormed()
 }
 
 function compare(a: string, b: string) {
@@ -61,7 +97,6 @@ export function isOrchestratorBlock(db: DatabaseSync, blockId: string) {
   if (!block || block.mode !== 'learn') return false
   if (db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(blockId)) return false
   if (db.prepare('SELECT 1 FROM card_links WHERE blockId=?').get(blockId)) return false
-  if (db.prepare('SELECT 1 FROM attempts WHERE blockId=?').get(blockId)) return false
   return true
 }
 
@@ -198,7 +233,6 @@ export function buildSemesterDossier(
       ? opts.contextWindow
       : 32000
   const capTokens = Math.max(1, Math.min(6000, Math.floor(contextWindow * 0.15)))
-  const charCap = capTokens * 4
 
   const hasExcluded = hasColumn(db, 'targets', 'excluded')
   const hasDifficulty = hasColumn(db, 'targets', 'difficulty')
@@ -227,8 +261,12 @@ export function buildSemesterDossier(
   }
   const sectionLabel = (targetId: string) =>
     (sectionsByTarget.get(targetId) ?? []).map((s) => clip(s, 60)).join(', ') || 'No section'
-  const primarySection = (targetId: string) =>
-    sectionsByTarget.get(targetId)?.[0] ?? 'No section'
+  const rollupSection = (targetId: string) => {
+    const sections = sectionsByTarget.get(targetId) ?? []
+    if (!sections.length) return 'No section'
+    if (sections.length > 1) return 'Mixed sections'
+    return clip(sections[0], 60)
+  }
 
   const { tasks: rawTasks, schedules } = taskState(db, now)
   const tasks = rawTasks as unknown as TaskRow[]
@@ -362,7 +400,7 @@ export function buildSemesterDossier(
       if (!target) continue
       const cid = target.courseId && courseById.has(target.courseId) ? target.courseId : null
       if (cid !== block.courseKey) continue
-      labels.add(primarySection(targetId))
+      labels.add(rollupSection(targetId))
     }
     if (labels.size === 1) return [...labels][0]
     if (labels.size > 1) return 'Mixed sections'
@@ -385,7 +423,7 @@ export function buildSemesterDossier(
     if (!target) continue
     const courseKey = target.courseId && courseById.has(target.courseId) ? target.courseId : null
     addObservation(getRollup(courseRollups, courseKey), obs)
-    const section = primarySection(obs.targetId)
+    const section = rollupSection(obs.targetId)
     const key = JSON.stringify([courseKey, section])
     let entry = sectionRollups.get(key)
     if (!entry) {
@@ -445,13 +483,13 @@ export function buildSemesterDossier(
   if (opts.activeCourseId !== undefined && opts.activeCourseId !== null) {
     if (courseById.has(opts.activeCourseId)) activeKeys.add(opts.activeCourseId)
   }
-  if (opts.activeCourseId === undefined || opts.activeCourseId === null) {
-    for (const group of groups) {
-      if (lastActivity.has(group.key)) continue
-      const newestTarget = Math.max(0, ...group.targets.map((target) => target.createdAt))
-      if (!group.targets.length || todayNumber - dayNumber(studyDayKey(newestTarget || now, startHour)) <= 21)
-        activeKeys.add(group.key)
-    }
+  for (const group of groups) {
+    const newestTarget = Math.max(0, ...group.targets.map((target) => target.createdAt))
+    const freshTarget =
+      newestTarget > 0 &&
+      todayNumber - dayNumber(studyDayKey(newestTarget, startHour)) <= 21
+    if (freshTarget || (!lastActivity.has(group.key) && !group.targets.length))
+      activeKeys.add(group.key)
   }
   for (const task of openTasks) {
     if (!task.targetId) continue
@@ -712,10 +750,10 @@ export function buildSemesterDossier(
     return lines.join('\n')
   }
 
-  let last = render()
-  const fits = () => last.length <= charCap
+  let last = render().toWellFormed()
+  const fits = () => estimateDossierTokens(last) <= capTokens
   const refresh = () => {
-    last = render()
+    last = render().toWellFormed()
   }
   if (fits()) return last
 
@@ -774,6 +812,11 @@ export function buildSemesterDossier(
     if (targetAttemptCounts.get(target.id)) score += 20
     if (tier === 'independent') score += 10
     if (schedule?.dueKey) score += 5
+    if (
+      target.createdAt &&
+      todayNumber - dayNumber(studyDayKey(target.createdAt, startHour)) <= 21
+    )
+      score += 30
     return score
   }
   activeTargets.sort(
@@ -788,6 +831,6 @@ export function buildSemesterDossier(
     refresh()
     if (fits()) return last
   }
-  if (!fits()) return last.slice(0, charCap)
+  if (!fits()) return fitDossier(last, capTokens)
   return last
 }

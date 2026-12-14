@@ -394,6 +394,11 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
     countsWhen: 'Independent written work',
     section: 'Chapter 2',
   })
+  await a.api('today', {
+    action: 'profile',
+    scope: '*',
+    note: 'Profiles stay on the Orchestrator.',
+  })
   await a.api('blocks', {
     id: 'main',
     title: 'Study session',
@@ -422,6 +427,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(mainKit.dossier).toContain('Linear Algebra')
   expect(mainKit.dossier).toContain(target.id)
   expect(mainKit.historyTools).toHaveLength(3)
+  expect(mainKit.coursesNote).toContain('Profiles stay on the Orchestrator.')
 
   const activeMain = await a.api('workspace')
   await a.api('blocks', {
@@ -439,6 +445,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect((await chat('lesson', 'turn-lesson', 0, 'lessonwork')).statusCode).toBe(200)
   expect(a.kits.at(-1)!.dossier).toBeUndefined()
   expect(a.kits.at(-1)!.offerStudyCard).toBeUndefined()
+  expect(a.kits.at(-1)!.coursesNote).not.toContain('Profiles stay on the Orchestrator.')
 
   await a.patch('blocks/lesson', {
     revision: (await a.api('blocks/lesson')).revision,
@@ -462,4 +469,262 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(coldKit.assessment).toBeDefined()
   expect(coldKit.historyTools).toBeUndefined()
   expect(coldKit.offerStudyCard).toBeUndefined()
+})
+
+
+test('a fresh target keeps a historically active course expanded under the token cap', async () => {
+  const oldTime = at(2025, 1, 15, 10)
+  const now = at(2026, 12, 1, 10)
+  const a = setup(oldTime)
+  await a.api('courses', { id: 'hist', title: 'Historical Course' })
+  const oldTarget = await a.api('targets', {
+    courseId: 'hist',
+    kind: 'procedure',
+    title: 'Older archived target',
+    action: 'Solve',
+    countsWhen: 'Independent written work',
+    section: 'Old Chapter',
+  })
+  for (let i = 0; i < 12; i++)
+    await a.api('targets', {
+      courseId: 'hist',
+      kind: 'procedure',
+      title: `Historical filler target number ${i}`,
+      action: 'Solve',
+      countsWhen: 'Independent written work',
+      section: 'Old Chapter',
+    })
+  await a.api('blocks', {
+    id: 'old-block',
+    title: 'Old work',
+    mode: 'practice',
+    problem: 'Old problem',
+    draft: 'work',
+    cardKind: 'problem',
+    courseId: 'hist',
+    targetIds: [oldTarget.id],
+    parent: null,
+    parentRevision: null,
+  })
+  await a.patch('blocks/old-block', { revision: 0, action: 'finish' })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=300000 WHERE id='old-block'").run()
+
+  a.setNow(now)
+  const fresh = await a.api('targets', {
+    courseId: 'hist',
+    kind: 'proof',
+    title: 'Fresh target added to the historical course',
+    action: 'Prove',
+    countsWhen: 'Valid proof',
+    section: 'Current Chapter',
+  })
+  const capped = buildSemesterDossier(a.store.db, now, { contextWindow: 4000 })
+  expect(estimateDossierTokens(capped)).toBeLessThanOrEqual(Math.floor(4000 * 0.15))
+  expect(capped).toContain('Course [hist] Historical Course |')
+  expect(capped).not.toContain('Course [hist] Historical Course (collapsed)')
+  expect(capped).toContain(`[${fresh.id}]`)
+  expect(capped).toContain('Fresh target added to the historical course')
+})
+
+test('mixed-script token budget and safe truncation stay bounded and well-formed', async () => {
+  const now = at(2026, 12, 1, 10)
+  const a = setup(now)
+  await a.api('courses', { id: 'cjk', title: '数学分析 微积分 严谨证明' })
+  for (let i = 0; i < 8; i++)
+    await a.api('targets', {
+      courseId: 'cjk',
+      kind: 'proof',
+      title: `极限与连续性的严格定义和证明方法 ${i} `.repeat(2).slice(0, 180),
+      action: '证明',
+      countsWhen: '完整证明',
+      section: '第一章',
+    })
+  const cjkWindow = 2000
+  const dossier = buildSemesterDossier(a.store.db, now, { contextWindow: cjkWindow })
+  expect(estimateDossierTokens(dossier)).toBeLessThanOrEqual(Math.floor(cjkWindow * 0.15))
+
+  await a.api('courses', { id: 'emoji', title: '🌍'.repeat(90) })
+  const full = buildSemesterDossier(a.store.db, now, { contextWindow: 32000 })
+  const tiny = buildSemesterDossier(a.store.db, now, { contextWindow: 500 })
+  expect(estimateDossierTokens(tiny)).toBeLessThanOrEqual(Math.floor(500 * 0.15))
+  expect(tiny.isWellFormed()).toBe(true)
+  expect(full === tiny || full.startsWith(tiny + '\n')).toBe(true)
+})
+
+test('course and section rollups reconcile for multi-section targets and mixed blocks', async () => {
+  const now = at(2026, 12, 1, 10)
+  const a = setup(now)
+  await a.api('courses', { id: 'roll', title: 'Rollup Course' })
+  const targetA = await a.api('targets', {
+    courseId: 'roll',
+    kind: 'procedure',
+    title: 'Chapter one target',
+    action: 'Solve A',
+    countsWhen: 'Independent',
+    section: 'Chapter 1',
+  })
+  const targetB = await a.api('targets', {
+    courseId: 'roll',
+    kind: 'procedure',
+    title: 'Chapter two target',
+    action: 'Solve B',
+    countsWhen: 'Independent',
+    section: 'Chapter 2',
+  })
+  const targetMutli = await a.api('targets', {
+    courseId: 'roll',
+    kind: 'procedure',
+    title: 'Multi-section target',
+    action: 'Solve C',
+    countsWhen: 'Independent',
+    section: 'Chapter 1',
+  })
+  await a.api('sections/targets', { targetId: targetMutli.id, section: 'Chapter 2' })
+
+  await a.api('blocks', {
+    id: 'b-mixed',
+    title: 'Mixed block',
+    mode: 'practice',
+    problem: 'Mixed problem',
+    draft: 'work',
+  })
+  a.store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: 'b-mixed',
+    turnId: 'turn-mixed',
+    intent: 'message',
+    text: 'work',
+    revision: 0,
+    evidence: { targetIds: [targetA.id, targetB.id, targetMutli.id] },
+  } as never)
+  a.store.finish('turn-mixed', 'complete', 'ok')
+  a.store.db
+    .prepare(
+      `INSERT INTO assessments(id,attemptId,turnId,source,effective,supersedesId,note,createdAt)
+       VALUES('grade-mixed','turn-mixed','turn-mixed','tutor',1,NULL,NULL,?)`,
+    )
+    .run(now)
+  a.store.db
+    .prepare(
+      `INSERT INTO observations VALUES('obs-a','turn-mixed','grade-mixed',?,0,'turn:turn-mixed','correct','independent',NULL,'valid',?)`,
+    )
+    .run(targetA.id, now)
+  a.store.db
+    .prepare(
+      `INSERT INTO observations VALUES('obs-c','turn-mixed','grade-mixed',?,0,'turn:turn-mixed','correct','independent',NULL,'valid',?)`,
+    )
+    .run(targetMutli.id, now)
+  a.store.db.prepare("UPDATE attempts SET assessmentStatus='assessed' WHERE id='turn-mixed'").run()
+  await a.patch('blocks/b-mixed', { revision: 1, action: 'finish' })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=240000 WHERE id='b-mixed'").run()
+
+  await a.api('blocks', {
+    id: 'b-ch2',
+    title: 'Chapter 2 block',
+    mode: 'practice',
+    problem: 'Chapter 2 problem',
+    draft: 'work',
+  })
+  a.store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: 'b-ch2',
+    turnId: 'turn-ch2',
+    intent: 'message',
+    text: 'work',
+    revision: 0,
+    evidence: { targetIds: [targetB.id] },
+  } as never)
+  a.store.finish('turn-ch2', 'complete', 'ok')
+  a.store.db
+    .prepare(
+      `INSERT INTO assessments(id,attemptId,turnId,source,effective,supersedesId,note,createdAt)
+       VALUES('grade-ch2','turn-ch2','turn-ch2','tutor',1,NULL,NULL,?)`,
+    )
+    .run(now)
+  a.store.db
+    .prepare(
+      `INSERT INTO observations VALUES('obs-b','turn-ch2','grade-ch2',?,0,'turn:turn-ch2','missed','independent','proof_gap','missing step',?)`,
+    )
+    .run(targetB.id, now)
+  a.store.db.prepare("UPDATE attempts SET assessmentStatus='assessed' WHERE id='turn-ch2'").run()
+  await a.patch('blocks/b-ch2', { revision: 1, action: 'finish' })
+  a.store.db.prepare("UPDATE blocks SET elapsedMs=120000 WHERE id='b-ch2'").run()
+
+  const dossier = buildSemesterDossier(a.store.db, now, { contextWindow: 32000 })
+  expect(dossier).toContain(
+    '- [roll] Rollup Course: active_time_min:6 blocks:2 independent:2 assisted:0 missed:1',
+  )
+  expect(dossier).toContain(
+    '- [roll] Rollup Course / Chapter 1: active_time_min:0 blocks:0 independent:1 assisted:0 missed:0',
+  )
+  expect(dossier).toContain(
+    '- [roll] Rollup Course / Chapter 2: active_time_min:2 blocks:1 independent:0 assisted:0 missed:1',
+  )
+  expect(dossier).toContain(
+    '- [roll] Rollup Course / Mixed sections: active_time_min:4 blocks:1 independent:1 assisted:0 missed:0',
+  )
+})
+
+test('graded main-chat turn withholds dossier and offers; a later ordinary turn restores them', async () => {
+  const a = setup(at(2026, 12, 1, 10))
+  await a.api('courses', { id: 'la', title: 'Linear Algebra' })
+  const target = await a.api('targets', {
+    courseId: 'la',
+    kind: 'procedure',
+    title: 'Diagonalize a matrix',
+    action: 'Diagonalize',
+    countsWhen: 'Independent written work',
+  })
+  await a.api('today', { action: 'profile', scope: '*', note: 'Keep profile on ordinary turns.' })
+  await a.api('blocks', {
+    id: 'main',
+    title: 'Study session',
+    mode: 'learn',
+    problem: '',
+    draft: 'graded work',
+  })
+  const chat = (payload: object) =>
+    a.app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      payload: {
+        provider: 'openrouter',
+        model: 'test',
+        effort: 'low',
+        blockId: 'main',
+        intent: 'message',
+        ...payload,
+      },
+    })
+  expect(
+    (await chat({
+      turnId: 'graded',
+      revision: 0,
+      text: 'graded work',
+      evidence: { targetIds: [target.id] },
+    })).statusCode,
+  ).toBe(200)
+  const graded = a.kits.at(-1)!
+  expect(graded.dossier).toBeUndefined()
+  expect(graded.offerStudyCard).toBeUndefined()
+  expect(graded.historyTools).toBeUndefined()
+  expect(graded.coursesNote).not.toContain('Keep profile on ordinary turns.')
+
+  await a.patch('blocks/main', { revision: 1, action: 'edit', draft: 'next planning turn' })
+  expect(
+    (await chat({
+      turnId: 'plan',
+      revision: 2,
+      text: 'next planning turn',
+    })).statusCode,
+  ).toBe(200)
+  const plan = a.kits.at(-1)!
+  expect(plan.dossier).toContain('FULL-SEMESTER STUDY DOSSIER')
+  expect(plan.offerStudyCard).toBeDefined()
+  expect(plan.historyTools).toHaveLength(3)
+  expect(plan.coursesNote).toContain('Keep profile on ordinary turns.')
 })

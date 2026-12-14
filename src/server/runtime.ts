@@ -1,6 +1,17 @@
-import { createModels, type CredentialStore, type ImageContent } from '@earendil-works/pi-ai'
+import {
+  createModels,
+  isModelType,
+  type AnyModel,
+  type CredentialStore,
+  type ImageContent,
+  type Model,
+  type RefreshModelsContext,
+} from '@earendil-works/pi-ai'
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex'
-import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import {
+  openrouterProvider,
+  personalizeOpenRouterCatalog,
+} from '@earendil-works/pi-ai/providers/openrouter'
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core'
 import {
   DEFAULT_OPENROUTER_MODEL,
@@ -38,27 +49,84 @@ export type TutorToolKit = {
 
 // Pi's bundled OpenRouter catalog can lag a brand-new model. Keep the bundled
 // list and add the current DeepSeek Flash release when it is missing, cloning
-// the adjacent model's protocol metadata and using OpenRouter's live limits.
-function openrouterProviderWithLatest() {
-  const provider = openrouterProvider()
-  if (provider.getModels().some((model) => model.id === DEFAULT_OPENROUTER_MODEL)) return provider
-  const base = provider.getModels().find((model) => model.id === 'deepseek/deepseek-v4.1-flash-1017')
-  if (!base) return provider
-  const model = {
-    ...base,
-    id: DEFAULT_OPENROUTER_MODEL,
-    name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
-    cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
-    contextWindow: 1048576,
-    maxTokens: 393216,
-  }
+// the adjacent model's protocol metadata when available. OpenRouter's
+// key-specific /models/user list is then applied through Pi's normal refresh
+// hook so context/price limits can update without editing node_modules.
+type OpenRouterProvider = ReturnType<typeof openrouterProvider>
+type OpenRouterChatModel = Model<'openai-completions'>
+
+const latestOpenRouterFallback: OpenRouterChatModel = {
+  type: 'chat',
+  id: DEFAULT_OPENROUTER_MODEL,
+  name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
+  api: 'openai-completions',
+  baseUrl: 'https://openrouter.ai/api/v1',
+  provider: 'openrouter',
+  reasoning: true,
+  thinkingLevelMap: {
+    off: 'none',
+    minimal: null,
+    low: 'low',
+    medium: null,
+    high: 'high',
+    xhigh: null,
+    max: 'max',
+  },
+  input: ['text', 'image'],
+  cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
+  contextWindow: 1048576,
+  maxTokens: 393216,
+  compat: {
+    thinkingFormat: 'openrouter',
+    supportsStrictMode: true,
+    sendSessionAffinityHeaders: true,
+    requiresReasoningContentOnAssistantMessages: true,
+  },
+}
+
+function addLatestOpenRouterModel(models: readonly AnyModel[]): AnyModel[] {
+  if (models.some((model) => model.id === DEFAULT_OPENROUTER_MODEL && isModelType(model, 'chat')))
+    return [...models]
+  const base = models.find(
+    (model): model is OpenRouterChatModel =>
+      isModelType(model, 'chat') &&
+      (model.id === 'deepseek/deepseek-v4.1-flash-1017' ||
+        model.id.startsWith('deepseek/deepseek-v4.1-flash')),
+  )
+  const model: OpenRouterChatModel = base
+    ? {
+        ...base,
+        id: DEFAULT_OPENROUTER_MODEL,
+        name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
+        cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
+        contextWindow: 1048576,
+        maxTokens: 393216,
+      }
+    : { ...latestOpenRouterFallback }
+  return [...models, model]
+}
+
+export function openrouterProviderWithLatest(
+  provider: OpenRouterProvider = openrouterProvider(),
+): OpenRouterProvider {
+  const initial: AnyModel[] = provider.getAllModels
+    ? [...provider.getAllModels()]
+    : [...provider.getModels()]
+  let allModels = addLatestOpenRouterModel(initial)
   return {
     ...provider,
-    getModels: () => [...provider.getModels(), model],
-    ...(provider.getAllModels
-      ? { getAllModels: () => [...provider.getAllModels!(), model] }
-      : {}),
-  }
+    getModels: () => allModels.filter((model) => isModelType(model, 'chat')),
+    ...(provider.getAllModels ? { getAllModels: () => allModels } : {}),
+    refreshModels: async (context: RefreshModelsContext) => {
+      if (!context.allowNetwork) return
+      const personalized = await personalizeOpenRouterCatalog(allModels, context)
+      await context.publish({
+        update: () => {
+          allModels = [...personalized]
+        },
+      })
+    },
+  } as unknown as OpenRouterProvider
 }
 
 export function tutorModels(credentials: CredentialStore) {

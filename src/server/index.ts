@@ -13,6 +13,7 @@ process.umask(0o077)
 const port = Number(process.env.MANTA_PORT ?? 4317)
 const credentials = credentialStore(process.env.MANTA_DATA || 'data')
 const models = tutorModels(credentials)
+void models.refresh({ providers: ['openrouter'] }).catch(() => {})
 const app = Fastify({ bodyLimit: 1_000_000 })
 app.addHook('onRequest', async (req, res) => {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`]
@@ -111,6 +112,7 @@ app.post('/api/key', async (req, res) => {
   const key = (req.body as { key?: string })?.key
   if (typeof key !== 'string' || !key.trim()) return res.code(400).send()
   await credentials.modify('openrouter', async () => ({ type: 'api_key', key: key.trim() }))
+  void models.refresh({ providers: ['openrouter'], force: true }).catch(() => {})
   return { ok: true }
 })
 app.post('/api/logout', async (req, res) => {

@@ -411,6 +411,14 @@ strong {
 .reason > summary {
   cursor: pointer;
 }
+details.thinkingDetails[open] > summary {
+  position: sticky;
+  top: var(--study-role-height, 0px);
+  z-index: 1;
+  background: var(--main);
+  padding-block: 4px;
+  margin-block: -4px;
+}
 @media (prefers-reduced-motion: reduce) {
   .thinking {
     animation: none !important;

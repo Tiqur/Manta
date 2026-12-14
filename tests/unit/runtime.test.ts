@@ -1,10 +1,13 @@
+import Fastify from 'fastify'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
+import { createAssistantMessageEventStream, type ModelsPublication } from '@earendil-works/pi-ai'
 import { test, expect } from 'vitest'
 import { credentialStore } from '../../src/server/storage.ts'
-import { tutor, tutorModels } from '../../src/server/runtime.ts'
+import { openrouterProviderWithLatest, tutor, tutorModels } from '../../src/server/runtime.ts'
+import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import { DEFAULT_OPENROUTER_MODEL } from '../../src/shared/chat.ts'
 import { isChat } from '../../src/shared/chat.ts'
 import { defaultModel } from '../../src/client/api.ts'
 
@@ -145,4 +148,51 @@ test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () =>
   expect(defaultModel('openai-codex', ['deepseek/deepseek-v4.1-flash-1214'])).toBe(
     'deepseek/deepseek-v4.1-flash-1214',
   )
+})
+
+
+test('OpenRouter 1214 is synthesized without bundled base and refresh applies personalized limits', async () => {
+  const original = openrouterProvider()
+  const sample = original.getModels()[0]
+  const fixtureModel = { ...sample, id: 'fixture/only-model', name: 'Fixture only model' }
+  const fixture = {
+    ...original,
+    getModels: () => [fixtureModel],
+    getAllModels: () => [fixtureModel],
+  } as unknown as typeof original
+  const provider = openrouterProviderWithLatest(fixture)
+  expect(provider.getModels().find((m) => m.id === DEFAULT_OPENROUTER_MODEL)).toMatchObject({
+    id: DEFAULT_OPENROUTER_MODEL,
+    input: ['text', 'image'],
+    contextWindow: 1048576,
+    maxTokens: 393216,
+  })
+
+  const worker = Fastify()
+  worker.get('/models/user', async () => ({
+    data: [{
+      id: DEFAULT_OPENROUTER_MODEL,
+      context_length: 5555,
+      top_provider: { context_length: 5555, max_completion_tokens: 777 },
+      pricing: { prompt: '0.0000003', completion: '0.000001', input_cache_read: '0.00000001' },
+    }],
+  }))
+  const url = await worker.listen({ port: 0, host: '127.0.0.1' })
+  try {
+    await provider.refreshModels!({
+      credential: { type: 'api_key', key: 'fixture' },
+      allowNetwork: true,
+      force: true,
+      signal: new AbortController().signal,
+      baseUrl: url,
+      publish: async (publication: ModelsPublication) => {
+        publication.update?.()
+        return true
+      },
+    })
+    const refreshed = provider.getModels().find((m) => m.id === DEFAULT_OPENROUTER_MODEL)
+    expect(refreshed).toMatchObject({ contextWindow: 5555, maxTokens: 777 })
+  } finally {
+    await worker.close()
+  }
 })

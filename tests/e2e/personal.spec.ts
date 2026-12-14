@@ -55,6 +55,7 @@ async function setup(holdVisual?: Promise<void>) {
       if (last.startsWith('Begin the lesson on this block')) {
         if (toolKit?.offerStudyCard) throw Error('Study card offers must not be enabled inside a card')
         toolKit?.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Nested offer should stay hidden' })
+        summary('Lesson opener thinking preview')
         emit('Lesson opener: try an open cover of a closed interval.')
         return
       }
@@ -618,11 +619,32 @@ test('lesson and problem study cards return to the main draft and reopen after r
     await expect(page.locator('.orchestratorContext + .activeStudyCard')).toContainText(
       'Compactness',
     )
+    await expect(page.locator('.activeStudyCard')).toContainText(
+      'Lesson opener: try an open cover of a closed interval.',
+    )
     await expect(page).toHaveURL(url + '/')
     await composer.fill('Why do we need an open cover?')
     await composer.press('Enter')
     await expect(page.locator('.activeStudyCard')).toContainText('saved answer')
     await expect(page.locator('.activeStudyCard .studyCard')).toHaveCount(0)
+    const lessonThinking = page.locator('.activeStudyCard details.thinkingDetails > summary')
+    await lessonThinking.click()
+    await expect(page.getByText('Lesson opener thinking preview')).toBeVisible()
+    await expect
+      .poll(() =>
+        page.locator('.activeStudyCard').evaluate((card) => {
+          const header = card.querySelector<HTMLElement>('.studyRole')
+          const summary =
+            card.querySelector<HTMLElement>('details.thinkingDetails[open] > summary')
+          if (!header || !summary) return false
+          const style = getComputedStyle(summary)
+          return (
+            style.position === 'sticky' &&
+            Math.abs(parseFloat(style.top) - header.getBoundingClientRect().height) < 1.5
+          )
+        }),
+      )
+      .toBe(true)
     await composer.fill('lesson draft')
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     const lesson = page.getByRole('article', { name: 'lesson: Compactness' })

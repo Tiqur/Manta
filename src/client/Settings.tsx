@@ -49,6 +49,7 @@ export function Settings({
   const [working, setWorking] = useState(false)
   const [relay, setRelay] = useState<{ enabled: boolean; phase: string; room: string | null }>()
   const [darkPages, setDarkPages] = useState(() => localStorage.getItem('manta-dark-pages') !== '0')
+  const [smoothStream, setSmoothStream] = useState(() => localStorage.getItem('manta-smooth-stream') !== '0')
   const [studyDayHour, setStudyDayHour] = useState(5)
   useEffect(() => {
     void api('settings')
@@ -240,6 +241,20 @@ export function Settings({
           <option value="medium">Medium</option>
           <option value="high">High</option>
         </select>
+      </label>
+      <label
+        className="row"
+        style={{ alignItems: 'center', gap: 8, cursor: 'pointer' }}
+      >
+        <input
+          type="checkbox"
+          checked={smoothStream}
+          onChange={(e) => {
+            setSmoothStream(e.target.checked)
+            localStorage.setItem('manta-smooth-stream', e.target.checked ? '1' : '0')
+          }}
+        />
+        Smooth streamed replies
       </label>
       <label>
         Study day starts at

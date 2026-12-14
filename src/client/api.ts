@@ -1,5 +1,6 @@
 import { DEFAULT_OPENROUTER_MODEL } from '../shared/chat.ts'
 import type { Chat, Catalog, ContextSnapshot, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
+import { createDeltaSmoother, streamSmoothingEnabled } from './stream-smooth.ts'
 
 export function defaultModel(provider: Provider, models: string[]) {
   const preferred = DEFAULT_OPENROUTER_MODEL
@@ -53,24 +54,37 @@ export async function stream(
       `Could not start this turn (${res.status}). Check model settings or shorten the message.`,
     )
   if (res.headers.get('content-type')?.includes('application/json')) return res.json()
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) throw Error('Stream interrupted.')
-    const parts = (buffer + value).split('\n\n')
-    buffer = parts.pop()!
-    for (const part of parts) {
-      const event = JSON.parse(part.slice(6))
-      if (event.error) throw Error(event.error)
-      if (event.accepted) accepted?.(event.revision)
-      if (event.visual) onVisual?.(event.visual)
-      if (typeof event.visualPending === 'boolean') onVisualPending?.(event.visualPending)
-      if (event.context) onContext?.(event.context)
-      if (event.tool) onTool?.(event.tool)
-      if (event.done) return event.turn
-      if (event.text) append(event.text, 'text')
-      if (event.summary) append(event.summary, 'summary')
+  const smoother = createDeltaSmoother(append, { smooth: streamSmoothingEnabled() })
+  const abort = () => smoother.cancel()
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) throw Error('Stream interrupted.')
+      const parts = (buffer + value).split('\n\n')
+      buffer = parts.pop()!
+      for (const part of parts) {
+        const event = JSON.parse(part.slice(6))
+        if (event.error) throw Error(event.error)
+        if (event.accepted) accepted?.(event.revision)
+        if (event.visual) onVisual?.(event.visual)
+        if (typeof event.visualPending === 'boolean') onVisualPending?.(event.visualPending)
+        if (event.context) onContext?.(event.context)
+        if (event.tool) onTool?.(event.tool)
+        if (event.text) smoother.push('text', event.text)
+        if (event.summary) smoother.push('summary', event.summary)
+        if (event.done) {
+          await smoother.drain()
+          return event.turn
+        }
+      }
     }
+  } catch (error) {
+    smoother.cancel()
+    throw error
+  } finally {
+    signal.removeEventListener('abort', abort)
   }
 }

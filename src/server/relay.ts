@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { assessmentFor } from './assessment.ts'
-import { buildSemesterDossier, isOrchestratorBlock } from './dossier.ts'
+import {
+  buildSemesterDossier,
+  estimateDossierTokens,
+  isOrchestratorBlock,
+} from './dossier.ts'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ImageContent } from '@earendil-works/pi-ai'
@@ -310,7 +314,7 @@ export function registerRelay(
           800 -
           estimate(started.problem) -
           estimate(promptText) -
-          estimate(dossier ?? '') -
+          estimateDossierTokens(dossier ?? '') -
           IMAGE_TOKEN_ESTIMATE
         const maxExtra = Math.min(
           MAX_CONTEXT_PAGES,

@@ -2,7 +2,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
 import { makeHistoryTools } from './history.ts'
 import { learnerNote } from './today.ts'
-import { buildSemesterDossier, isOrchestratorBlock } from './dossier.ts'
+import {
+  buildSemesterDossier,
+  estimateDossierTokens,
+  isOrchestratorBlock,
+} from './dossier.ts'
 import {
   isSubmission,
   isChat,
@@ -51,7 +55,7 @@ export function buildContextChat(
       800 -
       estimate(start.problem) -
       estimate(recap) -
-      estimate(start.dossier ?? '') -
+      estimateDossierTokens(start.dossier ?? '') -
       estimate(submission.text) -
       imageTokens,
     imageCount > 0 ? 0 : 400,
@@ -136,9 +140,13 @@ export function registerChat(
     const images = armed?.images ?? []
     const contextWindow = (model as { contextWindow?: number }).contextWindow
     const now = store.clock()
-    const dossier = isOrchestratorBlock(store.db, s.blockId)
-      ? buildSemesterDossier(store.db, now, { contextWindow })
-      : undefined
+    const gradedAttempt = !!store.db
+      .prepare('SELECT 1 FROM attempt_work WHERE turnId=? AND revision=0')
+      .get(s.turnId)
+    const dossier =
+      isOrchestratorBlock(store.db, s.blockId) && !gradedAttempt
+        ? buildSemesterDossier(store.db, now, { contextWindow })
+        : undefined
     const chat = buildContextChat(
       model as { contextWindow?: number; maxTokens?: number },
       { ...start, dossier },
@@ -262,10 +270,8 @@ export function registerChat(
                 lib.courseNote() +
                 (accepted &&
                 !coldStart() &&
-                store.db
-                  .prepare("SELECT 1 FROM blocks WHERE id=? AND mode='learn'")
-                  .get(accepted.blockId)
-                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
+                isOrchestratorBlock(store.db, accepted.blockId)
+                  ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
                 if (artifacts.length < 8) {

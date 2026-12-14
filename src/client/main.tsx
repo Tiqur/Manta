@@ -89,7 +89,7 @@ function ArtifactView({
   if (!artifact || artifact.type === 'usage') return null
   if (artifact.type === 'thinking')
     return (
-      <details className="reason">
+      <details className="reason thinkingDetails">
         <summary>Thinking details</summary>
         <Prose text={artifact.text} />
       </details>
@@ -279,7 +279,7 @@ function Turns({
           />
         )}
         {m.summary ? (
-          <details className="reason">
+          <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
               {m.text ? 'Thinking details' : 'Thinking'}
             </summary>
@@ -561,6 +561,7 @@ function App() {
   const [photo, view] = useState('')
   const pending = useRef<AbortController | null>(null)
   const timeline = useRef<HTMLElement>(null)
+  const studyRole = useRef<HTMLDivElement>(null)
   const sideEnd = useRef<HTMLDivElement>(null)
   const pinned = useRef(false)
   const previousCard = useRef<string | undefined>(undefined)
@@ -613,6 +614,22 @@ function App() {
       moving.current = false
     }
   }, [focusedId])
+  useEffect(() => {
+    const header = studyRole.current
+    const card = header?.closest<HTMLElement>('.activeStudyCard')
+    if (!header || !card || personal.viewing) return
+    const update = () =>
+      card.style.setProperty('--study-role-height', `${Math.ceil(header.getBoundingClientRect().height)}px`)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(header)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+      card.style.removeProperty('--study-role-height')
+    }
+  }, [personal.active?.id, personal.active?.problem, personal.activeCard?.blockId, personal.viewing])
   const l = lessons[current.id] ?? general
   const live = status?.catalog[choice.provider].connected
   async function refresh() {
@@ -1192,7 +1209,7 @@ function App() {
                     ) : (
                       <>
                         {personal.activeCard ? (
-                          <div className="chatRole studyRole">
+                          <div className="chatRole studyRole" ref={studyRole}>
                             {personal.activeCard.kind === 'check'
                               ? 'Quick Check'
                               : personal.activeCard.kind === 'lesson'
