@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import Fastify from 'fastify'
 import serveStatic from '@fastify/static'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
@@ -13,7 +13,10 @@ async function setup(holdVisual?: Promise<void>) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
   app.get('/api/providers', async () => ({
-    catalog: { 'openai-codex': { connected: true, models: ['test'] } },
+    catalog: {
+      'openai-codex': { connected: true, models: ['test'] },
+      openrouter: { connected: false, models: [] },
+    },
     login: 'idle',
   }))
   const prompts: string[][] = []
@@ -241,6 +244,8 @@ async function setup(holdVisual?: Promise<void>) {
   )
   return {
     app,
+    store,
+    dir,
     prompts,
     modelsSeen,
     grade: (input: typeof grading) => {
@@ -748,7 +753,7 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
   }
 })
 
-test('study block titles render math in the header and queue, and orchestrator text is dimmer', async ({ page }) => {
+test('study block titles render math in the header and queue, and orchestrator outputs stand out', async ({ page }) => {
   const { app, url } = await setup()
   try {
     await page.setViewportSize({ width: 1800, height: 900 })
@@ -756,7 +761,25 @@ test('study block titles render math in the header and queue, and orchestrator t
     const composer = page.getByLabel('Message tutor')
     await composer.fill('start lesson: Eigenvalues for $Av=\\lambda v$')
     await composer.press('Enter')
-    await page.getByRole('button', { name: 'Start lesson', exact: true }).click()
+    const start = page.getByRole('button', { name: 'Start lesson', exact: true })
+    await expect(start).toBeVisible()
+    const styles = await page.evaluate(() => {
+      const orch = document.querySelector<HTMLElement>('.orchestratorTurn .prose')
+      const main = document.querySelector<HTMLElement>('main') ?? document.body
+      const card = document.querySelector<HTMLElement>('.studyCard')
+      const button = document.querySelector<HTMLElement>('.studyCard button.primary')
+      return {
+        orch: orch ? getComputedStyle(orch).color : '',
+        main: getComputedStyle(main).color,
+        cardBg: card ? getComputedStyle(card).backgroundColor : '',
+        buttonBg: button ? getComputedStyle(button).backgroundColor : '',
+      }
+    })
+    expect(styles.orch).toBe(styles.main)
+    expect(styles.cardBg).not.toBe('rgba(0, 0, 0, 0)')
+    expect(styles.buttonBg).not.toBe('')
+    expect(styles.buttonBg).not.toBe(styles.cardBg)
+    await start.click()
     const active = page.locator('.activeStudyCard')
     const headerTitle = active.locator('.stickyStudyTask')
     await expect(headerTitle.locator('.katex')).toBeVisible()
@@ -765,16 +788,6 @@ test('study block titles render math in the header and queue, and orchestrator t
     await expect(queue.locator('.queueTitle .katex').first()).toBeVisible()
     await expect(queue).not.toContainText('$Av')
     await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
-    const colors = await page.evaluate(() => {
-      const orch = document.querySelector<HTMLElement>('.orchestratorTurn .prose')
-      const tutor = document.querySelector<HTMLElement>('.activeStudyCard .prose')
-      return {
-        orch: orch ? getComputedStyle(orch).color : '',
-        tutor: tutor ? getComputedStyle(tutor).color : '',
-      }
-    })
-    expect(colors.orch).not.toBe('')
-    expect(colors.orch).not.toBe(colors.tutor)
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -1046,6 +1059,7 @@ test('model overrides apply per role and persist across reload', async ({
     )
     await page.goto(url)
     await page.getByText('Settings').click()
+    await page.getByRole('tab', { name: 'Models' }).click()
     const setRole = async (label: string, model: string) => {
       await page.getByLabel(`Custom model for ${label}`).check()
       await page.getByLabel(`${label} model`).fill(model)
@@ -1060,6 +1074,7 @@ test('model overrides apply per role and persist across reload', async ({
 
     await page.reload()
     await page.getByText('Settings').click()
+    await page.getByRole('tab', { name: 'Models' }).click()
     await expect(page.getByLabel('Custom model for Lessons')).toBeChecked()
     await expect(page.getByLabel('Lessons model')).toHaveValue('lesson-model')
     await expect(page.getByLabel('Custom model for Scratch')).toBeChecked()
@@ -1221,6 +1236,146 @@ test('narrow screens show Today as a popup without shifting the chat', async ({ 
     await expect(page.getByRole('button', { name: 'Close Today' })).toBeVisible()
     await page.getByRole('button', { name: 'Close Today' }).click()
     await expect(planner).toBeHidden()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('settings tabs switch sections and themes apply across reloads', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.route('**/api/providers', (route) =>
+      route.fulfill({
+        json: {
+          catalog: {
+            'openai-codex': { connected: true, models: ['base-model'], environment: false },
+            openrouter: { connected: false, models: [], environment: false },
+          },
+          login: 'idle',
+        },
+      }),
+    )
+    await page.goto(url)
+    await page.getByText('Settings').click()
+    const dialog = page.getByRole('dialog', { name: 'Settings' })
+    const tabs = dialog.getByRole('tab')
+    await expect(tabs).toHaveCount(5)
+    await expect(dialog.getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true')
+    await dialog.getByRole('tab', { name: 'Tutor' }).click()
+    await expect(dialog.getByLabel('Smooth streamed replies')).toBeVisible()
+    await expect(dialog.getByLabel('OpenRouter API key')).toHaveCount(0)
+    await dialog.getByRole('tab', { name: 'Models' }).click()
+    await expect(dialog.getByText('Models by role', { exact: true })).toBeVisible()
+    await dialog.getByRole('tab', { name: 'Data' }).click()
+    await expect(dialog.getByRole('button', { name: 'Export study data' })).toBeVisible()
+    await dialog.getByRole('tab', { name: 'Appearance' }).click()
+    await dialog.getByRole('button', { name: 'Use Dracula theme' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dracula')
+    const colors = await page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement)
+      return {
+        main: root.getPropertyValue('--main').trim(),
+        accent: root.getPropertyValue('--accent').trim(),
+        background: getComputedStyle(document.documentElement).backgroundColor,
+        stored: localStorage.getItem('manta-theme'),
+      }
+    })
+    expect(colors).toEqual({
+      main: '#282a36',
+      accent: '#bd93f9',
+      background: 'rgb(40, 42, 54)',
+      stored: 'dracula',
+    })
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dracula')
+    await page.getByText('Settings').click()
+    await page.getByRole('tab', { name: 'Appearance' }).click()
+    await expect(page.getByRole('button', { name: 'Use Dracula theme' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: 'Use Nord theme' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--main').trim()))
+      .toBe('#2e3440')
+    await page.getByRole('button', { name: 'Use Manta theme' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'manta')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('staged notebook pages show a readable card and attach to the active block', async ({ page }) => {
+  const { app, store, dir, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'blk1', title: 'Limits', mode: 'learn', problem: 'Find the limit.', draft: '' },
+    })
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    mkdirSync(join(dir, 'files'), { recursive: true })
+    writeFileSync(join(dir, 'files', 'pagefile1'), png)
+    store.db.prepare("INSERT INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+    store.db
+      .prepare(
+        "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('pagefile1','nb','Algebra.note p.3 attach','image','material','ready','h','pagefile1',1)",
+      )
+      .run()
+    store.db.prepare("INSERT INTO pages(fileId,number,text) VALUES('pagefile1',1,'')").run()
+    store.db
+      .prepare(
+        `INSERT INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
+         VALUES('r','d1','c1','attach','pagefile1','staged',NULL,'Algebra.note','k1',3,0,1,1,1)`,
+      )
+      .run()
+    let staged = {
+      room: 'r',
+      deliveryId: 'd1',
+      captureId: 'c1',
+      payloadType: 'attach',
+      fileId: 'pagefile1',
+      state: 'staged',
+      targetBlockId: null as string | null,
+      noteName: 'Algebra.note',
+      pageKey: 'k1',
+      pageNum: 3,
+      queuedMs: 0,
+      attempt: 1,
+      bbox: null,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    await page.route('**/api/relay/receipts**', (route) => {
+      const request = route.request()
+      const url = request.url()
+      if (request.method() === 'POST' && url.endsWith('/associate')) {
+        staged = { ...staged, targetBlockId: 'blk1' }
+        return route.fulfill({ json: staged })
+      }
+      if (request.method() === 'DELETE') {
+        staged = { ...staged, state: 'deleted' }
+        return route.fulfill({ json: { ok: true } })
+      }
+      return route.fulfill({ json: staged.state === 'staged' ? [staged] : [] })
+    })
+    await page.goto(url)
+    const tray = page.getByLabel('Staged notebook pages')
+    await expect(tray).toBeVisible()
+    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('width', '96px')
+    await expect(tray.locator('.receiptThumbBox')).toHaveCSS('height', '84px')
+    await expect(tray.getByRole('button', { name: /Pages: on \(0 attached\)/ })).toBeVisible()
+    await expect(tray).toContainText('Algebra.note · p.3')
+    await expect(tray).toContainText('Not attached')
+    await tray.getByRole('button', { name: 'Attach to this block' }).click()
+    await expect(tray.getByRole('button', { name: /Pages: on \(1 attached\)/ })).toBeVisible()
+    await expect(tray).toContainText('Attached to this block')
+    await expect(tray.getByRole('button', { name: 'Attach to this block' })).toHaveCount(0)
+    await tray.getByRole('button', { name: 'Delete staged page' }).click()
+    await expect(tray).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

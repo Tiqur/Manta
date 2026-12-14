@@ -149,7 +149,7 @@ export function StudyBriefView({
                   {problem.role} · {problem.status === 'finished' ? 'Finished' : problem.status}
                 </small>
               </div>
-              <p className="briefProblemText">{problem.problem}</p>
+              <Prose text={problem.problem} className="briefProblemText" />
               <div className="briefProblemMeta">
                 <span>Time: {formatRecordedTime(problem.elapsedMs, problem.measuredTime)}</span>
                 <span>
@@ -285,7 +285,7 @@ export function AssignmentTracker({
                     Part {index + 1} · {label} · Time: {formatRecordedTime(part.elapsedMs, part.measuredTime)}
                   </small>
                   <strong>{part.title}</strong>
-                  <p>{part.problem}</p>
+                  <Prose text={part.problem} />
                 </div>
                 <div className="assignmentPartActions">
                   {part.active ? (

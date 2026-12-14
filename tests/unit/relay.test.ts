@@ -222,6 +222,39 @@ test('stages deliveries once, quarantines malformed, survives restart redelivery
   expect(await receipts()).toHaveLength(3)
 }, 15000)
 
+test('staged page received before a sole active block is associated on restart', async ({
+  onTestFinished,
+}) => {
+  const stub = stubWorker()
+  const stubUrl = await stub.app.listen({ port: 0, host: '127.0.0.1' })
+  const dir = mkdtempSync(join(tmpdir(), 'manta-relay-reconcile-'))
+  const start = () => {
+    const app = Fastify()
+    const store = registerStudy(app, dir)
+    registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' })
+    return app
+  }
+  let app = start()
+  onTestFinished(async () => {
+    await app.close()
+    await stub.app.close()
+    rmSync(dir, { recursive: true })
+  })
+  stub.queue('delivery-orphan01', { ...ask('capture-orphan01'), type: 'attach' })
+  const receipts = async () => app.inject('/api/relay/receipts').then((r) => r.json())
+  await waitFor(async () => (await receipts()).length === 1, 'orphan staged')
+  expect((await receipts())[0]).toMatchObject({ state: 'staged', targetBlockId: null })
+
+  await app.inject({
+    method: 'POST',
+    url: '/api/blocks',
+    payload: { id: 'blk1', title: 'Calc', mode: 'learn', problem: 'Integrate x.', draft: '' },
+  })
+  await app.close()
+  app = start()
+  expect((await receipts())[0]).toMatchObject({ state: 'staged', targetBlockId: 'blk1' })
+})
+
 test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and next typed turn omits image', async ({
   onTestFinished,
 }) => {
@@ -438,6 +471,17 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
   stub.queue('delivery-dryrun01', { ...ask('capture-dryrun01'), dryRun: true })
   await waitFor(async () => (await receipts()).length === 6, 'gate receipts')
   expect(dispatches).toBe(0)
+  // Staged pages pre-associate with the sole active block so the next typed
+  // send can attach them without a manual "+" click; they still never auto-submit.
+  const stagedGates = (await receipts()).filter(
+    (r: { deliveryId: string }) =>
+      ['delivery-attach01', 'delivery-stale001', 'delivery-retry001', 'delivery-dryrun01'].includes(
+        r.deliveryId,
+      ),
+  )
+  expect(stagedGates).toHaveLength(4)
+  for (const row of stagedGates)
+    expect(row).toMatchObject({ state: 'staged', targetBlockId: 'blk1' })
 
   // 4. Provider error => turn interrupted, receipt stays staged with targetBlockId, no retry loop.
   failNext = true
@@ -465,9 +509,8 @@ test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, b
   await waitFor(async () => (await receipts()).length === 9, 'second busy receipt staged')
   expect(dispatches).toBe(2)
   expect(
-    (await receipts()).find((x: { deliveryId: string }) => x.deliveryId === 'delivery-busy0002')
-      .state,
-  ).toBe('staged')
+    (await receipts()).find((x: { deliveryId: string }) => x.deliveryId === 'delivery-busy0002'),
+  ).toMatchObject({ state: 'staged', targetBlockId: 'blk1' })
   hold.resolve()
   await waitFor(async () => {
     const ws = await app.inject('/api/workspace').then((r) => r.json())

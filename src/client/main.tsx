@@ -38,6 +38,7 @@ import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Co
 import { Notebook } from './Notebook.tsx'
 import { AssignmentTracker, BlockHeader, StudyBriefView } from './StudyBlocks.tsx'
 import { lessons, general } from './lessons.ts'
+import { applyTheme, readTheme } from './theme.ts'
 import { api, defaultModel, stream, type Status } from './api.ts'
 import {
   DEFAULT_OPENROUTER_MODEL,
@@ -101,6 +102,7 @@ function TaskOfferCard({
           {task.deadline && <small>Due {task.deadline}</small>}
         </div>
         <button
+          className="primary"
           disabled={!onAddTasks || busy || added !== null}
           onClick={() => void add([task])}
         >
@@ -152,6 +154,7 @@ function TaskOfferCard({
           <small>Added {added} task{added === 1 ? '' : 's'} to Today.</small>
         ) : (
           <button
+            className="primary"
             disabled={!onAddTasks || busy || !chosen.length}
             onClick={() => void add(chosen)}
           >
@@ -204,7 +207,7 @@ function ProfileOfferCard({
         <span className="profileSaved">Profile updated</span>
       ) : (
         <div className="row profileOfferActions">
-          <button disabled={!onSaveProfile || busy} onClick={() => void save()}>
+          <button className="primary" disabled={!onSaveProfile || busy} onClick={() => void save()}>
             {busy ? 'Updating…' : 'Update profile'}
           </button>
           <button disabled={busy} onClick={() => setSkipped(true)}>
@@ -225,7 +228,7 @@ function TaskChangeCard({ change, refresh }: {
   const label = { done: 'Mark done', reopen: 'Reopen', delete: 'Remove task' }[change.operation]
   return <article className="studyCard" aria-label="Suggested task change">
     <div><small>{label}</small><div>{change.title}</div></div>
-    <button disabled={!refresh || state === 'saving' || state === 'saved'} onClick={async () => {
+    <button className="primary" disabled={!refresh || state === 'saving' || state === 'saved'} onClick={async () => {
       setState('saving')
       try {
         await api('today', { action: 'manage', id: change.id, operation: change.operation })
@@ -284,11 +287,13 @@ function ArtifactView({
             <Prose text={artifact.topic} className="studyCardTitle" />
             <ol className="offerParts">
               {artifact.parts.map((part, i) => (
-                <li key={i}>{part.topic}</li>
+                <li key={i}>
+                  <Prose text={part.topic} />
+                </li>
               ))}
             </ol>
           </div>
-          <button disabled={!onStartCard} onClick={() => onStartCard?.(artifact)}>
+          <button className="primary" disabled={!onStartCard} onClick={() => onStartCard?.(artifact)}>
             Start practice set
           </button>
         </article>
@@ -300,6 +305,7 @@ function ArtifactView({
           <Prose text={artifact.topic} className="studyCardTitle" />
         </div>
         <button
+          className="primary"
           disabled={!onStartCard}
           onClick={() => onStartCard?.(artifact)}
         >
@@ -403,13 +409,15 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
     <canvas
       ref={canvas}
       aria-hidden
+      width={1}
+      height={1}
       style={{
-        height: 52,
+        display: 'block',
+        maxWidth: '100%',
+        maxHeight: '100%',
         width: 'auto',
-        maxWidth: 120,
-        borderRadius: 6,
-        border: '1px solid #434343',
-        background: '#2a2a2a',
+        height: 'auto',
+        borderRadius: 4,
       }}
     />
   )
@@ -632,6 +640,9 @@ function App() {
   const [orchestratorPeek, setOrchestratorPeek] = useState(false)
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
+  const activeReceiptCount = personal.active
+    ? stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id).length
+    : 0
   const finishedSet = personal.assignments.find((set) =>
     set.parentId === personal.active?.id && set.parts.some((part) => part.blockId === finishedPart && part.status === 'finished'),
   )
@@ -1067,6 +1078,7 @@ function App() {
           withoutPages,
         )
         if (intent === 'message') setTarget('')
+        loadReceipts()
       } finally {
         wait(false)
       }
@@ -1431,12 +1443,12 @@ function App() {
                     borderRadius: '50%',
                     background:
                       relayStatus?.phase === 'polling'
-                        ? '#3fbf72'
+                        ? 'var(--green)'
                         : relayStatus?.phase === 'conflict' || relayStatus?.phase === 'checking'
-                          ? '#e0b341'
+                          ? 'var(--gold)'
                           : relayStatus?.phase === 'error'
-                            ? '#e05a4e'
-                            : '#6b6b6b',
+                            ? 'var(--danger)'
+                            : 'var(--muted)',
                   }}
                 />
                 {relayStatus?.phase === 'polling'
@@ -2019,120 +2031,116 @@ function App() {
                   </p>
                 )}
                 {!demo && stagedReceipts.length > 0 && (
-                  <div
-                    className="row"
-                    style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}
-                    aria-label="Staged notebook pages"
-                  >
-                    {personal.active && (
-                      <button
-                        type="button"
-                        title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
-                        onClick={() => {
-                          includePagesRef.current = !includePagesRef.current
-                          setIncludeArmed(includePagesRef.current)
-                        }}
-                        style={{ fontSize: 11, padding: '2px 8px', alignSelf: 'flex-start' }}
-                      >
-                        Pages: {includeArmed ? 'on' : 'off'} (
-                        {
-                          stagedReceipts.filter((r) => r.targetBlockId === personal.active!.id)
-                            .length
-                        }{' '}
-                        attached)
-                      </button>
-                    )}
-                    {stagedReceipts.map((r) => {
-                      let box: Bbox | null = null
-                      try {
-                        box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
-                      } catch {}
-                      return (
-                        <span
-                          key={`${r.room}:${r.deliveryId}`}
-                          style={{
-                            display: 'flex',
-                            position: 'relative',
-                            flexShrink: 0,
+                  <div className="receiptTray" aria-label="Staged notebook pages">
+                    <div className="receiptTrayHeader">
+                      {personal.active ? (
+                        <button
+                          type="button"
+                          className="receiptToggle"
+                          aria-pressed={includeArmed}
+                          title="Attached pages ride the next send once. Turn off to send text only this time; pages stay attached."
+                          onClick={() => {
+                            includePagesRef.current = !includePagesRef.current
+                            setIncludeArmed(includePagesRef.current)
                           }}
                         >
-                          <button
-                            type="button"
-                            title="Delete staged page"
-                            aria-label="Delete staged page"
-                            onClick={async (e) => {
-                              e.stopPropagation()
-                              try {
-                                await api(
-                                  `relay/receipts/${r.room}/${r.deliveryId}`,
-                                  undefined,
-                                  'DELETE',
-                                )
-                                loadReceipts()
-                              } catch {
-                                fail('Could not delete that page.')
-                              }
-                            }}
-                            style={{
-                              position: 'absolute',
-                              top: 2,
-                              right: 2,
-                              zIndex: 1,
-                              fontSize: 11,
-                              lineHeight: 1,
-                              padding: '2px 5px',
-                              background: '#222',
-                              color: '#e6e6e6',
-                            }}
-                          >
-                            ×
-                          </button>
-                          <button
-                            type="button"
-                            title={`${r.noteName ?? 'Notebook'} · p.${r.pageNum ?? '?'} · ${r.payloadType}`}
-                            onClick={() => r.fileId && setNotebookFileId(r.fileId)}
-                            style={{ padding: 0, lineHeight: 0 }}
-                          >
-                            {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
-                          </button>
-                          <span style={{ position: 'absolute', right: 2, bottom: 2 }}>
-                            {personal.active ? (
-                              r.targetBlockId === personal.active.id ? (
-                                <span
-                                  title="Associated with this session"
-                                  aria-label="Associated with this session"
-                                  style={{ color: '#3fbf72', background: '#222' }}
-                                >
-                                  ✓
+                          Pages: {includeArmed ? 'on' : 'off'} ({activeReceiptCount} attached)
+                        </button>
+                      ) : (
+                        <span className="receiptHint">No active block</span>
+                      )}
+                      <span className="receiptHint">
+                        {includeArmed
+                          ? activeReceiptCount
+                            ? 'Attached pages ride your next send once.'
+                            : 'Attach a page below to include it.'
+                          : 'Text-only send; pages stay attached for later.'}
+                      </span>
+                    </div>
+                    <div className="receiptList">
+                      {stagedReceipts.map((r) => {
+                        let box: Bbox | null = null
+                        try {
+                          box = r.bbox ? (JSON.parse(r.bbox) as Bbox) : null
+                        } catch {}
+                        const attached = !!personal.active && r.targetBlockId === personal.active.id
+                        const elsewhere = !attached && !!r.targetBlockId
+                        const title = `${r.noteName ?? 'Notebook'}${r.pageNum ? ` · p.${r.pageNum}` : ''}`
+                        const kind =
+                          r.payloadType === 'ask'
+                            ? 'Lasso capture'
+                            : r.payloadType === 'attach'
+                              ? 'Notebook page'
+                              : 'Edited page'
+                        return (
+                          <article className="receiptChip" key={`${r.room}:${r.deliveryId}`}>
+                            <button
+                              type="button"
+                              className="receiptPreview"
+                              title={`Open ${title}`}
+                              onClick={() => r.fileId && setNotebookFileId(r.fileId)}
+                            >
+                              <span className="receiptThumbBox">
+                                {r.fileId && <ReceiptThumb fileId={r.fileId} bbox={box} />}
+                              </span>
+                            </button>
+                            <div className="receiptMeta">
+                              <strong>{title}</strong>
+                              <small>{kind}</small>
+                              {attached ? (
+                                <span className="receiptStatus attached">
+                                  ✓ Attached to this block
                                 </span>
                               ) : (
+                                <span className="receiptStatus">
+                                  {elsewhere ? 'Attached to another block' : 'Not attached'}
+                                </span>
+                              )}
+                              <div className="receiptActions">
+                                {personal.active && !attached && (
+                                  <button
+                                    type="button"
+                                    className="primary"
+                                    onClick={async () => {
+                                      try {
+                                        await api(
+                                          `relay/receipts/${r.room}/${r.deliveryId}/associate`,
+                                          { blockId: personal.active!.id },
+                                        )
+                                        loadReceipts()
+                                      } catch {
+                                        fail('Could not attach that page.')
+                                      }
+                                    }}
+                                  >
+                                    Attach to this block
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  title="Associate page with this session"
-                                  aria-label="Associate page with this session"
-                                  style={{ fontSize: 12, padding: '1px 4px', background: '#222' }}
+                                  aria-label="Delete staged page"
+                                  title="Delete staged page"
                                   onClick={async () => {
                                     try {
                                       await api(
-                                        `relay/receipts/${r.room}/${r.deliveryId}/associate`,
-                                        {
-                                          blockId: personal.active!.id,
-                                        },
+                                        `relay/receipts/${r.room}/${r.deliveryId}`,
+                                        undefined,
+                                        'DELETE',
                                       )
                                       loadReceipts()
                                     } catch {
-                                      fail('Could not attach that page.')
+                                      fail('Could not delete that page.')
                                     }
                                   }}
                                 >
-                                  +
+                                  Remove
                                 </button>
-                              )
-                            ) : null}
-                          </span>
-                        </span>
-                      )
-                    })}
+                              </div>
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
                 {composer()}
@@ -2156,7 +2164,7 @@ function App() {
       {(detourArming || detour) && (
         <div
           className="scratch"
-          style={{ borderLeft: '4px solid #c5b280' }}
+          style={{ borderLeft: '4px solid var(--gold)' }}
           role="dialog"
           aria-label="Prerequisite detour"
         >
@@ -2168,7 +2176,7 @@ function App() {
                   className="mono"
                   style={{
                     fontSize: 12,
-                    color: detour.expiresAt - nowTick < 60000 ? '#e05a4e' : 'var(--gold)',
+                    color: detour.expiresAt - nowTick < 60000 ? 'var(--danger)' : 'var(--gold)',
                   }}
                 >
                   {Math.max(0, Math.floor((detour.expiresAt - nowTick) / 60000))}:
@@ -2747,4 +2755,5 @@ function App() {
     </div>
   )
 }
+applyTheme(readTheme())
 createRoot(document.getElementById('root')!).render(<App />)

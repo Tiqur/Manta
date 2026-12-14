@@ -68,7 +68,7 @@ function EigenWidget({ spec, onAsk }: { spec: EigenVisual; onAsk?: (summary: str
   const dot = x * avx + y * avy
   const parallel = Math.abs(cross) < 1e-6 && dot > 0
   const id = useId()
-  const colors = ['#e6e6e6', '#88bbed']
+  const colors = ['var(--text)', 'var(--study-rail)']
   return (
     <div className="geometry">
       <svg
@@ -94,7 +94,7 @@ function EigenWidget({ spec, onAsk }: { spec: EigenVisual; onAsk?: (summary: str
         {Array.from({ length: 7 }, (_, i) => (
           <path
             key={i}
-            stroke={i === 3 ? '#585858' : '#303030'}
+            stroke={i === 3 ? 'var(--edge)' : 'var(--line)'}
             d={`M${(i - 3) * 32} -100 v200 M-117 ${(i - 3) * 32} h234`}
           />
         ))}

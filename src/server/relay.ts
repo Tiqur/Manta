@@ -237,6 +237,22 @@ export function registerRelay(
     return activeBlocks.length === 1 ? activeBlocks[0] : null
   }
 
+  // Stage receipts on the unambiguous active block so "Pages: on" rides the
+  // next typed send, even when auto-submit is skipped (busy, attach, stale).
+  // Existing unassociated staged pages are reconciled the same way on restart.
+  const stagedTarget = (delivery: Record<string, unknown> = {}) => {
+    const target = resolveTarget(delivery)
+    return target && target.mode !== 'exam' ? target.id : null
+  }
+  try {
+    const orphanTarget = stagedTarget()
+    if (orphanTarget) {
+      db.prepare(
+        "UPDATE relay_receipts SET targetBlockId=?,updatedAt=? WHERE state='staged' AND targetBlockId IS NULL",
+      ).run(orphanTarget, Date.now())
+    }
+  } catch {}
+
   async function maybeAutoSubmit(
     delivery: Record<string, unknown>,
     common: {
@@ -269,15 +285,7 @@ export function registerRelay(
     if (db.prepare("SELECT 1 FROM turns WHERE status='pending' LIMIT 1").get()) return
     // Rule 5: vision-capable authenticated model must be available server-side.
     const chosen = await selectVisionModel(target.id)
-    if (!chosen) {
-      // Record unambiguous target block on the staged receipt when no vision model is available.
-      try {
-        db.prepare(
-          'UPDATE relay_receipts SET targetBlockId=?,updatedAt=? WHERE room=? AND deliveryId=? AND state=?',
-        ).run(target.id, Date.now(), common.room, common.deliveryId, 'staged')
-      } catch {}
-      return
-    }
+    if (!chosen) return
     const promptText = DEFAULT_PROMPT
     const turnId = `relay-${crypto.randomUUID()}`
     const started = store.beginRelay({
@@ -459,6 +467,7 @@ export function registerRelay(
     }
     const fileId = crypto.randomUUID()
     const hash = createHash('sha256').update(buf).digest('hex')
+    const targetBlockId = stagedTarget(delivery)
     const name = [
       common.noteName ?? 'Notebook',
       common.pageNum ? `p.${common.pageNum}` : null,
@@ -479,13 +488,14 @@ export function registerRelay(
       db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(fileId, 1, '')
       db.prepare(
         `INSERT OR IGNORE INTO relay_receipts(room,deliveryId,captureId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt,bbox)
-         VALUES(?,?,?,?,?,'staged',NULL,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,'staged',?,?,?,?,?,?,?,?,?)`,
       ).run(
         common.room,
         common.deliveryId,
         common.captureId,
         common.payloadType,
         fileId,
+        targetBlockId,
         common.noteName,
         common.pageKey,
         common.pageNum,

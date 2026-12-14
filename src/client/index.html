@@ -5,6 +5,14 @@
   <meta name="theme-color" content="#141414" />
   <link rel="icon" type="image/svg+xml" href="/manta.svg" />
   <title>Manta</title>
+  <script>
+    try {
+      var theme = localStorage.getItem('manta-theme')
+      if (theme === 'dracula' || theme === 'nord' || theme === 'gruvbox') {
+        document.documentElement.dataset.theme = theme
+      }
+    } catch (e) {}
+  </script>
   <div id="root"></div>
   <script type="module" src="./main.tsx"></script>
 </html>

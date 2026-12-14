@@ -42,6 +42,7 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
   })
   await page.goto('/?demo')
   await page.getByText('Settings').click()
+  await page.getByRole('tab', { name: 'Tutor' }).click()
   const smooth = page.getByLabel('Smooth streamed replies')
   await expect(smooth).toBeChecked()
   expect(
@@ -55,12 +56,14 @@ test('OpenRouter settings survive reload; scratch inherits problem but keeps pri
     }),
   ).toEqual({ display: 'flex', appearance: 'none', width: '16px' })
   await smooth.uncheck()
+  await page.getByRole('tab', { name: 'Connections' }).click()
   await page.getByLabel('OpenRouter API key').fill('fixture-not-real')
   await page.getByText('Save key').click()
   await expect(page.getByText('Configured', { exact: true })).toBeVisible()
   await page.reload()
   await page.getByText('Settings').click()
   await expect(page.getByText('Configured', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Tutor' }).click()
   await expect(smooth).not.toBeChecked()
   await smooth.check()
   await page.keyboard.press('Escape')

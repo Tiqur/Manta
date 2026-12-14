@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, defaultModel, type Status } from './api.ts'
 import {
   modelRoles,
@@ -9,6 +9,7 @@ import {
   type RoleOverrides,
 } from '../shared/chat.ts'
 import { isChoiceAvailable, modelRoleLabels } from './model-choice.ts'
+import { applyTheme, readTheme, themes, type ThemeId } from './theme.ts'
 
 function fuzzyModelMatches(models: string[], query: string): string[] {
   const q = query.trim().toLowerCase()
@@ -113,6 +114,15 @@ function ModelPicker({
   )
 }
 
+const tabs = [
+  { id: 'connections', label: 'Connections' },
+  { id: 'tutor', label: 'Tutor' },
+  { id: 'models', label: 'Models' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'data', label: 'Data' },
+] as const
+type SettingsTab = (typeof tabs)[number]['id']
+
 export function Settings({
   status,
   choice,
@@ -128,6 +138,7 @@ export function Settings({
   roleOverrides: RoleOverrides
   onRoleChange: (role: ModelRole, choice: Choice | null) => void
 }) {
+  const [tab, setTab] = useState<SettingsTab>('connections')
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
@@ -135,6 +146,8 @@ export function Settings({
   const [darkPages, setDarkPages] = useState(() => localStorage.getItem('manta-dark-pages') !== '0')
   const [smoothStream, setSmoothStream] = useState(() => localStorage.getItem('manta-smooth-stream') !== '0')
   const [studyDayHour, setStudyDayHour] = useState(5)
+  const [themeId, setThemeId] = useState<ThemeId>(() => readTheme())
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   useEffect(() => {
     void api('settings')
       .then((s) => setStudyDayHour((s as { studyDayStartHour: number }).studyDayStartHour))
@@ -148,6 +161,17 @@ export function Settings({
   const { catalog, login } = status
   function pick(provider: Provider) {
     choose({ ...choice, provider, model: defaultModel(provider, catalog[provider].models) })
+  }
+  function selectTheme(id: ThemeId) {
+    applyTheme(id)
+    setThemeId(id)
+  }
+  function moveTab(from: SettingsTab, dir: 1 | -1) {
+    const index = tabs.findIndex((item) => item.id === from)
+    const next = tabs[(index + dir + tabs.length) % tabs.length]
+    setTab(next.id)
+    setError('')
+    tabRefs.current[next.id]?.focus()
   }
   async function request(path: string, data: object = {}) {
     const popup = path === 'login' ? window.open('about:blank', '_blank') : null
@@ -179,304 +203,399 @@ export function Settings({
   }
   return (
     <div className="settings">
-      <h3>Connections</h3>
-      {providers.map((p) => {
-        const item = catalog[p]
-        return (
-          <div className="connection" key={p}>
-            <strong>{p === 'openrouter' ? 'OpenRouter' : 'ChatGPT subscription'}</strong>
-            {item.connected ? (
+      <div
+        className="settingsTabs"
+        role="tablist"
+        aria-label="Settings sections"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight') moveTab(tab, 1)
+          if (e.key === 'ArrowLeft') moveTab(tab, -1)
+        }}
+      >
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            ref={(el) => {
+              tabRefs.current[item.id] = el
+            }}
+            type="button"
+            role="tab"
+            id={`settings-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`settings-panel-${item.id}`}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => {
+              setTab(item.id)
+              setError('')
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div
+        className="settingsPanel"
+        role="tabpanel"
+        id={`settings-panel-${tab}`}
+        aria-labelledby={`settings-tab-${tab}`}
+      >
+        {tab === 'connections' && (
+          <>
+            <h3>Connections</h3>
+            {providers.map((p) => {
+              const item = catalog[p]
+              return (
+                <div className="connection" key={p}>
+                  <strong>{p === 'openrouter' ? 'OpenRouter' : 'ChatGPT subscription'}</strong>
+                  {item.connected ? (
+                    <div className="row between">
+                      <span className="green">
+                        Configured{item.environment ? ' via environment' : ''}
+                      </span>
+                      {!item.environment && (
+                        <button disabled={working} onClick={() => request('logout', { provider: p })}>
+                          Disconnect
+                        </button>
+                      )}
+                    </div>
+                  ) : p === 'openrouter' ? (
+                    <form
+                      className="row"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        request('key', { key })
+                      }}
+                    >
+                      <input
+                        required
+                        aria-label="OpenRouter API key"
+                        autoComplete="off"
+                        type="password"
+                        placeholder="sk-or-…"
+                        value={key}
+                        onChange={(e) => setKey(e.target.value)}
+                      />
+                      <button disabled={working || !key.trim()}>Save key</button>
+                    </form>
+                  ) : login === 'waiting' ? (
+                    <div className="row">
+                      Waiting for browser… <button onClick={() => request('cancel')}>Cancel</button>
+                    </div>
+                  ) : (
+                    <button className="primary" disabled={working} onClick={() => request('login')}>
+                      Sign in with ChatGPT
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+            {login === 'failed' && (
+              <p role="alert">
+                Sign-in expired or failed. Check that localhost:1455 is available and try again.
+              </p>
+            )}
+            <h3>Notebook relay</h3>
+            {relay?.enabled ? (
               <div className="row between">
-                <span className="green">
-                  Configured{item.environment ? ' via environment' : ''}
+                <span>
+                  Receiver: {relay.phase}
+                  {relay.room ? ` · room ${relay.room}` : ''}
+                  {relay.phase === 'conflict'
+                    ? ' — another receiver owns this room; Connect takes over the room (it can claim it back on its next interaction)'
+                    : ''}
                 </span>
-                {!item.environment && (
-                  <button disabled={working} onClick={() => request('logout', { provider: p })}>
+                {relay.phase === 'polling' ? (
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api('relay/stop', {})
+                        setRelay({ ...relay, phase: 'stopped' })
+                      } catch {
+                        setError('Could not stop the relay receiver.')
+                      }
+                    }}
+                  >
                     Disconnect
+                  </button>
+                ) : (
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api('relay/start', { force: true })
+                        await new Promise((r) => setTimeout(r, 1200))
+                        setRelay((await api('relay/status')) as typeof relay)
+                      } catch {
+                        setError('Could not start the relay receiver.')
+                      }
+                    }}
+                  >
+                    Connect
                   </button>
                 )}
               </div>
-            ) : p === 'openrouter' ? (
-              <form
-                className="row"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  request('key', { key })
+            ) : (
+              <p>
+                Off. Set MANTA_RELAY=1 with MANTA_RELAY_URL, MANTA_RELAY_TOKEN and MANTA_RELAY_ROOM, then
+                restart.
+              </p>
+            )}
+          </>
+        )}
+
+        {tab === 'tutor' && (
+          <>
+            <h3>Tutor</h3>
+            <label>
+              Provider
+              <select value={choice.provider} onChange={(e) => pick(e.target.value as Provider)}>
+                <option value="openai-codex">ChatGPT · Codex</option>
+                <option value="openrouter">OpenRouter</option>
+              </select>
+            </label>
+            <label>
+              Model
+              <ModelPicker
+                choice={choice}
+                options={catalog[choice.provider]?.models ?? []}
+                onChange={(model) => choose({ ...choice, model })}
+                ariaLabel="Search and select model"
+              />
+            </label>
+            <label>
+              Reasoning effort (when supported)
+              <select
+                value={choice.effort}
+                onChange={(e) => choose({ ...choice, effort: e.target.value as Choice['effort'] })}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+            <label className="row checkRow">
+              <input
+                type="checkbox"
+                checked={smoothStream}
+                onChange={(e) => {
+                  setSmoothStream(e.target.checked)
+                  localStorage.setItem('manta-smooth-stream', e.target.checked ? '1' : '0')
+                }}
+              />
+              Smooth streamed replies
+            </label>
+            <label>
+              Study day starts at
+              <select
+                aria-label="Study day starts at"
+                value={studyDayHour}
+                onChange={(e) => {
+                  const hour = Number(e.target.value)
+                  setStudyDayHour(hour)
+                  void api('settings', { studyDayStartHour: hour }).catch(() => setError('Could not save the study day start.'))
                 }}
               >
-                <input
-                  required
-                  aria-label="OpenRouter API key"
-                  autoComplete="off"
-                  type="password"
-                  placeholder="sk-or-…"
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                />
-                <button disabled={working || !key.trim()}>Save key</button>
-              </form>
-            ) : login === 'waiting' ? (
-              <div className="row">
-                Waiting for browser… <button onClick={() => request('cancel')}>Cancel</button>
-              </div>
-            ) : (
-              <button className="primary" disabled={working} onClick={() => request('login')}>
-                Sign in with ChatGPT
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, '0')}:00
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              Uses your selected provider for typed messages once configured. Account limits apply.
+              Credentials stay on this computer.
+            </p>
+          </>
+        )}
+
+        {tab === 'models' && (
+          <>
+            <h3>Models by role</h3>
+            <p className="roleHelp">
+              Each role uses the Tutor default unless overridden. Unavailable overrides fall back to
+              the Tutor default.
+            </p>
+            <div className="roleSettings">
+              {modelRoles.map((role) => {
+                const label = modelRoleLabels[role]
+                const override = roleOverrides[role]
+                const roleOptions = override
+                  ? catalog[override.provider]?.models ?? []
+                  : []
+                const unavailable = !!override && !isChoiceAvailable(override, catalog)
+                return (
+                  <div className="roleSetting" key={role}>
+                    <label className="roleToggle">
+                      <input
+                        type="checkbox"
+                        aria-label={`Custom model for ${label}`}
+                        checked={!!override}
+                        onChange={(e) => {
+                          if (!e.target.checked) {
+                            onRoleChange(role, null)
+                            return
+                          }
+                          const options = catalog[choice.provider]?.models ?? []
+                          const model =
+                            choice.model && options.includes(choice.model)
+                              ? choice.model
+                              : defaultModel(choice.provider, options)
+                          onRoleChange(role, { ...choice, model })
+                        }}
+                      />
+                      <strong>{label}</strong>
+                    </label>
+                    {override ? (
+                      <>
+                        <div className="roleModelRow">
+                          <select
+                            aria-label={`${label} provider`}
+                            value={override.provider}
+                            onChange={(e) => {
+                              const provider = e.target.value as Provider
+                              onRoleChange(role, {
+                                ...override,
+                                provider,
+                                model: defaultModel(provider, catalog[provider]?.models ?? []),
+                              })
+                            }}
+                          >
+                            {providers.map((p) => (
+                              <option key={p} value={p}>
+                                {p === 'openrouter' ? 'OpenRouter' : 'ChatGPT · Codex'}
+                              </option>
+                            ))}
+                          </select>
+                          <ModelPicker
+                            choice={override}
+                            options={roleOptions}
+                            onChange={(model) => onRoleChange(role, { ...override, model })}
+                            ariaLabel={`${label} model`}
+                          />
+                          <select
+                            aria-label={`${label} reasoning effort`}
+                            value={override.effort}
+                            onChange={(e) =>
+                              onRoleChange(role, { ...override, effort: e.target.value as Choice['effort'] })
+                            }
+                          >
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                          </select>
+                        </div>
+                        {unavailable && (
+                          <p className="roleWarning" role="status">
+                            Unavailable or disconnected — using the Tutor default.
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <span className="roleInherit">Using Tutor default</span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        )}
+
+        {tab === 'appearance' && (
+          <>
+            <h3>Theme</h3>
+            <p className="themeHelp">Applies to the whole workspace and is remembered on this computer.</p>
+            <div className="themeGrid" role="group" aria-label="Theme">
+              {themes.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  className="themeOption"
+                  aria-label={`Use ${theme.label} theme`}
+                  aria-pressed={themeId === theme.id}
+                  onClick={() => selectTheme(theme.id)}
+                >
+                  <span className="themeSwatch" style={{ background: theme.preview.main }}>
+                    <span className="themeSwatchSide" style={{ background: theme.preview.side }} />
+                    <span className="themeSwatchBody">
+                      <span className="themeSwatchLine" style={{ background: theme.preview.text }} />
+                      <span
+                        className="themeSwatchLine subtle"
+                        style={{ background: theme.preview.raised, border: `1px solid ${theme.preview.text}33` }}
+                      />
+                      <span className="themeSwatchBubble" style={{ background: theme.preview.bubble }} />
+                      <span className="themeSwatchAccent" style={{ background: theme.preview.accent }} />
+                    </span>
+                  </span>
+                  <span className="themeOptionMeta">
+                    <strong>{theme.label}</strong>
+                    {themeId === theme.id && <span className="themeCheck" aria-hidden>✓</span>}
+                  </span>
+                  <small>{theme.description}</small>
+                </button>
+              ))}
+            </div>
+            <h3>Documents</h3>
+            <label className="row checkRow">
+              <input
+                type="checkbox"
+                checked={darkPages}
+                onChange={(e) => {
+                  setDarkPages(e.target.checked)
+                  localStorage.setItem('manta-dark-pages', e.target.checked ? '1' : '0')
+                  window.dispatchEvent(new Event('manta-dark-pages'))
+                }}
+              />
+              Dark notebook pages (attachments and document viewer)
+            </label>
+          </>
+        )}
+
+        {tab === 'data' && (
+          <>
+            <h3>Study data</h3>
+            <p>Export saves a JSON archive of sessions, cards, evidence and assignments on this computer.</p>
+            <div className="row">
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await fetch('/api/export', { headers: { 'x-manta': '1' } })
+                    if (!res.ok) throw Error()
+                    const blob = await res.blob()
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = 'manta-study-export.json'
+                    a.click()
+                    URL.revokeObjectURL(url)
+                  } catch {
+                    setError('Export failed. Try again.')
+                  }
+                }}
+              >
+                Export study data
               </button>
-            )}
-          </div>
-        )
-      })}
-      {login === 'failed' && (
-        <p role="alert">
-          Sign-in expired or failed. Check that localhost:1455 is available and try again.
-        </p>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <h3>Tutor</h3>
-      <label>
-        Provider
-        <select value={choice.provider} onChange={(e) => pick(e.target.value as Provider)}>
-          <option value="openai-codex">ChatGPT · Codex</option>
-          <option value="openrouter">OpenRouter</option>
-        </select>
-      </label>
-      <label>
-        Model
-        <ModelPicker
-          choice={choice}
-          options={catalog[choice.provider]?.models ?? []}
-          onChange={(model) => choose({ ...choice, model })}
-          ariaLabel="Search and select model"
-        />
-      </label>
-      <label>
-        Reasoning effort (when supported)
-        <select
-          value={choice.effort}
-          onChange={(e) => choose({ ...choice, effort: e.target.value as Choice['effort'] })}
-        >
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-        </select>
-      </label>
-      <label className="row checkRow">
-        <input
-          type="checkbox"
-          checked={smoothStream}
-          onChange={(e) => {
-            setSmoothStream(e.target.checked)
-            localStorage.setItem('manta-smooth-stream', e.target.checked ? '1' : '0')
-          }}
-        />
-        Smooth streamed replies
-      </label>
-      <label>
-        Study day starts at
-        <select
-          aria-label="Study day starts at"
-          value={studyDayHour}
-          onChange={(e) => {
-            const hour = Number(e.target.value)
-            setStudyDayHour(hour)
-            void api('settings', { studyDayStartHour: hour }).catch(() => setError('Could not save the study day start.'))
-          }}
-        >
-          {Array.from({ length: 24 }, (_, h) => (
-            <option key={h} value={h}>
-              {String(h).padStart(2, '0')}:00
-            </option>
-          ))}
-        </select>
-      </label>
-      <p>
-        Uses your selected provider for typed messages once configured. Account limits apply.
-        Credentials stay on this computer.
-      </p>
-      <h3>Models by role</h3>
-      <p className="roleHelp">
-        Each role uses the Tutor default unless overridden. Unavailable overrides fall back to
-        the Tutor default.
-      </p>
-      <div className="roleSettings">
-        {modelRoles.map((role) => {
-          const label = modelRoleLabels[role]
-          const override = roleOverrides[role]
-          const roleOptions = override
-            ? catalog[override.provider]?.models ?? []
-            : []
-          const unavailable = !!override && !isChoiceAvailable(override, catalog)
-          return (
-            <div className="roleSetting" key={role}>
-              <label className="roleToggle">
+              <label className="file">
+                Import study data
                 <input
-                  type="checkbox"
-                  aria-label={`Custom model for ${label}`}
-                  checked={!!override}
-                  onChange={(e) => {
-                    if (!e.target.checked) {
-                      onRoleChange(role, null)
-                      return
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    try {
+                      const parsed = JSON.parse(await file.text())
+                      await api('import', parsed)
+                      location.reload()
+                    } catch {
+                      setError('Import failed. Choose a Manta export file.')
                     }
-                    const options = catalog[choice.provider]?.models ?? []
-                    const model =
-                      choice.model && options.includes(choice.model)
-                        ? choice.model
-                        : defaultModel(choice.provider, options)
-                    onRoleChange(role, { ...choice, model })
                   }}
                 />
-                <strong>{label}</strong>
               </label>
-              {override ? (
-                <>
-                  <div className="roleModelRow">
-                    <select
-                      aria-label={`${label} provider`}
-                      value={override.provider}
-                      onChange={(e) => {
-                        const provider = e.target.value as Provider
-                        onRoleChange(role, {
-                          ...override,
-                          provider,
-                          model: defaultModel(provider, catalog[provider]?.models ?? []),
-                        })
-                      }}
-                    >
-                      {providers.map((p) => (
-                        <option key={p} value={p}>
-                          {p === 'openrouter' ? 'OpenRouter' : 'ChatGPT · Codex'}
-                        </option>
-                      ))}
-                    </select>
-                    <ModelPicker
-                      choice={override}
-                      options={roleOptions}
-                      onChange={(model) => onRoleChange(role, { ...override, model })}
-                      ariaLabel={`${label} model`}
-                    />
-                    <select
-                      aria-label={`${label} reasoning effort`}
-                      value={override.effort}
-                      onChange={(e) =>
-                        onRoleChange(role, { ...override, effort: e.target.value as Choice['effort'] })
-                      }
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                    </select>
-                  </div>
-                  {unavailable && (
-                    <p className="roleWarning" role="status">
-                      Unavailable or disconnected — using the Tutor default.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <span className="roleInherit">Using Tutor default</span>
-              )}
             </div>
-          )
-        })}
-      </div>
-      <h3>Notebook relay</h3>
-      {relay?.enabled ? (
-        <div className="row between">
-          <span>
-            Receiver: {relay.phase}
-            {relay.room ? ` · room ${relay.room}` : ''}
-            {relay.phase === 'conflict'
-              ? ' — another receiver owns this room; Connect takes over the room (it can claim it back on its next interaction)'
-              : ''}
-          </span>
-          {relay.phase === 'polling' ? (
-            <button
-              onClick={async () => {
-                try {
-                  await api('relay/stop', {})
-                  setRelay({ ...relay, phase: 'stopped' })
-                } catch {
-                  setError('Could not stop the relay receiver.')
-                }
-              }}
-            >
-              Disconnect
-            </button>
-          ) : (
-            <button
-              onClick={async () => {
-                try {
-                  await api('relay/start', { force: true })
-                  await new Promise((r) => setTimeout(r, 1200))
-                  setRelay((await api('relay/status')) as typeof relay)
-                } catch {
-                  setError('Could not start the relay receiver.')
-                }
-              }}
-            >
-              Connect
-            </button>
-          )}
-        </div>
-      ) : (
-        <p>
-          Off. Set MANTA_RELAY=1 with MANTA_RELAY_URL, MANTA_RELAY_TOKEN and MANTA_RELAY_ROOM, then
-          restart.
-        </p>
-      )}
-      <label className="row checkRow">
-        <input
-          type="checkbox"
-          checked={darkPages}
-          onChange={(e) => {
-            setDarkPages(e.target.checked)
-            localStorage.setItem('manta-dark-pages', e.target.checked ? '1' : '0')
-            window.dispatchEvent(new Event('manta-dark-pages'))
-          }}
-        />
-        Dark notebook pages (attachments and document viewer)
-      </label>
-      <h3>Study data</h3>
-      <div className="row">
-        <button
-          onClick={async () => {
-            try {
-              const res = await fetch('/api/export', { headers: { 'x-manta': '1' } })
-              if (!res.ok) throw Error()
-              const blob = await res.blob()
-              const url = URL.createObjectURL(blob)
-              const a = document.createElement('a')
-              a.href = url
-              a.download = 'manta-study-export.json'
-              a.click()
-              URL.revokeObjectURL(url)
-            } catch {
-              setError('Export failed. Try again.')
-            }
-          }}
-        >
-          Export study data
-        </button>
-        <label className="file">
-          Import study data
-          <input
-            type="file"
-            accept="application/json,.json"
-            onChange={async (e) => {
-              const file = e.target.files?.[0]
-              if (!file) return
-              try {
-                const parsed = JSON.parse(await file.text())
-                await api('import', parsed)
-                location.reload()
-              } catch {
-                setError('Import failed. Choose a Manta export file.')
-              }
-            }}
-          />
-        </label>
+          </>
+        )}
       </div>
     </div>
   )
