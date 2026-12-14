@@ -1,5 +1,15 @@
 # What to work on
 
+**Active queue override:** Skip the remaining M11 work before M11e.4 for now. Completed implementation stays shipped; this changes the queue, not the code.
+
+- ~~M11e.2 final independent review and live dossier benchmarks~~ (skipped for now)
+- ~~Remaining M11 follow-ups: validated generated exercises, richer Today ranking and recaps, and a direct profile editor~~ (skipped for now)
+- ~~M11e.3 · Daily rollover and resumption~~ (skipped for now)
+- **M11e.4 · Rich study briefs, shared block header and multi-part tracker** (next; 41+ / 52+)
+- **M10e.1 → M10e.2 → M11e.5** remain queued in that order, followed by M12–M14.
+
+The notes below record the previous queue and implementation status; the override above controls what to work on next.
+
 **M11e.2 implemented offline — next: independent 55+ review, then M11e.3 daily rollover (52+/57+).** `src/server/dossier.ts` builds the budgeted full-semester dossier (courses/targets/M9, cross-day blocks, course/chapter and ISO-week rollups, carryover/open loops, profiles) and injects it only on Orchestrator turns; `tests/unit/dossier.test.ts` covers cross-day continuity, token-cap archive collapse and isolation. OpenRouter default is `deepseek/deepseek-v4.1-flash-1214` with refreshable live catalog metadata in `runtime.ts`. Review fixes cover fresh-target course activity, conservative mixed-script budget/truncation, profile/graded-turn isolation and call-stack rollup reconciliation (`61` unit tests). Expanded Thinking details summaries stick below the active study header, and Settings has a default-on Smooth streamed replies toggle (`tests/unit/stream-smooth.test.ts`). Next: M11e.3 daily rollover (52+/57+), briefs/header/parts (41+/52+), M10e vision (43+/55+) then extraction/exercises (47+/57+), prerequisite stack (52+/60+).
 
 **Next: M11 follow-up and 55+ review.** Today shows a minimal checklist on the chat background, pinned top right on wide screens and a toggleable popup on narrow ones, with no admin forms. Add a manual task from the composer with local commands like “Add … to my to-do list” or “add new task to …”; this is not a model tool. Settings supports per-role model/effort overrides (`manta-role-models`) with global fallback and a warning when unavailable. Existing recall tasks can still open a Quick Check. Task, profile and suggestion APIs remain available. Orchestrator turns also register `offer_task` (one or up to 12 proposed tasks with optional target link, deadline and reason in a selectable card; tasks enter Today only after acceptance) and `propose_profile_update` (global or course-scoped hypothesis note in an accept/skip card, saved only on acceptance). Remaining: validated generated exercises, a direct profile editor in Settings, daily rollover and richer ranking. Live grading and M5 device verification remain pending.
