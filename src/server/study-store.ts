@@ -262,6 +262,18 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       blocks,
       activeId: activeId ?? null,
       active: activeId ? block(activeId) : null,
+      orchestratorPreview: activeId
+        ? (db
+            .prepare(
+              `
+        SELECT substr(t.tutorText, 1, 360) AS text FROM study_cards c
+        JOIN turns t ON t.blockId=c.parentId AND t.ordinal <= c.afterOrdinal
+        WHERE c.blockId=? AND t.status='complete' AND t.tutorText IS NOT NULL
+        ORDER BY t.ordinal DESC LIMIT 1
+      `,
+            )
+            .get(activeId)?.text ?? null)
+        : null,
       cards: db
         .prepare(
           'SELECT c.*, b.title, b.status FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.parentId=? OR c.blockId=? ORDER BY c.afterOrdinal,c.rowid',

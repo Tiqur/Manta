@@ -220,6 +220,7 @@ function Turns({
   refreshGrades,
   between,
   onStartCard,
+  orchestrator = false,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
@@ -228,6 +229,7 @@ function Turns({
   refreshGrades?: () => Promise<void>
   between?: (index: number) => ReactNode
   onStartCard?: (kind: 'lesson' | 'problem', topic: string) => void
+  orchestrator?: boolean
 }) {
   const rows = messages.map((m, i) =>
     m.role === 'user' ? (
@@ -278,7 +280,7 @@ function Turns({
       {between(0)}
       {rows.map((row, i) => (
         <Fragment key={i}>
-          {row}
+          {orchestrator ? <div className="orchestratorTurn">{row}</div> : row}
           {between(i + 1)}
         </Fragment>
       ))}
@@ -1024,7 +1026,21 @@ function App() {
                     <Lesson item={b} />
                   </details>
                 ))}
-                <article className={l === general ? '' : 'focused'}>
+                {!demo && personal.activeCard && !personal.viewing && (
+                  <aside className="orchestratorPreview" aria-label="Previous orchestrator reply">
+                    <span>Orchestrator</span>
+                    {personal.orchestratorPreview && <p>{personal.orchestratorPreview}</p>}
+                  </aside>
+                )}
+                <article
+                  className={
+                    !demo && personal.activeCard && !personal.viewing
+                      ? 'activeStudyCard'
+                      : l === general
+                        ? ''
+                        : 'focused'
+                  }
+                >
                   {l !== general && (
                     <div className="row blockTitle">
                       <h1>{l.title}</h1>
@@ -1054,9 +1070,21 @@ function App() {
                       </>
                     ) : (
                       <>
+                        {personal.activeCard ? (
+                          <div className="chatRole studyRole">
+                            {personal.activeCard.kind === 'check'
+                              ? 'Quick Check'
+                              : personal.activeCard.kind === 'lesson'
+                                ? 'Lesson'
+                                : 'Problem'}
+                          </div>
+                        ) : (
+                          <div className="chatRole orchestratorRole">Orchestrator</div>
+                        )}
                         {personal.active?.problem && <Prose text={personal.active.problem} />}
                         <Turns
                           messages={personal.messages}
+                          orchestrator={!personal.inCard}
                           between={(index) =>
                             personal.cards
                               .filter((card) => card.index === index)
@@ -1280,6 +1308,15 @@ function App() {
               <div className="column">
                 <div className="row between bar">
                   <span>
+                    {!demo && !personal.viewing && (
+                      <strong
+                        className={
+                          personal.inCard ? 'studyComposerRole' : 'orchestratorComposerRole'
+                        }
+                      >
+                        {personal.inCard ? 'Study block' : 'Orchestrator'} ·{' '}
+                      </strong>
+                    )}
                     {demo
                       ? l === general
                         ? 'Today'
