@@ -58,6 +58,38 @@ test('restart preserves drafts; stale writes and duplicate creation cannot switc
   await call('blocks/a', { action: 'resume', revision: 4 }, 409)
   expect((await call('blocks/a')).turns).toEqual([])
 })
+test('workspace study queue groups active, paused and finished study blocks', async ({
+  onTestFinished,
+}) => {
+  const f = fixture()
+  onTestFinished(() => f.close())
+  const { call } = f
+  await call('blocks', first)
+  await call('blocks', {
+    id: 'skill',
+    title: 'Factor limits',
+    mode: 'learn',
+    problem: 'Factor the expression.',
+    cardKind: 'lesson',
+    parent: 'a',
+    parentRevision: 0,
+  })
+  let workspace = await call('workspace')
+  expect(workspace.studyQueue).toMatchObject([
+    { blockId: 'skill', parentId: 'a', kind: 'lesson', title: 'Factor limits', status: 'active' },
+  ])
+  await call('blocks/skill', { revision: 0, action: 'pause' })
+  workspace = await call('workspace')
+  expect(workspace.studyQueue).toMatchObject([{ blockId: 'skill', status: 'paused' }])
+  await call('blocks/skill', { revision: 1, action: 'resume' })
+  await call('blocks/skill', { revision: 2, action: 'finish' })
+  workspace = await call('workspace')
+  expect(workspace.studyQueue).toMatchObject([
+    { blockId: 'skill', status: 'finished', title: 'Factor limits' },
+  ])
+  expect(workspace.studyQueue[0].elapsedMs).toBeGreaterThanOrEqual(0)
+})
+
 test('lost acknowledgments do not duplicate a park or restore into an existing draft', async ({
   onTestFinished,
 }) => {

@@ -6,6 +6,7 @@ import type {
   ContextSnapshot,
   Message,
   StudyBrief,
+  StudyQueueItem,
   Submission,
   Turn,
 } from '../shared/chat.ts'
@@ -43,6 +44,7 @@ type Snapshot = {
     partOrdinal?: number | null
   }[]
   assignments?: Assignment[]
+  studyQueue?: StudyQueueItem[]
   blocks: Summary[]
   activeId: string | null
   active: Active | null
@@ -629,6 +631,7 @@ export function usePersonal(
     inCard: cards.some((c) => c.blockId === activeId),
     activeCard: cards.find((c) => c.blockId === activeId),
     assignments: state?.assignments ?? [],
+    studyQueue: state?.studyQueue ?? [],
     activeAssignment: (state?.assignments ?? []).find((assignment) =>
       assignment.parts.some((part) => part.blockId === activeId),
     ),

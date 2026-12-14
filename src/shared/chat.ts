@@ -92,6 +92,17 @@ export type BriefProblem = {
   observations: BriefObservation[]
 }
 export type AssignmentStatus = 'complete' | 'active' | 'paused' | 'incomplete'
+export type StudyQueueItem = {
+  blockId: string
+  parentId: string
+  kind: string
+  title: string
+  problem: string
+  status: string
+  elapsedMs: number
+  revision: number
+  updatedAt: number
+}
 export type StudyBrief = {
   blockId: string
   title: string

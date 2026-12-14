@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ListTodo, Trash2, X } from 'lucide-react'
 import { api } from './api.ts'
+import { formatRecordedTime } from './StudyBlocks.tsx'
+import type { StudyQueueItem } from '../shared/chat.ts'
 
 type Task = {
   id: string
@@ -17,12 +19,18 @@ export function Today({
   flush,
   reload,
   revision,
+  studyQueue = [],
+  onOpenStudy,
+  queueBusy = false,
 }: {
   open: boolean
   close: () => void
   flush: () => Promise<boolean>
   reload: () => Promise<void>
   revision: string
+  studyQueue?: StudyQueueItem[]
+  onOpenStudy?: (item: StudyQueueItem) => void
+  queueBusy?: boolean
 }) {
   const [tasks, setTasks] = useState<Task[]>()
   const [error, fail] = useState('')
@@ -140,6 +148,79 @@ export function Today({
           ))}
         </ul>
       )}
+      <section className="studyQueue" aria-label="Study queue">
+        <h2>Study queue</h2>
+        {(() => {
+          const pending = studyQueue.filter((item) => item.status !== 'finished')
+          const completed = studyQueue.filter((item) => item.status === 'finished')
+          return (
+            <>
+              {pending.length === 0 && <small>No study blocks to do.</small>}
+              {pending.length > 0 && (
+                <ul>
+                  {pending.map((item, index) => {
+                    const status =
+                      item.status === 'active'
+                        ? 'In progress'
+                        : index === 0
+                          ? 'Up next'
+                          : 'Queued'
+                    return (
+                      <li key={item.blockId} className="queueItem">
+                        <span aria-hidden="true">{item.status === 'active' ? '●' : '○'}</span>
+                        <div className="taskBody">
+                          <small>
+                            {status} · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}
+                          </small>
+                          <span className={item.status === 'active' ? 'queueActiveTitle' : undefined}>
+                            {item.title}
+                          </span>
+                        </div>
+                        {item.status === 'active' ? (
+                          <small className="queueCurrent">Current</small>
+                        ) : (
+                          <button
+                            type="button"
+                            className="queueAction"
+                            disabled={queueBusy}
+                            onClick={() => onOpenStudy?.(item)}
+                          >
+                            Resume →
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              {completed.length > 0 && (
+                <details className="queueCompleted">
+                  <summary>Completed ({completed.length})</summary>
+                  <ul>
+                    {completed.map((item) => (
+                      <li key={item.blockId} className="queueItem queueFinished">
+                        <span aria-hidden="true">✓</span>
+                        <div className="taskBody">
+                          <small>Finished · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}</small>
+                          <span>{item.title}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="queueAction"
+                          disabled={queueBusy}
+                          onClick={() => onOpenStudy?.(item)}
+                        >
+                          Open
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          )
+        })()}
+      </section>
     </section>
   )
 }

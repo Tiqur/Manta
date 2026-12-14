@@ -11,18 +11,22 @@ export function BlockHeader({
   role,
   title,
   prompt,
+  promptTitle,
   meta,
   status,
   timer,
+  actions,
   headerRef,
   className = 'studyRole',
 }: {
   role: string
   title?: string
   prompt?: ReactNode
+  promptTitle?: string
   meta?: string
   status?: string
   timer?: string
+  actions?: ReactNode
   headerRef?: Ref<HTMLDivElement>
   className?: string
 }) {
@@ -32,13 +36,15 @@ export function BlockHeader({
         <span className="blockHeaderKind">{role}</span>
         {status && <span className="blockHeaderStatus">{status}</span>}
         {timer && <span className="blockHeaderTimer mono">{timer}</span>}
+        {actions && <div className="studyHeaderActions">{actions}</div>}
       </div>
       {meta && <span className="blockHeaderMeta">{meta}</span>}
-      {prompt ? <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem">{prompt}</div> : title && (
+      {title && (
         <span className="stickyStudyTask" title={title}>
           {title}
         </span>
       )}
+      {prompt && <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem" title={promptTitle}>{prompt}</div>}
     </div>
   )
 }

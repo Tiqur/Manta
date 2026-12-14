@@ -422,12 +422,14 @@ test('tutor can offer a study card and thinking can reopen after reload', async 
     await expect(composer).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
     await expect(offer).toHaveCount(0)
+    await expect(page.locator('.orchestratorPeekBody')).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Orchestrator · View plan' })).toBeVisible()
     await expect
       .poll(() =>
         page.locator('.activeStudyCard').evaluate((block) => {
           const pane = block.closest('main')!.getBoundingClientRect()
           const rect = block.getBoundingClientRect()
-          return Math.abs(rect.top - pane.top - 16) < 3 && rect.height > pane.height * 0.85
+          return rect.top > pane.top && rect.height > pane.height * 0.7
         }),
       )
       .toBe(true)
@@ -694,6 +696,52 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('study blocks stay in the Today queue and open in a focused workspace', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    const anchor = (await composer.boundingBox())!
+    await composer.fill('start lesson: Queue skill')
+    await composer.press('Enter')
+    await page.getByRole('article', { name: 'Suggested lesson: Queue skill' }).getByRole('button', { name: 'Start lesson', exact: true }).click()
+    const active = page.locator('.activeStudyCard')
+    await expect(active).toContainText('Queue skill')
+    await expect(page.locator('.chatPane')).toHaveClass(/studyFocus/)
+    await expect(page.getByText('● Tutor · Study block', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Orchestrator · View plan' })).toBeVisible()
+    await expect(page.locator('.orchestratorPeekBody')).toBeHidden()
+    await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
+    await expect(page.locator('.orchestratorPeekBody')).toBeVisible()
+    await expect(page.locator('.orchestratorPeekBody')).toContainText('Open the card to start.')
+    const planner = page.getByLabel('Today planner')
+    const queue = planner.getByRole('region', { name: 'Study queue' })
+    await expect(queue).toContainText('In progress')
+    await expect(queue).toContainText('Queue skill')
+    await expect(queue).toContainText('Current')
+    expect((await composer.boundingBox())!.y).toBeCloseTo(anchor.y, 0)
+    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await expect(page.locator('.chatPane')).not.toHaveClass(/studyFocus/)
+    await expect(queue.getByRole('button', { name: /Resume/ })).toBeVisible()
+    await expect(queue).toContainText('Up next')
+    expect((await composer.boundingBox())!.y).toBeCloseTo(anchor.y, 0)
+    await queue.getByRole('button', { name: /Resume/ }).click()
+    await expect(active).toContainText('Queue skill')
+    await expect(queue).toContainText('In progress')
+    await page.getByRole('button', { name: 'Finish', exact: true }).click()
+    await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
+    await queue.getByText('Completed (1)').click()
+    await expect(queue).toContainText('Queue skill')
+    await expect(queue.getByRole('button', { name: 'Open' })).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('Today planner').getByRole('region', { name: 'Study queue' })).toContainText('Completed (1)')
   } finally {
     app.server.closeAllConnections()
     await app.close()

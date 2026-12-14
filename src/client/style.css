@@ -1483,3 +1483,176 @@ input[type='checkbox']:disabled {
 .orchestratorContext + .activeStudyCard {
   margin-top: 14px;
 }
+.orchestratorPeekToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  background: none;
+  color: var(--muted);
+  font: 11px var(--chrome);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.orchestratorPeekToggle:hover:not(:disabled) {
+  background: none;
+  color: var(--sub);
+}
+.orchestratorPeekToggle svg {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.18s ease;
+}
+.orchestratorPeekToggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.orchestratorPeekBody {
+  margin-bottom: 14px;
+  padding-bottom: 2px;
+}
+.orchestratorPeekBody .orchestratorRole {
+  margin-bottom: 6px;
+}
+.chatPane.studyFocus .composer {
+  background: #192129;
+  border-color: #47627a;
+}
+.chatPane.studyFocus .composer:focus-within {
+  border-color: #86bcec;
+}
+.studyComposerRole {
+  font-weight: 700;
+  margin-inline-end: 0.65em;
+}
+.activeStudyCard {
+  min-height: calc(100cqh - 84px);
+  border-top: 0;
+  padding-top: 0;
+}
+.activeStudyCard > .studyRole {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #19232d;
+  border: 1px solid #354b60;
+  border-left: 3px solid #86bcec;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 0;
+  margin-bottom: 14px;
+  box-shadow: 0 6px 8px -5px var(--main);
+}
+.activeStudyCard > .studyRole .blockHeaderTop {
+  align-items: center;
+}
+.activeStudyCard > .studyRole .blockHeaderKind {
+  color: #b7daff;
+}
+.activeStudyCard > .studyRole .stickyStudyTask {
+  display: block;
+  -webkit-line-clamp: unset;
+  margin-top: 6px;
+  font: 600 clamp(18px, 3vw, 24px) / 1.2 var(--reading);
+  overflow-wrap: anywhere;
+}
+.activeStudyCard > .studyRole .pinnedStudyPrompt {
+  margin-top: 8px;
+}
+.studyHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: 6px;
+}
+.studyHeaderActions button {
+  padding: 6px 9px;
+}
+.studyHeaderActions .finish {
+  margin-left: 0;
+  background: #b7daff;
+  border-color: #b7daff;
+  color: #142435;
+  font-weight: 600;
+}
+.studyHeaderActions .finish:hover:not(:disabled) {
+  background: #d7efff;
+  color: #142435;
+}
+.studyQueue {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.studyQueue h2 {
+  margin-bottom: 8px;
+}
+.studyQueue ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.studyQueue li.queueItem {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 9px;
+  padding-block: 9px;
+  border-bottom: 0;
+}
+.queueItem .taskBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.queueItem .taskBody span {
+  overflow-wrap: anywhere;
+}
+.queueItem small {
+  line-height: 1.35;
+}
+.queueActiveTitle {
+  color: var(--text);
+  font-weight: 600;
+}
+.queueCurrent {
+  color: #b7daff;
+  align-self: center;
+  text-align: right;
+}
+.queueAction {
+  padding: 4px 6px;
+  color: #b7daff;
+  align-self: center;
+}
+.queueCompleted {
+  margin-top: 10px;
+}
+.queueCompleted summary {
+  color: var(--muted);
+  font: 11px var(--chrome);
+  list-style: none;
+}
+.queueCompleted summary::-webkit-details-marker {
+  display: none;
+}
+.queueCompleted summary::before {
+  content: '▸ ';
+}
+.queueCompleted[open] summary::before {
+  content: '▾ ';
+}
+.queueFinished span {
+  color: var(--sub);
+}
+@media (max-width: 520px) {
+  .activeStudyCard > .studyRole {
+    padding: 10px;
+  }
+  .studyHeaderActions button {
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+  .orchestratorPeekToggle {
+    font-size: 10px;
+  }
+}

@@ -47,6 +47,7 @@ import {
   type Message,
   type ModelRole,
   type RoleOverrides,
+  type StudyQueueItem,
   type TaskOffer,
   type ProfileOffer,
 } from '../shared/chat.ts'
@@ -651,6 +652,7 @@ function App() {
   >()
   const [startingCard, setStartingCard] = useState(false)
   const [finishedPart, setFinishedPart] = useState<string>()
+  const [orchestratorPeek, setOrchestratorPeek] = useState(false)
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const finishedSet = personal.assignments.find((set) =>
@@ -833,6 +835,7 @@ function App() {
   const previousCard = useRef<string | undefined>(undefined)
   const moving = useRef(false)
   const focusedId = personal.viewing ? undefined : personal.activeCard?.blockId
+  useEffect(() => setOrchestratorPeek(false), [focusedId])
   useLayoutEffect(() => {
     const pane = timeline.current
     const previous = previousCard.current
@@ -1174,6 +1177,43 @@ function App() {
       pending.current = null
     }
   }
+  async function finishStudy() {
+    const id = await personal.finishBlock()
+    if (!id) return
+    setFinishedPart(id)
+    try {
+      setOpenCard({ id, ...(await personal.readCard(id)) })
+    } catch {
+      fail('Study block saved, but the recap could not be opened.')
+    }
+    if (roleLive('orchestrator')) {
+      wait(true)
+      try {
+        await personal.recapCard(resolvedChoice('orchestrator'), id)
+      } finally {
+        wait(false)
+      }
+    }
+  }
+  async function openQueueStudy(item: StudyQueueItem) {
+    if (busy || startingCard || !personal.ready) return
+    setStartingCard(true)
+    try {
+      if (item.status === 'finished') {
+        await personal.viewBlock(item.blockId)
+      } else if (item.status === 'paused') {
+        await personal.switchTo(item.blockId)
+        openPlan(false)
+      }
+    } finally {
+      setStartingCard(false)
+    }
+  }
+  const studyQueue = personal.studyQueue.map((item) =>
+    item.status === 'active' && personal.inCard
+      ? { ...item, elapsedMs: Math.max(item.elapsedMs, personal.elapsedSec * 1000) }
+      : item,
+  )
   function composer(temp = false) {
     const text = temp ? note : draft
     return (
@@ -1206,7 +1246,13 @@ function App() {
             if (!temp && !busy) void personal.flush()
           }}
           aria-label={temp ? 'Scratch message' : 'Message tutor'}
-          placeholder={temp ? 'Ask a side question…' : 'Ask a question or try a first step…'}
+          placeholder={
+            temp
+              ? 'Ask a side question…'
+              : personal.inCard && !personal.viewing
+                ? 'Answer or ask your tutor…'
+                : 'Ask a question or try a first step…'
+          }
         />
         <div className="row between">
           <div className="row">
@@ -1426,7 +1472,7 @@ function App() {
           )}
         </header>
         <div className="workspaceBody">
-          <div className="chatPane">
+          <div className={`chatPane ${!demo && personal.inCard && !personal.viewing ? 'studyFocus' : ''}`}>
             <main
               ref={timeline}
               onScroll={(e) => {
@@ -1449,17 +1495,36 @@ function App() {
                   </details>
                 ))}
                 {!demo && personal.activeCard && !personal.viewing && (
-                  <section className="orchestratorContext" aria-label="Orchestrator chat">
-                    <BlockHeader role="Orchestrator" className="orchestratorRole" />
-                    <Turns
-                      messages={personal.orchestratorMessages}
-                      orchestrator
-                      onOpenCitation={openViewer}
-                      onOpenNotebook={setNotebookFileId}
-                      onAddTasks={!busy ? addOfferedTasks : undefined}
-                      onSaveProfile={!busy ? saveProfileOffer : undefined}
-                      onTaskChanged={!busy ? () => refreshPlan((n) => n + 1) : undefined}
-                    />
+                  <section
+                    className={`orchestratorContext ${orchestratorPeek ? 'peekOpen' : 'peekCollapsed'}`}
+                    aria-label="Orchestrator chat"
+                  >
+                    <button
+                      type="button"
+                      className="orchestratorPeekToggle"
+                      aria-expanded={orchestratorPeek}
+                      aria-controls="orchestrator-plan-body"
+                      onClick={() => setOrchestratorPeek((open) => !open)}
+                    >
+                      <ChevronRight size={13} aria-hidden="true" />
+                      Orchestrator · {orchestratorPeek ? 'Hide plan' : 'View plan'}
+                    </button>
+                    <div
+                      id="orchestrator-plan-body"
+                      className="orchestratorPeekBody"
+                      hidden={!orchestratorPeek}
+                    >
+                      <BlockHeader role="Orchestrator" className="orchestratorRole" />
+                      <Turns
+                        messages={personal.orchestratorMessages}
+                        orchestrator
+                        onOpenCitation={openViewer}
+                        onOpenNotebook={setNotebookFileId}
+                        onAddTasks={!busy ? addOfferedTasks : undefined}
+                        onSaveProfile={!busy ? saveProfileOffer : undefined}
+                        onTaskChanged={!busy ? () => refreshPlan((n) => n + 1) : undefined}
+                      />
+                    </div>
                   </section>
                 )}
                 <article
@@ -1509,14 +1574,16 @@ function App() {
                         {personal.activeCard ? (
                           <BlockHeader
                             headerRef={studyRole}
-                            role={
+                            role={`Study block · ${
                               personal.activeCard.kind === 'check'
                                 ? 'Quick Check'
                                 : personal.activeCard.kind === 'lesson'
                                   ? 'Lesson'
                                   : 'Problem'
-                            }
+                            }`}
+                            title={personal.active?.title}
                             prompt={personal.active?.problem ? <Prose text={personal.currentStep?.text ?? personal.active.problem} /> : undefined}
+                            promptTitle={personal.currentStep?.text ?? personal.active?.problem}
                             meta={
                               personal.activeAssignment
                                 ? `Practice set: ${personal.activeAssignment.title} · Part ${
@@ -1526,9 +1593,28 @@ function App() {
                                   } of ${personal.activeAssignment.total} · ${
                                     personal.activeAssignment.verified
                                   } of ${personal.activeAssignment.total} verified`
-                                : personal.currentStep ? personal.active?.title : undefined
+                                : undefined
                             }
                             timer={format(personal.elapsedSec)}
+                            actions={
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy || !personal.ready}
+                                  onClick={() => void personal.finishBlock('pause')}
+                                >
+                                  Pause
+                                </button>
+                                <button
+                                  type="button"
+                                  className="finish"
+                                  disabled={busy || !personal.ready}
+                                  onClick={() => void finishStudy()}
+                                >
+                                  Finish <Check />
+                                </button>
+                              </>
+                            }
                           />
                         ) : (
                           <BlockHeader
@@ -1769,12 +1855,6 @@ function App() {
                           )}
                           {personal.inCard && (
                             <>
-                              <button
-                                disabled={busy || !personal.ready}
-                                onClick={() => void personal.finishBlock('pause')}
-                              >
-                                Pause <CirclePause />
-                              </button>
                               {(personal.active?.problem?.trim() ||
                                 personal.messages.length > 0 ||
                                 draft.trim()) && (
@@ -1807,30 +1887,6 @@ function App() {
                                     Detour
                                   </button>
                                 )}
-                              <button
-                                className="finish"
-                                disabled={busy || !personal.ready}
-                                onClick={async () => {
-                                  const id = await personal.finishBlock()
-                                  if (!id) return
-                                  setFinishedPart(id)
-                                  try {
-                                    setOpenCard({ id, ...(await personal.readCard(id)) })
-                                  } catch {
-                                    fail('Study block saved, but the recap could not be opened.')
-                                  }
-                                  if (roleLive('orchestrator')) {
-                                    wait(true)
-                                    try {
-                                      await personal.recapCard(resolvedChoice('orchestrator'), id)
-                                    } finally {
-                                      wait(false)
-                                    }
-                                  }
-                                }}
-                              >
-                                Finish <Check />
-                              </button>
                             </>
                           )}
                           {retry && (
@@ -1904,20 +1960,7 @@ function App() {
                     {!demo &&
                       !personal.viewing &&
                       (personal.inCard ? (
-                        <button
-                          type="button"
-                          className="studyComposerRole jumpToStudy"
-                          onClick={() =>
-                            timeline.current?.querySelector('.activeStudyCard')?.scrollIntoView({
-                              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-                                ? 'instant'
-                                : 'smooth',
-                              block: 'start',
-                            })
-                          }
-                        >
-                          Study block ↑
-                        </button>
+                        <strong className="studyComposerRole">● Tutor · Study block</strong>
                       ) : (
                         <strong className="orchestratorComposerRole">Orchestrator · </strong>
                       ))}
@@ -2124,6 +2167,9 @@ function App() {
               revision={`${planRevision}:${busy}`}
               flush={async () => !busy && !detour && personal.ready && personal.flush()}
               reload={personal.reload}
+              studyQueue={studyQueue}
+              onOpenStudy={(item) => void openQueueStudy(item)}
+              queueBusy={busy || startingCard || !personal.ready}
             />
           )}
         </div>

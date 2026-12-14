@@ -289,6 +289,15 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         parentId: activeId ?? null,
         blockId: activeId ?? null,
       }),
+      studyQueue: db
+        .prepare(
+          `SELECT c.blockId, c.parentId, c.kind, b.title, b.problem, b.status,
+             b.elapsedMs, b.revision, b.updatedAt
+           FROM study_cards c JOIN blocks b ON b.id=c.blockId
+           ORDER BY CASE b.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
+             b.updatedAt DESC, c.rowid DESC`,
+        )
+        .all(),
       turns: activeId ? turns.all(activeId).map((r) => turnOut(r as never)) : [],
       parked: db
         .prepare(
