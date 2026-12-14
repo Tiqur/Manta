@@ -436,14 +436,14 @@ function PageAnnotationPopover({
   fileId,
   title,
   marks,
-  pending,
+  onReference,
   onOpen,
   onClose,
 }: {
   fileId: string
   title: string
   marks?: PageMark[]
-  pending?: boolean
+  onReference: (index: number) => void
   onOpen: () => void
   onClose: () => void
 }) {
@@ -451,9 +451,8 @@ function PageAnnotationPopover({
   const dark = useDarkPages()
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [active, setActive] = useState(-1)
-  const hasMarks = !!marks?.length
+  const [selected, select] = useState(-1)
   useEffect(() => {
-    if (pending && !hasMarks) return
     let cancelled = false
     let revoke = ''
     setState('loading')
@@ -483,7 +482,7 @@ function PageAnnotationPopover({
       cancelled = true
       if (revoke) URL.revokeObjectURL(revoke)
     }
-  }, [fileId, dark, pending, hasMarks])
+  }, [fileId, dark])
   return (
     <aside className="pagePopover" aria-label="Page annotations">
       <header className="pagePopoverHeader">
@@ -497,21 +496,9 @@ function PageAnnotationPopover({
           <X />
         </button>
       </header>
-      {pending && !marks?.length ? (
-        <div className="pagePopoverSkeleton" role="status" aria-label="Waiting for page annotations">
-          <div className="pagePopoverSkeletonFrame" />
-          <div className="pagePopoverSkeletonBar" />
-          <div className="pagePopoverSkeletonBar short" />
-        </div>
-      ) : (
+      {(
         <>
-          <button
-            type="button"
-            className="pagePopoverPreview"
-            onClick={onOpen}
-            aria-label={`Open ${title}`}
-            title="Open full page"
-          >
+          <div className="pagePopoverPreview">
             {state === 'loading' && (
               <div className="pagePopoverSkeletonFrame" role="status" aria-label="Loading page" />
             )}
@@ -522,10 +509,18 @@ function PageAnnotationPopover({
                 marks?.map((m, i) => {
                   const [l, t, r, b] = m.box
                   return (
-                    <span
+                    <button
                       key={i}
-                      className={`pagePopoverMark ${m.kind}${active === i ? ' active' : ''}`}
+                      type="button"
+                      className={`pagePopoverMark ${m.kind}${(active < 0 ? selected : active) === i ? ' active' : ''}`}
                       title={m.text}
+                      aria-label={`Annotation ${i + 1}: ${m.text}`}
+                      aria-pressed={selected === i}
+                      onPointerEnter={() => setActive(i)}
+                      onPointerLeave={() => setActive(-1)}
+                      onFocus={() => setActive(i)}
+                      onBlur={() => setActive(-1)}
+                      onClick={() => select(selected === i ? -1 : i)}
                       style={{
                         left: `${l * 100}%`,
                         top: `${t * 100}%`,
@@ -534,24 +529,28 @@ function PageAnnotationPopover({
                       }}
                     >
                       <b>{i + 1}</b>
-                    </span>
+                    </button>
                   )
                 })}
             </span>
-          </button>
+          </div>
+          <div className="row between">
+            <button type="button" onClick={onOpen}>Open full page</button>
+            {selected >= 0 && <button type="button" onClick={() => onReference(selected)}>Reference #{selected + 1}</button>}
+          </div>
           {!!marks?.length && (
             <ul className="pagePopoverMarks" aria-label="Annotations list">
               {marks.map((m, i) => (
                 <li
                   key={`${i}-${m.text}`}
-                  className={active === i ? 'active' : undefined}
+                  className={(active < 0 ? selected : active) === i ? 'active' : undefined}
                   onMouseEnter={() => setActive(i)}
                   onMouseLeave={() => setActive(-1)}
                 >
                   <b className={`pageMarkKind ${m.kind}`} title={m.kind}>
                     {i + 1}
                   </b>
-                  <span>{m.text}</span>
+                  <button type="button" aria-pressed={selected === i} onClick={() => select(selected === i ? -1 : i)} onFocus={() => setActive(i)} onBlur={() => setActive(-1)}>{m.text}</button>
                 </li>
               ))}
             </ul>
@@ -1482,13 +1481,8 @@ function App() {
         .map((m) => `${m.kind}:${m.box.join(',')}:${m.text}`)
         .join('|')}`
     : ''
-  const pagePreviewKey = latestAnnotation
-    ? annotationKey
-    : lastSentAttachment
-      ? `pending:${lastSentAttachment.fileId}:${lastSentPageIndex}`
-      : ''
-  const waitingForPage = !demo && busy && !!lastSentAttachment && !latestAnnotation
-  const pagePreviewFileId = latestAnnotation?.pageId ?? lastSentAttachment?.fileId
+  const pagePreviewKey = annotationKey
+  const pagePreviewFileId = latestAnnotation?.pageId
   const pagePreviewReceipt = pagePreviewFileId
     ? allReceipts.find((r) => r.fileId === pagePreviewFileId)
     : undefined
@@ -1501,7 +1495,6 @@ function App() {
   const showPagePreview =
     !demo &&
     !!pagePreviewFileId &&
-    (waitingForPage || (!!latestAnnotation && dismissedPagePreview !== pagePreviewKey)) &&
     dismissedPagePreview !== pagePreviewKey &&
     !panel &&
     !scratch &&
@@ -2946,10 +2939,14 @@ function App() {
       )}
       {showPagePreview && pagePreviewFileId && (
         <PageAnnotationPopover
+          key={pagePreviewKey}
           fileId={pagePreviewFileId}
           title={pagePreviewTitle}
           marks={latestAnnotation?.marks}
-          pending={waitingForPage}
+          onReference={(index) => {
+            const mark = latestAnnotation?.marks[index]
+            if (mark) personal.editDraft(`${draft}${draft ? '\n' : ''}About annotation #${index + 1} on ${pagePreviewTitle}: ${mark.text}\n`)
+          }}
           onOpen={() => setNotebookFileId(pagePreviewFileId)}
           onClose={() => setDismissedPagePreview(pagePreviewKey)}
         />

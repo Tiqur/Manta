@@ -727,7 +727,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .reverse()
         .map(({ userText, tutorText, artifacts }) => {
           const step = parseArtifacts(artifacts)?.find(a => a.type === 'study-step')
-          return { userText, tutorText: step ? `${tutorText}\n[${step.kind}] ${step.text}` : tutorText }
+          const marks = parseArtifacts(artifacts)?.filter(a => a.type === 'marks') ?? []
+          const annotation = marks.length
+            ? '\n[Manta recorded browser annotations on the attached page. These did not modify the Supernote file.]'
+            : ''
+          return { userText, tutorText: `${tutorText ?? ''}${step ? `\n[${step.kind}] ${step.text}` : ''}${annotation}` }
         })
       const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
       const recentRows =

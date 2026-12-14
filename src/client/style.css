@@ -785,7 +785,9 @@ textarea::placeholder {
   right: 18px;
   bottom: 18px;
   z-index: 5;
-  width: min(262px, calc(100vw - 32px));
+  width: min(380px, calc(100vw - 32px));
+  max-height: 74dvh;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -824,6 +826,7 @@ textarea::placeholder {
   height: 14px;
 }
 .pagePopoverPreview {
+  flex-shrink: 0;
   display: block;
   width: 100%;
   padding: 0;
@@ -859,7 +862,8 @@ textarea::placeholder {
   position: absolute;
   border: 2px solid;
   border-radius: 3px;
-  pointer-events: none;
+  padding: 0;
+  cursor: pointer;
 }
 .pagePopoverMark b {
   position: absolute;
@@ -921,6 +925,13 @@ textarea::placeholder {
   background: var(--hover);
   color: var(--text);
 }
+.pagePopoverMarks li button {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  white-space: normal;
+  text-align: left;
+}
 .pageMarkKind {
   flex: none;
   width: 16px;
@@ -978,7 +989,8 @@ textarea::placeholder {
   .pagePopover {
     right: 12px;
     bottom: 84px;
-    width: min(220px, calc(100vw - 24px));
+    width: min(320px, calc(100vw - 24px));
+    max-height: 55dvh;
   }
 }
 .shade {
