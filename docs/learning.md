@@ -76,6 +76,8 @@ early practice or immediate repetition → log; keep the existing delayed check
 
 ## M11 · Today, collaborative task list & learner profile
 
+Decision: persist accepted tasks and bind each focused practice block to one task and response format. Derive completion from effective independent correct original work in linked blocks only; manual completion never writes grades. Reuse M9 for intervals. Flush drafts before starting, reject stale active revisions, never switch on rollover. Only ordinary learn turns may receive profile hypotheses; no private task text in cold prompts. See study-store.ts, reviews.ts, chat.ts.
+
 Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by section rather than nesting a cold problem under a worked lesson. Only the M7 detour nests one level. Return checkpoints, validated evidence and task/review changes to Today instead of copying transcripts.
 
 - **M11a M:** keep two main modes (**Planner / Today** and **Focused Study Block**) plus M7 Scratch/Detour inside one Pi runtime—no multi-agent runtime. Deterministic server code ranks candidate work within the declared time, device budget, and optional conversational energy/brain state (_fresh_ vs _fried_) using deadlines, due checks, recurring losses (`failureMode`), coverage, and a little older work. Opt-in recommendations; a pasted problem wins. Persist reasons at selection, combine reviews, and prevent warmup spoilers. Test a 15-minute phone session versus a 90-minute written session, low-energy planning, a missed day, and competing exams.

@@ -134,7 +134,16 @@ test('history tools are withheld from a cold practice attempt but present for le
   ])
   const target = await api('targets', targetBody)
   await api('blocks', { id: 'graded', mode: 'learn', title: 'New', problem: '', draft: 'work' })
-  expect((await chat({ blockId: 'graded', turnId: 't4', text: 'work', evidence: { targetIds: [target.id] } })).statusCode).toBe(200)
+  expect(
+    (
+      await chat({
+        blockId: 'graded',
+        turnId: 't4',
+        text: 'work',
+        evidence: { targetIds: [target.id] },
+      })
+    ).statusCode,
+  ).toBe(200)
   expect(kits).toHaveLength(4)
   expect(kits.at(-1)?.assessment).toBeDefined()
   expect(kits.at(-1)?.historyTools).toBeUndefined()
@@ -214,7 +223,13 @@ test('coverage shows due evidence, disputes drop out of the schedule, and links 
 
 test('v9 upgrade, live updates and import index parked questions and completed turns exactly once', async () => {
   const old = setup()
-  await old.api('blocks', { id: 'b', title: 'Linear', mode: 'learn', problem: '', draft: 'diagonalizable eigenvalue work' })
+  await old.api('blocks', {
+    id: 'b',
+    title: 'Linear',
+    mode: 'learn',
+    problem: '',
+    draft: 'diagonalizable eigenvalue work',
+  })
   await old.chat()
   old.store.db.exec(`INSERT INTO parked VALUES('park','b','CayleyHamilton',1,NULL,NULL);
     INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt) VALUES('abort','b',2,'unfinishedtoken','message','stopped',2);
@@ -235,6 +250,64 @@ test('v9 upgrade, live updates and import index parked questions and completed t
   }
 })
 
+test('Today: suggestions are opt-in, manual work cannot earn credit and disputes reopen checks', async () => {
+  const { api, store } = setup()
+  const proof = await api('targets', { ...targetBody, kind: 'proof' })
+  const def = await api('targets', { ...targetBody, kind: 'definition' })
+  const phone = await api('today?device=phone&minutes=15')
+  expect(phone.tasks).toEqual([])
+  expect(phone.suggestions.map((s: { id: string }) => s.id)).toEqual([def.id])
+  expect((await api('today?device=paper&minutes=90')).suggestions).toHaveLength(2)
+  await api('today', { action: 'add', title: 'Admin' })
+  const manual = (await api('today')).tasks[0]
+  await api('today', { action: 'toggle', id: manual.id })
+  expect((await api(`targets/${proof.id}/schedule`)).schedule.status).toBe('untested')
+  await api('today', { action: 'add', targetId: proof.id })
+  const task = async () => (await api('today')).tasks[1]
+  const id = (await task()).id
+  await api('today', { action: 'toggle', id }, 400)
+  store.db.exec("UPDATE tasks SET day='2000-01-01'")
+  await api('today', { action: 'carry', id })
+  expect((await task()).day).toBe((await api('today')).today)
+  const block = {
+    id: 'b',
+    taskId: id,
+    mode: 'practice',
+    title: 'Check',
+    problem: 'Prove A',
+    draft: 'work',
+    parent: null,
+    parentRevision: null,
+  }
+  await api('blocks', { ...block, format: 'recall' }, 400)
+  await api('blocks', { ...block, format: 'written' })
+  store.begin({
+    provider: 'openrouter',
+    model: 'test',
+    effort: 'low',
+    blockId: 'b',
+    turnId: 'one',
+    intent: 'message',
+    text: 'work',
+    revision: 0,
+  })
+  store.finish('one', 'complete', 'ok')
+  expect((await task()).complete).toBe(false)
+  store.db.exec("INSERT INTO assessments VALUES('grade','one','one','tutor',1,NULL,NULL,1)")
+  store.db
+    .prepare(
+      "INSERT INTO observations VALUES('obs','one','grade',?,0,'turn:one','correct','independent',NULL,'valid',1)",
+    )
+    .run(proof.id)
+  expect((await task()).complete).toBe(true)
+  await api('attempts/one/override', {
+    observationId: 'obs',
+    outcome: 'unclear',
+    reason: 'dispute',
+  })
+  expect((await task()).complete).toBe(false)
+})
+
 test('settings round-trip and exports preserve sections, links and rebuilt history', async () => {
   const { api, store } = setup()
   expect(await api('settings')).toEqual({ studyDayStartHour: 5 })
@@ -243,7 +316,12 @@ test('settings round-trip and exports preserve sections, links and rebuilt histo
   const t = await api('targets', { ...targetBody, section: 'Chapter 1' })
   await api('sections/targets', { targetId: t.id, section: 'Chapter 3' })
   const u = await api('targets', { ...targetBody, title: 'Second' })
-  await api('target-links', { fromId: t.id, toId: u.id, relation: 'prerequisite', conditions: 'needs basis' })
+  await api('target-links', {
+    fromId: t.id,
+    toId: u.id,
+    relation: 'prerequisite',
+    conditions: 'needs basis',
+  })
   await api('blocks', {
     id: 'b',
     mode: 'learn',
@@ -268,12 +346,16 @@ test('settings round-trip and exports preserve sections, links and rebuilt histo
   await dest.api('import', archive)
   await dest.api('import', archive) // idempotent, including two sections on one target
   const coverage = await dest.api('coverage')
-  expect(coverage.filter((r: { id: string }) => r.id === t.id).map((r: { group: string }) => r.group).sort()).toEqual([
-    'Chapter 1',
-    'Chapter 3',
-  ])
+  expect(
+    coverage
+      .filter((r: { id: string }) => r.id === t.id)
+      .map((r: { group: string }) => r.group)
+      .sort(),
+  ).toEqual(['Chapter 1', 'Chapter 3'])
   expect(await dest.api('target-links')).toHaveLength(1)
   expect(await dest.api('settings')).toEqual({ studyDayStartHour: 4 })
   const destHistory = makeHistory(dest.store.db, dest.store.historyFts)
-  expect(destHistory.searchHistory({ query: 'eigenvalue diagonalizable' }).hits.length).toBeGreaterThan(0)
+  expect(
+    destHistory.searchHistory({ query: 'eigenvalue diagonalizable' }).hits.length,
+  ).toBeGreaterThan(0)
 })

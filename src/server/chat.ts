@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
 import { makeHistoryTools } from './history.ts'
+import { learnerNote } from './today.ts'
 import {
   isSubmission,
   isChat,
@@ -177,12 +178,13 @@ export function registerChat(
       const assessment = id && lib ? assessmentFor(store.db, id) : undefined
       const coldStart = () => {
         if (!id || !accepted) return false
-        const block = store.db.prepare('SELECT mode FROM blocks WHERE id=?').get(accepted.blockId) as
-          | { mode: string }
-          | undefined
+        const block = store.db
+          .prepare('SELECT mode FROM blocks WHERE id=?')
+          .get(accepted.blockId) as { mode: string } | undefined
         if (!block || !['learn', 'practice'].includes(block.mode)) return true
         // The normal composer also submits graded work in learn blocks.
-        if (store.db.prepare('SELECT 1 FROM attempt_work WHERE turnId=? AND revision=0').get(id)) return true
+        if (store.db.prepare('SELECT 1 FROM attempt_work WHERE turnId=? AND revision=0').get(id))
+          return true
         if (block.mode !== 'practice') return false
         return !store.db
           .prepare("SELECT 1 FROM turns WHERE blockId=? AND status='complete' LIMIT 1")
@@ -211,10 +213,16 @@ export function registerChat(
               assessment: assessment?.tool,
               readPages: lib.readPages,
               // Scratch/demo never receive a tool kit.
-              historyTools: coldStart()
-                ? undefined
-                : makeHistoryTools(store.db, store.historyFts),
-              coursesNote: lib.courseNote(),
+              historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
+              coursesNote:
+                lib.courseNote() +
+                (accepted &&
+                !coldStart() &&
+                store.db
+                  .prepare("SELECT 1 FROM blocks WHERE id=? AND mode='learn'")
+                  .get(accepted.blockId)
+                  ? '\n' + learnerNote(store.db, accepted.blockId)
+                  : ''),
               onArtifact: (artifact: ToolArtifact) => {
                 if (artifacts.length < 8) {
                   artifacts.push(artifact)

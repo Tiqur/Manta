@@ -102,9 +102,19 @@ const tables = [
   'section_targets',
   'target_links',
   'settings',
+  'tasks',
+  'focus',
+  'profiles',
 ] as const
 // Added in v9: older archives legitimately lack these.
-const optionalTables: readonly string[] = ['section_targets', 'target_links', 'settings']
+const optionalTables: readonly string[] = [
+  'section_targets',
+  'target_links',
+  'settings',
+  'tasks',
+  'focus',
+  'profiles',
+]
 export function exportEvidence(db: DatabaseSync) {
   return Object.fromEntries(
     tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]),
@@ -396,10 +406,9 @@ export function registerEvidence(
       const hour = b.studyDayStartHour
       if (typeof hour !== 'number' || !Number.isSafeInteger(hour) || hour < 0 || hour > 23)
         invalid('Study day must start at hour 0-23')
-      db.prepare('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
-        'studyDayStartHour',
-        String(hour),
-      )
+      db.prepare(
+        'INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+      ).run('studyDayStartHour', String(hour))
       return { studyDayStartHour: hour }
     }),
   )
@@ -440,7 +449,8 @@ export function registerEvidence(
       section: string
     }[]
     const sectionsOf = new Map<string, string[]>()
-    for (const r of sectionRows) sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
+    for (const r of sectionRows)
+      sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
     const targets = db
       .prepare('SELECT * FROM targets WHERE (? IS NULL OR courseId=?) ORDER BY kind,title')
       .all(course, course)
@@ -464,8 +474,7 @@ export function registerEvidence(
       const targetId = field(b.targetId, 128),
         section = field(b.section, 200)
       const target = db.prepare('SELECT courseId FROM targets WHERE id=?').get(targetId) as
-        | { courseId: string | null }
-        | undefined
+        { courseId: string | null } | undefined
       if (!target) invalid('Unknown target')
       db.prepare('INSERT OR IGNORE INTO section_targets VALUES(?,?,?,?)').run(
         targetId,

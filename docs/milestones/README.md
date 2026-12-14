@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: M11 Today/task list/profile.** M9–M10 reviewed offline. Start M11 with explicit task identity and response format for delayed checks. Live grading and M5 device verification remain pending.
+**Next: M11 follow-up and 55+ review.** Plan opens the Today panel. Tasks, carry-over, budgeted suggestions, profile editing and focused recall/written checks are wired offline. Remaining: validated generated exercises, conversational proposals and richer ranking. Live grading and M5 device verification remain pending.
 
 Handwriting receiver setup: `MANTA_RELAY=1` + `MANTA_RELAY_URL`/`TOKEN`/`ROOM` (optional `MANTA_RELAY_MODEL`). M6 rectangle actions attach the full page rather than a crop; marks only exist on notebook-image turns. M7 Scratch inherits a frozen context and its memory-only images clear on discard, close or reload. Only an assistance marker persists by default. Detours run with a checkpointed parent draft and reload-persistent five-minute timer; Got It resumes without credit. Detours cannot nest.
 
@@ -17,7 +17,7 @@ For M8 aim for **43+ implementation / 57+ independent review**. See [coding mode
 | [M5–6 handwriting](notebook.md) | M5a–d wired (stub verified) | `tests/unit/relay.test.ts` (7 tests) + `tests/unit/runtime.test.ts` (image content forwarding): owned-room conflict, dedupe/re-ACK, malformed quarantine, restart redelivery, associate, stop, M5c auto-submit eligibility + model selection + single-turn image input + draft preservation + failure rollback, M5d simulations (lost ACK + task switch, duplicate `captureId`, crash between submit and ACK, invalid crop, two tabs/contexts, context overflow + 6-page same-notebook cap, `attach` isolation, disconnect recovery). Live Supernote device verification pending. |
 | [M7 side work](notebook.md) | Implemented | Frozen Scratch context, explicit import/save, assistance flag and timed detours (see above). |
 | [M8–10 evidence](../learning.md) | Reviewed offline | Scheduler: `tests/unit/reviews.test.ts` (freshness, Mon→Tue→Fri, DST/month boundaries), `tests/unit/chat.test.ts` (dispute through repair). `tests/unit/history.test.ts` covers targeted learn/practice gates, effective verdicts, parked questions and v9→10/import. See M10 handoff for remaining gaps. |
-| [M11–13 outcomes](../learning.md) | Planned | Collaborative Today + right-hand task list + compact learner profile → exams → progress. |
+| [M11–13 outcomes](../learning.md) | M11 first slice | `tests/unit/history.test.ts`: phone vs paper, carry, manual isolation and dispute reopening. `tests/e2e/personal.spec.ts`: start recall and recover draft. Exams and progress planned. |
 | [M14 PWA](../learning.md#m14--installable-pwa-last-milestone) | Planned (last) | Web app manifest, icons, safe app-shell service worker, private HTTPS setup, iPad/Android install. |
 
 ## Coding model guidance

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { registerToday, TODAY_SQL } from './today.ts'
 import {
   EVIDENCE_SQL,
   HISTORY_BACKFILL_SQL,
@@ -75,7 +76,6 @@ CREATE TRIGGER history_obs_insert AFTER INSERT ON observations WHEN EXISTS (SELE
   VALUES(NEW.reason,(SELECT blockId FROM attempts WHERE id=NEW.attemptId),NEW.id,'observation',NEW.targetId,NEW.createdAt);
 END;`
 
-
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
 }
@@ -126,7 +126,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 6 ||
       version === 7 ||
       version === 8 ||
-      version === 9 || version === 10
+      version === 9 ||
+      version === 10 ||
+      version === 11
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -152,6 +154,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (version < 8) db.exec(EVIDENCE_SQL)
       if (version < 9) db.exec(REVIEW_SQL)
       if (version < 10) makeHistoryFts(db)
+      if (version < 11) db.exec(TODAY_SQL)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -177,6 +180,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db.exec(EVIDENCE_SQL)
     db.exec(REVIEW_SQL)
     makeHistoryFts(db)
+    db.exec(TODAY_SQL)
     makeFts(db)
   })
   function makeHistoryFts(handle: typeof db) {
@@ -189,7 +193,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         'CREATE TABLE IF NOT EXISTS history_fts(body TEXT,blockId TEXT,refId TEXT,kind TEXT,targetId TEXT,createdAt INTEGER)',
       )
     }
-    handle.exec(`${HISTORY_TRIGGERS_SQL}; DELETE FROM history_fts; ${HISTORY_BACKFILL_SQL} PRAGMA user_version=10;`)
+    handle.exec(
+      `${HISTORY_TRIGGERS_SQL}; DELETE FROM history_fts; ${HISTORY_BACKFILL_SQL} PRAGMA user_version=10;`,
+    )
   }
   function makeFts(handle: typeof db) {
     try {
@@ -211,6 +217,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     ?.sql?.toString()
     .includes('fts5')
   registerEvidence(app, db, clock, atomic)
+  registerToday(app, db, clock)
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
@@ -294,17 +301,48 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
       // Compare the original body even after the draft changes, without retaining a second draft.
       const hash = createHash('sha256')
-        .update(JSON.stringify([title, mode, problem, draft, ...(b.paused === true ? ['paused'] : [])]))
+        .update(
+          JSON.stringify([title, mode, problem, draft, ...(b.paused === true ? ['paused'] : [])]),
+        )
         .digest('hex')
       const existing = db.prepare('SELECT creationHash FROM blocks WHERE id=?').get(key)
       if (existing) {
         if (existing.creationHash !== hash) fail(409, 'ID already used')
         return block(key)
       }
+      if (b.taskId) {
+        const active = db.prepare("SELECT id,revision FROM blocks WHERE status='active'").get()
+        if ((active?.id ?? null) !== b.parent || (active?.revision ?? null) !== b.parentRevision)
+          fail(409, 'Session changed')
+        const target = db
+          .prepare('SELECT g.kind FROM tasks k JOIN targets g ON g.id=k.targetId WHERE k.id=?')
+          .get(id(b.taskId))
+        if (
+          !target ||
+          mode !== 'practice' ||
+          !problem.trim() ||
+          !(
+            b.format === 'written' ||
+            (b.format === 'recall' && ['definition', 'theorem'].includes(String(target.kind)))
+          )
+        )
+          fail(400, 'Invalid task')
+      }
       if (b.paused !== true) pauseActive()
       db.prepare(
         'INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?)',
-      ).run(key, title, mode, problem, draft, b.paused === true ? 'paused' : 'active', clock(), hash)
+      ).run(
+        key,
+        title,
+        mode,
+        problem,
+        draft,
+        b.paused === true ? 'paused' : 'active',
+        clock(),
+        hash,
+      )
+      if (b.taskId)
+        db.prepare('INSERT INTO focus VALUES(?,?,?)').run(key, id(b.taskId), String(b.format))
       return block(key)
     }),
   )
@@ -442,7 +480,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
       SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
       ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
-      if (s.intent === 'message') captureWork(db, s.turnId, s.evidence)
+      const task = db
+        .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
+        .get(s.blockId)
+      if (s.intent === 'message')
+        captureWork(db, s.turnId, task ? { targetIds: [task.targetId] } : s.evidence)
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' ? '' : b.draft,
@@ -598,5 +640,16 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     if (claimedFileIds.length) snapshotFiles(db, turnId)
     return { images, fileIds: claimedFileIds }
   }
-  return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts, historyFts }
+  return {
+    get,
+    replay,
+    begin,
+    beginRelay,
+    armedImages,
+    lastModelForBlock,
+    finish,
+    db,
+    fts,
+    historyFts,
+  }
 }

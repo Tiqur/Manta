@@ -71,6 +71,7 @@ export function foldSchedules(
   events: ScheduleEvent[],
   now: number,
   startHour = 5,
+  credited?: Set<string>,
 ): Map<string, TargetSchedule> {
   const today = dayNumber(studyDayKey(now, startHour))
   const byTarget = new Map<string, ScheduleEvent[]>()
@@ -118,6 +119,7 @@ export function foldSchedules(
         dueDay = day + GAPS[0]
         state.status = 'independent'
         state.advances += 1
+        credited?.add(e.attemptId)
       } else if (day >= dueDay) {
         // Independent pass on/after the due date: next interval, capped at 60.
         // (Pacing flags ride along in lastFailureMode; they never block this.)
@@ -125,6 +127,7 @@ export function foldSchedules(
         dueDay = day + GAPS[state.intervalIndex]
         state.status = 'independent'
         state.advances += 1
+        credited?.add(e.attemptId)
       } // Early practice cannot certify recovery or advance an interval.
     }
     state.dueKey = dueDay === null ? null : addStudyDays('1970-01-01', dueDay)
@@ -148,10 +151,11 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
   return db
     .prepare(
       `SELECT o.targetId AS targetId,g.kind AS kind,o.attemptId AS attemptId,a.submittedAt AS submittedAt,
-       a.promptAsShown AS taskKey,o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
+       coalesce(f.format,'written') format,a.promptAsShown AS taskKey,o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
        FROM observations o
        JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
        JOIN attempts a ON a.id=o.attemptId
+       LEFT JOIN focus f ON f.blockId=a.blockId
        JOIN attempt_work w ON w.attemptId=a.id AND w.revision=0
        JOIN turns t ON t.id=w.turnId AND t.status='complete'
        JOIN targets g ON g.id=o.targetId

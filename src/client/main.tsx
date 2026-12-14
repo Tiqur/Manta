@@ -31,6 +31,7 @@ import '@fontsource-variable/jetbrains-mono'
 import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
+import { Today } from './Today.tsx'
 import { Geometry, Visual } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
 import { Notebook } from './Notebook.tsx'
@@ -291,6 +292,7 @@ function App() {
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
+  const [planning,plan]=useState(false)
   useEffect(() => {
     if (!demo)
       void api('targets')
@@ -849,6 +851,7 @@ function App() {
           )}
           {!demo && (
             <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button disabled={busy||!!detour||!personal.ready} onClick={()=>plan(!planning)}>Plan</button>
               <button
                 type="button"
                 title="Notebook relay connection — open Settings"
@@ -1325,6 +1328,7 @@ function App() {
           )}
         </div>
       )}
+      {planning&&<Today close={()=>plan(false)} flush={personal.flush} reload={personal.reload}/>}
       {scratch && (
         <div className="scratch">
           <div className="row between">

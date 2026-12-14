@@ -97,7 +97,9 @@ async function setup() {
   }
 }
 
-test('detour records help before feedback and queues work without replacing the draft', async ({ page }) => {
+test('detour records help before feedback and queues work without replacing the draft', async ({
+  page,
+}) => {
   const { app, url } = await setup()
   try {
     await page.goto(url)
@@ -322,6 +324,29 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
     ])
     expect(turns[1]).toMatchObject({ status: 'stopped', tutorText: null })
     expect(turns[1].visuals).toBeUndefined()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Today saves the draft and starts a private focused recall check', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByLabel('Message tutor').fill('keep my draft')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await page.getByRole('button', { name: 'Plan', exact: true }).click()
+    await page.getByText('New assessment target').click()
+    await page.getByPlaceholder('Target title').fill('Continuity')
+    await page.getByPlaceholder('Skill to demonstrate').fill('State definition')
+    await page.getByPlaceholder('What counts as success?').fill('Includes every quantifier')
+    await page.getByText('Create and add').click()
+    await page.getByText('Quick Check · 5 min').click()
+    await expect(page.getByText(/State Continuity from memory/)).toBeVisible()
+    await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
+    await page.getByRole('button', { name: /paused/ }).click()
+    await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
   } finally {
     app.server.closeAllConnections()
     await app.close()

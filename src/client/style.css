@@ -689,3 +689,7 @@ h3 {
     transition: none !important;
   }
 }
+.scratch[aria-label="Today planner"] :is(form,details,summary) {margin-block: 12px;}
+.scratch[aria-label="Today planner"] form {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.scratch[aria-label="Today planner"] :is(input,select,textarea) {width:100%;box-sizing:border-box;padding:8px;background:var(--raised);color:inherit;border:1px solid var(--edge);border-radius:6px}
+.scratch[aria-label="Today planner"] summary {cursor:pointer;font-weight:600}
