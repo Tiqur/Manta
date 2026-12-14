@@ -134,6 +134,21 @@ test('countsWhen guard: recognition formats cannot retire production targets', (
   expect(mcqPass.status).toBe('untested')
 })
 
+test('a delayed pass needs a fresh task, not a new attempt ID or an unverified task', () => {
+  const original = ev({ taskKey: 'Prove A', help: 'assisted' })
+  const later = ev({ submittedAt: at(2026, 1, 6), taskKey: 'Prove B' })
+  for (const event of [
+    { ...later, taskKey: ' Prove  A ' },
+    { ...later, taskKey: '' },
+    { ...later, bypassed: true },
+  ]) {
+    expect(foldSchedules([original, event], later.submittedAt).get('t1')).toMatchObject({
+      due: true, status: 'assisted', advances: 0,
+    })
+  }
+  expect(foldSchedules([original, later], later.submittedAt).get('t1')?.dueKey).toBe('2026-01-09')
+})
+
 test('equal timestamps fold in stable attempt order', () => {
   const day = at(2026, 6, 1, 10)
   const a = ev({ submittedAt: day, attemptId: 'a-same', outcome: 'missed' })

@@ -1584,7 +1584,10 @@ function App() {
                 <CoursesPanel
                   fail={fail}
                   openViewer={openViewer}
-                  openBlock={(blockId) => void personal.viewBlock(blockId)}
+                  openBlock={(blockId) => {
+                    show(null)
+                    void personal.viewBlock(blockId)
+                  }}
                 />
               )}
               {panel === 'Document' &&

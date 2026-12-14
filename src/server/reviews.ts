@@ -15,6 +15,8 @@ export type ScheduleEvent = {
   attemptId: string
   submittedAt: number
   revision: number
+  taskKey?: string
+  bypassed?: boolean
   outcome: string
   help: string
   failureMode?: string | null
@@ -62,8 +64,7 @@ export function addStudyDays(key: string, days: number): string {
 // Written work satisfies any target.
 export function retires(kind: TargetKind, format: ScheduleFormat = 'written'): boolean {
   if (format === 'written') return true
-  if (format === 'mcq') return kind === 'definition' || kind === 'theorem' || kind === 'connection'
-  return kind === 'definition' || kind === 'theorem' // blank-page recall
+  return (format === 'mcq' || format === 'recall') && (kind === 'definition' || kind === 'theorem')
 }
 
 export function foldSchedules(
@@ -93,11 +94,17 @@ export function foldSchedules(
       advances: 0,
     }
     let dueDay: number | null = null
+    const seen = new Set<string>()
     for (const e of list) {
       if (e.revision !== 0) continue // repairs never move the schedule
+      const task = (e.taskKey ?? e.attemptId).trim().replace(/\s+/g, ' ')
+      const fresh = !!task && !seen.has(task)
+      if (task) seen.add(task)
+      if (e.bypassed) continue
       if (e.outcome === 'unclear' || e.help === 'unknown') continue
       if (!retires(e.kind, e.format)) continue
       const day = dayNumber(studyDayKey(e.submittedAt, startHour))
+      if (dueDay !== null && !fresh && e.outcome === 'correct' && e.help === 'independent') continue
       state.lastAt = e.submittedAt
       state.lastFailureMode = e.failureMode ?? null
       if (e.help === 'assisted' || e.outcome !== 'correct') {
@@ -118,14 +125,9 @@ export function foldSchedules(
         dueDay = day + GAPS[state.intervalIndex]
         state.status = 'independent'
         state.advances += 1
-      } else {
-        // Early practice: logged above, the delayed check does not move. This is
-        // also what stops same-day repetitions extending the interval repeatedly.
-        state.status = 'independent'
-      }
+      } // Early practice cannot certify recovery or advance an interval.
     }
-    state.dueKey = dueDay === null ? null : addStudyDays('1970-01-01', dueDay - dayNumber('1970-01-01'))
-    // (dayNumber/addStudyDays are exact inverses over UTC calendar days.)
+    state.dueKey = dueDay === null ? null : addStudyDays('1970-01-01', dueDay)
     state.due = dueDay !== null && today >= dueDay
     out.set(targetId, state)
   }
@@ -146,14 +148,17 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
   return db
     .prepare(
       `SELECT o.targetId AS targetId,g.kind AS kind,o.attemptId AS attemptId,a.submittedAt AS submittedAt,
-       o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
+       a.promptAsShown AS taskKey,o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
        FROM observations o
        JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
        JOIN attempts a ON a.id=o.attemptId
+       JOIN attempt_work w ON w.attemptId=a.id AND w.revision=0
+       JOIN turns t ON t.id=w.turnId AND t.status='complete'
        JOIN targets g ON g.id=o.targetId
+       WHERE o.revision=0 AND o.targetId IN (SELECT value FROM json_each(a.intended))
        ORDER BY a.submittedAt,o.attemptId`,
     )
-    .all() as ScheduleEvent[]
+    .all() as Omit<ScheduleEvent, 'bypassed'>[]
 }
 
 export function allSchedules(db: DatabaseSync, now = Date.now()): Map<string, TargetSchedule> {

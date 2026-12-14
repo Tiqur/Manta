@@ -40,6 +40,7 @@ type CoverageRow = {
     dueKey: string | null
     lastFailureMode: string | null
     lastAt: number | null
+    intervalIndex: number | null
   }
 }
 
@@ -93,7 +94,7 @@ export function CoveragePanel({
           Due only
         </label>
       </div>
-      {rows.length === 0 && <p>No targets yet. Add one from a study session to start coverage.</p>}
+      <p>{new Set(rows.map((r) => r.id)).size} {dueOnly ? 'due' : 'total'} targets</p>
       {groups.map((g) => (
         <div key={g}>
           <h4>{g}</h4>
@@ -102,7 +103,7 @@ export function CoveragePanel({
             .map((r) => (
               <div className="row between" key={r.id + r.group}>
                 <span>
-                  {r.title} · {r.kind} · {statusLabel[r.schedule.status]}
+                  {r.title} · {r.kind} · {r.schedule.status === 'independent' && (r.schedule.intervalIndex ?? 0) > 0 ? 'Delayed independent' : statusLabel[r.schedule.status]}
                   {r.schedule.due ? ` · Due ${r.schedule.dueKey ?? ''}` : ''}
                   {r.schedule.lastFailureMode && r.schedule.status !== 'independent'
                     ? ` · last: ${r.schedule.lastFailureMode}`

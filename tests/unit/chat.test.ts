@@ -249,6 +249,8 @@ test('M8c: correcting a verdict preserves original and repair evidence without p
     const later = await attempt()
     expect(later.assessments.at(-1).turnId).toBe('later')
     expect(later.assessmentStatus).toBe('disputed')
+    const schedule = (await a.app.inject(`/api/targets/${targetId}/schedule`)).json().schedule
+    expect(schedule).toMatchObject({ status: 'untested', dueKey: null })
   } finally {
     await a.app.close()
   }

@@ -180,7 +180,10 @@ export function registerChat(
         const block = store.db.prepare('SELECT mode FROM blocks WHERE id=?').get(accepted.blockId) as
           | { mode: string }
           | undefined
-        if (!block || block.mode !== 'practice') return false
+        if (!block || !['learn', 'practice'].includes(block.mode)) return true
+        // The normal composer also submits graded work in learn blocks.
+        if (store.db.prepare('SELECT 1 FROM attempt_work WHERE turnId=? AND revision=0').get(id)) return true
+        if (block.mode !== 'practice') return false
         return !store.db
           .prepare("SELECT 1 FROM turns WHERE blockId=? AND status='complete' LIMIT 1")
           .get(accepted.blockId)
@@ -207,10 +210,7 @@ export function registerChat(
               searchFiles: lib.searchFiles,
               assessment: assessment?.tool,
               readPages: lib.readPages,
-              // M10d: history recall is withheld from a cold attempt (a practice
-              // block with no completed tutor turn yet) so worked solutions from
-              // weeks ago cannot spoil the first move. Scratch/demo never get a
-              // tool kit at all.
+              // Scratch/demo never receive a tool kit.
               historyTools: coldStart()
                 ? undefined
                 : makeHistoryTools(store.db, store.historyFts),

@@ -34,7 +34,7 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
       return { error: 'unknown-course', hits: [] as HistoryHit[] }
     const terms = termsOf(args.query)
     if (!terms.length) return { hits: [] as HistoryHit[] }
-    const cap = Math.min(Math.max(typeof args.limit === 'number' ? Math.floor(args.limit) : 10, 1), 20)
+    const cap = Math.min(Math.max(typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 10, 1), 20)
     const courseClause = courseId
       ? `AND (h.targetId IN (SELECT id FROM targets WHERE courseId=?)
            OR h.blockId IN (SELECT a.blockId FROM attempts a
@@ -87,9 +87,10 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     const turns = (
       db
         .prepare(
-          'SELECT ordinal,intent,status,userText,tutorText FROM turns WHERE blockId=? AND ordinal BETWEEN ? AND ? ORDER BY ordinal',
+          "SELECT id,ordinal,intent,status,userText,tutorText FROM turns WHERE blockId=? AND status='complete' AND ordinal BETWEEN ? AND ? ORDER BY ordinal",
         )
         .all(args.blockId, from, to) as {
+        id: string
         ordinal: number
         intent: string
         status: string
@@ -97,6 +98,7 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
         tutorText: string | null
       }[]
     ).map((t) => ({
+      id: t.id,
       ordinal: t.ordinal,
       intent: t.intent,
       status: t.status,
@@ -106,21 +108,23 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     return { block, from, to, turns }
   }
 
-  function getTargetHistory(args: { targetId?: unknown }) {
+  function getTargetHistory(args: { targetId?: unknown }, forTutor = false) {
     if (!validId(args.targetId)) return { error: 'invalid-target' }
     const target = db.prepare('SELECT * FROM targets WHERE id=?').get(args.targetId)
     if (!target) return { error: 'unknown-target' }
     const attempts = db
       .prepare(
-        `SELECT a.id,a.blockId,a.promptAsShown,a.submittedAt,a.mode,a.assessmentStatus FROM attempts a
-         JOIN json_each(a.intended) j ON j.value=? ORDER BY a.submittedAt,a.id`,
+        `SELECT a.id,a.blockId,${forTutor ? 'substr(a.promptAsShown,1,300)' : 'a.promptAsShown'} AS promptAsShown,a.submittedAt,a.mode,a.assessmentStatus FROM attempts a
+         JOIN json_each(a.intended) j ON j.value=? JOIN turns t ON t.id=a.id
+         ${forTutor ? "WHERE t.status='complete' ORDER BY a.submittedAt DESC,a.id DESC LIMIT 10" : 'ORDER BY a.submittedAt,a.id'}`,
       )
       .all(args.targetId)
     const observations = db
       .prepare(
         `SELECT o.id,o.attemptId,a.blockId,o.revision,o.sourceRef,o.outcome,o.help,o.failureMode,o.reason,o.createdAt
          FROM observations o JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
-         JOIN attempts a ON a.id=o.attemptId WHERE o.targetId=? ORDER BY a.submittedAt,o.attemptId,o.revision`,
+         JOIN attempts a ON a.id=o.attemptId WHERE o.targetId=?
+         ${forTutor ? 'ORDER BY a.submittedAt DESC,o.attemptId DESC,o.revision DESC LIMIT 10' : 'ORDER BY a.submittedAt,o.attemptId,o.revision'}`,
       )
       .all(args.targetId)
     return { target, attempts, observations, schedule: allSchedules(db).get(args.targetId) ?? null }
@@ -191,7 +195,7 @@ export function makeHistoryTools(db: DatabaseSync, fts: boolean): AgentTool[] {
       name: 'get_target_history',
       label: 'Target history',
       description:
-        'Show every past attempt and effective observation for one target, plus its current review schedule. A directed prerequisite link never creates this history.',
+        'Show the latest 10 completed attempts and latest 10 effective observations for one target, plus the review schedule.',
       parameters: {
         type: 'object',
         properties: { targetId: { type: 'string' } },
@@ -200,7 +204,7 @@ export function makeHistoryTools(db: DatabaseSync, fts: boolean): AgentTool[] {
       },
       execute: async (_id: string, params: unknown) => {
         const p = params as Record<string, unknown>
-        const result = history.getTargetHistory(p)
+        const result = history.getTargetHistory(p, true)
         return 'error' in result
           ? { content: [{ type: 'text' as const, text: `get_target_history failed: ${result.error}` }], details: { error: result.error }, isError: true }
           : text(result)

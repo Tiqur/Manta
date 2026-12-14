@@ -112,8 +112,12 @@ test('history tools are withheld from a cold practice attempt but present for le
     problem: 'Factor x^2-1',
     draft: 'diagonalizable eigenvalue work',
   })
-  await chat()
+  expect((await chat()).statusCode).toBe(200)
+  expect(kits).toHaveLength(1)
   expect(kits.at(-1)?.historyTools).toBeUndefined() // cold first attempt
+  expect((await chat({ turnId: 't3', intent: 'hint', revision: 1 })).statusCode).toBe(200)
+  expect(kits).toHaveLength(2)
+  expect(kits.at(-1)?.historyTools).toHaveLength(3)
   await api('blocks', {
     id: 'learn1',
     mode: 'learn',
@@ -121,15 +125,19 @@ test('history tools are withheld from a cold practice attempt but present for le
     problem: 'Why eigenvectors',
     draft: 'diagonalizable eigenvalue work',
   })
-  await chat({ blockId: 'learn1', turnId: 't2' })
+  expect((await chat({ blockId: 'learn1', turnId: 't2' })).statusCode).toBe(200)
+  expect(kits).toHaveLength(3)
   expect(kits.at(-1)?.historyTools?.map((t) => t.name)).toEqual([
     'search_history',
     'read_block',
     'get_target_history',
   ])
-  // Practice block now has a completed turn: recall is allowed.
-  await chat({ turnId: 't3', intent: 'hint' })
-  expect(kits.at(-1)?.historyTools).toHaveLength(3)
+  const target = await api('targets', targetBody)
+  await api('blocks', { id: 'graded', mode: 'learn', title: 'New', problem: '', draft: 'work' })
+  expect((await chat({ blockId: 'graded', turnId: 't4', text: 'work', evidence: { targetIds: [target.id] } })).statusCode).toBe(200)
+  expect(kits).toHaveLength(4)
+  expect(kits.at(-1)?.assessment).toBeDefined()
+  expect(kits.at(-1)?.historyTools).toBeUndefined()
 })
 
 test('coverage shows due evidence, disputes drop out of the schedule, and links never certify', async () => {
@@ -183,12 +191,16 @@ test('coverage shows due evidence, disputes drop out of the schedule, and links 
   expect(byType.find((r: { id: string }) => r.id === t.id).group).toBe('procedure')
 
   // Dispute the grade: the schedule effect disappears on the next fold.
+  const recall = makeHistory(store.db, store.historyFts)
+  expect(recall.searchHistory({ query: 'solid' }).hits).toHaveLength(1)
   const disputed = await api('attempts/one/override', {
     observationId: 'obs',
     outcome: 'unclear',
     reason: 'I misread my own work.',
   })
   expect(disputed.assessmentStatus).toBe('disputed')
+  expect(recall.searchHistory({ query: 'solid' }).hits).toEqual([])
+  expect(recall.searchHistory({ query: 'misread' }).hits).toHaveLength(1)
   const after = await api(`targets/${t.id}/schedule`)
   expect(after.schedule).toMatchObject({ status: 'untested', dueKey: null, due: false })
 
@@ -197,7 +209,30 @@ test('coverage shows due evidence, disputes drop out of the schedule, and links 
   const linked = await api('coverage?courseId=c1')
   expect(linked.find((r: { id: string }) => r.id === other.id).schedule.status).toBe('untested')
   expect(await api(`target-links?targetId=${other.id}`)).toHaveLength(1)
-  expect(await api('target-links', { fromId: t.id, toId: t.id, relation: 'related' }, 400).catch((e) => e)).toBeTruthy()
+  await api('target-links', { fromId: t.id, toId: t.id, relation: 'related' }, 400)
+})
+
+test('v9 upgrade, live updates and import index parked questions and completed turns exactly once', async () => {
+  const old = setup()
+  await old.api('blocks', { id: 'b', title: 'Linear', mode: 'learn', problem: '', draft: 'diagonalizable eigenvalue work' })
+  await old.chat()
+  old.store.db.exec(`INSERT INTO parked VALUES('park','b','CayleyHamilton',1,NULL,NULL);
+    INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt) VALUES('abort','b',2,'unfinishedtoken','message','stopped',2);
+    DELETE FROM history_fts; PRAGMA user_version=9`)
+  await old.app.close()
+  const migrated = setup(old.dir)
+  migrated.store.db.exec("INSERT INTO parked VALUES('park2','b','JordanForm',3,NULL,NULL)")
+  const archive = await migrated.api('export')
+  const imported = setup()
+  await imported.api('import', archive)
+  await imported.api('import', archive)
+  for (const { store } of [migrated, imported]) {
+    const history = makeHistory(store.db, store.historyFts)
+    for (const query of ['CayleyHamilton', 'JordanForm', 'eigenvalue'])
+      expect(history.searchHistory({ query }).hits).toHaveLength(1)
+    expect(history.searchHistory({ query: 'unfinishedtoken' }).hits).toEqual([])
+    expect(history.readBlock({ blockId: 'b' }).turns).toHaveLength(1)
+  }
 })
 
 test('settings round-trip and exports preserve sections, links and rebuilt history', async () => {

@@ -7,11 +7,14 @@ import { makeHistory } from './history.ts'
 
 export const HISTORY_BACKFILL_SQL = `
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
-SELECT userText || ' ' || coalesce(tutorText,''),blockId,id,'turn',NULL,createdAt FROM turns;
+SELECT userText || ' ' || coalesce(tutorText,''),blockId,id,'turn',NULL,createdAt FROM turns WHERE status='complete';
+INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+SELECT question,blockId,id,'parked',NULL,createdAt FROM parked;
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
 SELECT title || ' ' || problem,id,id,'block',NULL,updatedAt FROM blocks;
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
-SELECT reason,(SELECT blockId FROM attempts WHERE id=attemptId),id,'observation',targetId,createdAt FROM observations;`
+SELECT o.reason,a.blockId,o.id,'observation',o.targetId,o.createdAt FROM observations o
+JOIN attempts a ON a.id=o.attemptId JOIN assessments s ON s.id=o.assessmentId WHERE s.effective=1;`
 // Imported turns/blocks/observations fire the history triggers, but a legacy archive
 // may restore rows in an order that double-counts; a clean rebuild is simplest.
 export function rebuildHistory(db: DatabaseSync) {

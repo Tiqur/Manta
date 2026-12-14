@@ -48,12 +48,14 @@ CREATE INDEX IF NOT EXISTS target_links_from ON target_links(fromId);
 CREATE INDEX IF NOT EXISTS target_links_to ON target_links(toId);
 PRAGMA user_version=9;`
 const HISTORY_TRIGGERS_SQL = `
-CREATE TRIGGER IF NOT EXISTS history_turn_insert AFTER INSERT ON turns BEGIN
+DROP TRIGGER IF EXISTS history_turn_insert;
+DROP TRIGGER IF EXISTS history_turn_update;
+DROP TRIGGER IF EXISTS history_obs_insert;
+CREATE TRIGGER history_turn_insert AFTER INSERT ON turns WHEN NEW.status='complete' BEGIN
   INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
   VALUES(NEW.userText || ' ' || coalesce(NEW.tutorText,''),NEW.blockId,NEW.id,'turn',NULL,NEW.createdAt);
 END;
-CREATE TRIGGER IF NOT EXISTS history_turn_update AFTER UPDATE OF tutorText ON turns BEGIN
-  DELETE FROM history_fts WHERE refId=NEW.id AND kind='turn';
+CREATE TRIGGER history_turn_update AFTER UPDATE OF status ON turns WHEN OLD.status='pending' AND NEW.status='complete' BEGIN
   INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
   VALUES(NEW.userText || ' ' || coalesce(NEW.tutorText,''),NEW.blockId,NEW.id,'turn',NULL,NEW.createdAt);
 END;
@@ -61,7 +63,14 @@ CREATE TRIGGER IF NOT EXISTS history_block_insert AFTER INSERT ON blocks BEGIN
   INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
   VALUES(NEW.title || ' ' || NEW.problem,NEW.id,NEW.id,'block',NULL,NEW.updatedAt);
 END;
-CREATE TRIGGER IF NOT EXISTS history_obs_insert AFTER INSERT ON observations BEGIN
+CREATE TRIGGER IF NOT EXISTS history_parked_insert AFTER INSERT ON parked BEGIN
+  INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+  VALUES(NEW.question,NEW.blockId,NEW.id,'parked',NULL,NEW.createdAt);
+END;
+CREATE TRIGGER IF NOT EXISTS history_superseded AFTER UPDATE OF effective ON assessments WHEN NEW.effective=0 BEGIN
+  DELETE FROM history_fts WHERE kind='observation' AND refId IN (SELECT id FROM observations WHERE assessmentId=NEW.id);
+END;
+CREATE TRIGGER history_obs_insert AFTER INSERT ON observations WHEN EXISTS (SELECT 1 FROM assessments WHERE id=NEW.assessmentId AND effective=1) BEGIN
   INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
   VALUES(NEW.reason,(SELECT blockId FROM attempts WHERE id=NEW.attemptId),NEW.id,'observation',NEW.targetId,NEW.createdAt);
 END;`
@@ -117,7 +126,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 6 ||
       version === 7 ||
       version === 8 ||
-      version === 9
+      version === 9 || version === 10
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -141,10 +150,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7',
         )
       if (version < 8) db.exec(EVIDENCE_SQL)
-      if (version < 9) {
-        db.exec(REVIEW_SQL)
-        makeHistoryFts(db)
-      }
+      if (version < 9) db.exec(REVIEW_SQL)
+      if (version < 10) makeHistoryFts(db)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -182,7 +189,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         'CREATE TABLE IF NOT EXISTS history_fts(body TEXT,blockId TEXT,refId TEXT,kind TEXT,targetId TEXT,createdAt INTEGER)',
       )
     }
-    handle.exec(`${HISTORY_TRIGGERS_SQL}; ${HISTORY_BACKFILL_SQL}`)
+    handle.exec(`${HISTORY_TRIGGERS_SQL}; DELETE FROM history_fts; ${HISTORY_BACKFILL_SQL} PRAGMA user_version=10;`)
   }
   function makeFts(handle: typeof db) {
     try {
