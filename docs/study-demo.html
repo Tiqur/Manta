@@ -16,14 +16,24 @@ button{border:1px solid #434343;background:#1c1c1c;border-radius:9px;color:#eee;
 button:hover{border-color:#aaa}
 .blue{color:#b7daff;background:#203446;border-color:#32506b}
 .right{margin-left:auto}
-main{max-width:700px;margin:auto;height:calc(100dvh - 60px);display:flex;flex-direction:column;padding:0 18px 20px}
+main{max-width:740px;margin:auto;height:calc(100dvh - 60px);display:flex;flex-direction:column;padding:0 18px 20px}
 #chat{flex:1;overflow:auto;padding:22px 0;scrollbar-width:thin}
 .mine{width:fit-content;max-width:85%;margin:16px 0 28px auto;background:#203446;border-radius:18px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
 .card{border:1px solid #414141;border-radius:14px;padding:18px;margin:22px 0}
-#history{flex:1;min-height:0;overflow:auto;padding:16px 0;scrollbar-width:thin}
+#history{flex:1 1 0;min-height:0;overflow:auto;scrollbar-width:thin;transition:flex-grow .24s,opacity .18s}
+#history>small:first-child{margin-top:18px}
+#peek{align-self:flex-start;background:none;border:none;color:#aaa;padding:10px 0}
+.focused #history{flex-grow:0;opacity:0}
+.focused.preview #history{flex-grow:.4;opacity:1}
 #history > :last-child{margin-bottom:0}
-.card{margin:12px 0;flex:none;display:flex;flex-direction:column;min-height:0;padding:14px;transition:height .26s ease,border-color .2s;height:96px}
-.card.active{height:min(62dvh,calc(100% - 94px));border-color:#47627a}
+.card{margin:12px 0;flex:0 0 96px;display:flex;flex-direction:column;min-height:0;padding:14px;transition:flex-grow .24s,padding .24s,border-color .2s,margin .24s}
+.card.active{flex-grow:1;border-color:transparent;padding:0;margin:0}
+.active #goal{font-size:clamp(18px,3vw,24px);line-height:1.2}
+.active .row small,.focused #role{color:#b7daff}
+.focused form{border-color:#47627a;background:#192129}
+#role{margin:0;white-space:nowrap}
+form{flex:none}
+@media(max-width:540px){form{gap:6px}#role{font-size:11px}.active .row small{font-size:11px}}
 .card>.row{flex:none;min-height:66px;gap:6px}
 #workspace{min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden;opacity:0;transition:opacity .15s}
 .active #workspace{opacity:1;transition-delay:.08s}
@@ -31,7 +41,7 @@ main{max-width:700px;margin:auto;height:calc(100dvh - 60px);display:flex;flex-di
 #actions{gap:5px}
 #actions button{padding:6px 8px}
 #history{overflow-anchor:none}
-@media(prefers-reduced-motion:reduce){.card,#workspace{transition:none}}
+@media(prefers-reduced-motion:reduce){.card,#workspace,#history{transition:none}}
 form{padding:11px;background:#1c1c1c;border:1px solid #444;border-radius:16px}
 input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;border:none;background:none;outline:none;padding-left:6px}
 form:focus-within{border-color:#829cb4}
@@ -55,20 +65,21 @@ aside small{font-size:12px}
   <button id="toggle">Today &amp; queue</button>
 </header>
 <main>
+  <button id="peek" aria-controls="history" aria-expanded="false" hidden>▸ Orchestrator · View plan</button>
   <div id="history"></div>
   <section class="card">
     <div class="row">
-      <div><small>CALCULUS I / LIMITS</small><strong id="goal"></strong></div>
+      <div><small id="course">CALCULUS I / LIMITS</small><strong id="goal"></strong></div>
       <button class="blue right" id="start"></button>
       <div class="row right" id="actions" hidden><button id="pause">Pause</button><button class="blue" id="finish">Finish ✓</button></div>
     </div>
     <div id="workspace">
       <section id="problem"><strong id="question"></strong><div id="equation"></div></section>
       <div id="chat"></div>
+      <form id="tutorForm" hidden><small>● Tutor</small><input type="text" aria-label="Message tutor" placeholder="Answer or ask your tutor…" autocomplete="off"><button class="blue" aria-label="Send to tutor">↑</button></form>
     </div>
   </section>
-  <small id="role"></small>
-  <form><input type="text" aria-label="Message" autocomplete="off"><button class="blue" aria-label="Send">↑</button></form>
+  <form id="planForm"><small id="role">Orchestrator</small><input type="text" aria-label="Message Orchestrator" placeholder="Plan your study…" autocomplete="off"><button class="blue" aria-label="Send to Orchestrator">↑</button></form>
 </main>
 <aside>
   <small>TODAY</small>
@@ -89,7 +100,15 @@ const blocks = [
 ]
 const home = {chat:'<div class="mine">I have about 45 minutes. Can we work on limits for my quiz?</div>Let’s pick up where you left off with factoring. Then we’ll try radicals and one-sided limits, depending on how the first block goes.'}
 let current = home
-const input = $('form input'), chat = $('#chat')
+let input = $('#planForm input')
+const chat = $('#chat')
+function peek(show){
+  $('main').classList.toggle('preview',show)
+  $('#peek').setAttribute('aria-expanded',String(show))
+  $('#peek').textContent = show ? '▾ Orchestrator · Hide plan' : '▸ Orchestrator · View plan'
+  $('#history').inert = current!==home && !show
+}
+$('#peek').onclick=()=>peek(!$('main').classList.contains('preview'))
 function render(){
   const planning = current === home
   const historyPane = $('#history')
@@ -102,8 +121,13 @@ function render(){
   $('#start').hidden = !planning
   $('#goal').textContent = selected?.title || ''
   $('aside').classList.remove('open')
-  $('#role').textContent = planning ? 'Orchestrator' : 'Tutor · '+current.title
-  input.placeholder = planning ? 'Message Orchestrator…' : 'Answer or ask a question…'
+  $('main').classList.toggle('focused',!planning)
+  $('#peek').hidden = planning
+  peek(false)
+  $('#course').textContent=planning?'CALCULUS I / LIMITS':'TUTOR · CALCULUS I'
+  $('#planForm').hidden = !planning
+  $('#tutorForm').hidden = planning
+  input = $(planning?'#planForm input':'#tutorForm input')
   input.value = current.draft || ''
   $('#queue').replaceChildren()
   for(const b of pending){
@@ -153,7 +177,7 @@ function leave(finish){
 $('#toggle').onclick=()=>$('aside').classList.toggle('open')
 $('#pause').onclick=()=>leave(false)
 $('#finish').onclick=()=>leave(true)
-$('form').onsubmit=e=>{
+$('#planForm').onsubmit=$('#tutorForm').onsubmit=e=>{
   e.preventDefault(); if(!input.value.trim()) return
   const msg=document.createElement('div'); msg.className='mine'; msg.textContent=input.value
   current.chat+=msg.outerHTML+(current===home?'Use the study queue to choose a block.':current.next)
