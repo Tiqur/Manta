@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
+import { cardLinks } from './card-links.ts'
 import {
   EVIDENCE_SQL,
   HISTORY_BACKFILL_SQL,
@@ -129,7 +130,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11
+      version === 11 || version === 12
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -314,7 +315,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         problem = text(b.problem),
         draft = text(b.draft === undefined ? '' : b.draft)
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
-      const kind = b.taskId ? 'check' : b.cardKind
+      const kind = b.cardKind ?? (b.taskId ? 'check' : undefined)
       if (
         kind !== undefined &&
         (b.paused === true ||
@@ -335,6 +336,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             draft,
             ...(b.paused === true ? ['paused'] : []),
             ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
+            ...(b.targetIds !== undefined || b.courseId !== undefined ? [b.courseId, b.targetIds] : []),
           ]),
         )
         .digest('hex')
@@ -351,6 +353,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         if (active && db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id))
           fail(409, 'Return to the main chat first')
       }
+      const links = kind && (b.taskId !== undefined || b.courseId !== undefined || b.targetIds !== undefined)
+        ? cardLinks(db, { type: 'study-card', kind, topic: problem, taskId: b.taskId, courseId: b.courseId, targetIds: b.targetIds }, b.format === 'written' && !!b.taskId)
+        : undefined
       if (b.taskId) {
         const target = db
           .prepare('SELECT g.kind FROM tasks k JOIN targets g ON g.id=k.targetId WHERE k.id=?')
@@ -361,7 +366,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           !problem.trim() ||
           !(
             b.format === 'written' ||
-            (b.format === 'recall' && ['definition', 'theorem'].includes(String(target.kind)))
+            (kind === 'check' && b.format === 'recall' && ['definition', 'theorem'].includes(String(target.kind)))
           )
         )
           fail(400, 'Invalid task')
@@ -393,6 +398,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         db.prepare(
           'INSERT INTO study_cards SELECT ?,?,coalesce(max(ordinal),0),? FROM turns WHERE blockId=?',
         ).run(key, parent, kind, parent)
+      if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds))
       return block(key)
     }),
   )
@@ -559,8 +565,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
         .get(s.blockId)
       // A follow-up recaps finished work; it is never a graded attempt.
-      if (s.intent === 'message' && !automatic)
-        captureWork(db, s.turnId, task ? { targetIds: [task.targetId] } : s.evidence)
+      if (s.intent === 'message' && !automatic) {
+        const links = b.mode === 'practice' && db.prepare('SELECT targetIds FROM card_links WHERE blockId=?').get(s.blockId)
+        const targetIds = links ? JSON.parse(String(links.targetIds)) : task ? [task.targetId] : []
+        const prior = targetIds.length && db.prepare('SELECT id FROM attempts WHERE blockId=? ORDER BY rowid LIMIT 1').get(s.blockId)
+        captureWork(db, s.turnId, prior ? { repairOf: prior.id } : targetIds.length ? { targetIds } : s.evidence)
+      }
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' && !automatic ? '' : b.draft,

@@ -76,6 +76,8 @@ early practice or immediate repetition → log; keep the existing delayed check
 
 ## M11 · Today, collaborative task list & learner profile
 
+**M11e.1 decision:** Validate course, targets and optional Today task both at offer and Start. Save targets on the card; retain `focus` as task ownership. A targeted problem/check has one original attempt, later messages are repairs. Lessons do not auto-grade. Today must match scheduler credit by both attempt and target, never just attempt (see `study-store.ts`, `reviews.ts`, `today.ts`, `assessment.ts`).
+
 **Study cards:** Starting a lesson, problem, or Today Quick Check anchors a card at the current turn ordinal in the main chat. Each card represents a separate flat block. The browser saves the visible draft first and the server checks the parent revision before switching. Pause/Finish returns to the parent chat in one transaction without merging transcripts; paused cards can be resumed, and saved cards can be opened for inspection. Existing unlinked blocks stay accessible in History. See `src/server/study-store.ts`, `src/client/personal.ts` and `src/client/Today.tsx`.
 
 Decision: persist accepted tasks and bind each focused practice block to one task and response format. Derive completion from effective independent correct original work in linked blocks only; manual completion never writes grades. Reuse M9 for intervals. Flush drafts before starting, reject stale active revisions, never switch on rollover. Only ordinary learn turns may receive profile hypotheses; no private task text in cold prompts. See study-store.ts, reviews.ts, chat.ts.

@@ -149,11 +149,20 @@ async function setup(holdVisual?: Promise<void>) {
   }
 }
 
+async function seedProblem(app: Awaited<ReturnType<typeof setup>>['app']) {
+  const response = await app.inject({ method: 'POST', url: '/api/blocks', payload: {
+    id: 'practice', cardKind: 'problem', mode: 'practice', title: 'Practice', problem: 'Prove the lemma',
+    parent: null, parentRevision: null, draft: '',
+  } })
+  expect(response.statusCode).toBe(200)
+}
+
 test('detour records help before feedback and queues work without replacing the draft', async ({
   page,
 }) => {
   const { app, url } = await setup()
   try {
+    await seedProblem(app)
     await page.goto(url)
     const draft = page.getByLabel('Message tutor')
     await draft.fill('unfinished step')
@@ -230,6 +239,7 @@ test('correct a grade and inspect the old verdict after reload', async ({ page }
 test('personal composer: Stop, reload, retry and Hint use durable turns only', async ({ page }) => {
   const { app, prompts, url } = await setup()
   try {
+    await seedProblem(app)
     await page.goto(url)
     const draft = page.getByLabel('Message tutor')
     await draft.fill('question')
@@ -247,7 +257,7 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
     await page.reload()
     await expect(draft).toHaveValue('next message')
     await draft.fill('')
-    await page.getByRole('button', { name: 'Retry' }).click()
+    await page.getByText('Retry', { exact: true }).click()
     await expect(page.getByText('saved answer')).toBeVisible()
     await page.getByTitle('Scratch chat (Ctrl+J)').click()
     await page.getByLabel('Scratch message').fill('private marker')
@@ -261,9 +271,9 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
     await expect(draft).toHaveValue('hidden work')
     await expect(page.getByText('saved answer')).toHaveCount(2)
     expect(prompts).toEqual([
-      ['question'],
-      ['question'],
-      ['question', 'saved answer', 'Give me one small hint.'],
+      ['Prove the lemma', 'question'],
+      ['Prove the lemma', 'question'],
+      ['Prove the lemma', 'question', 'saved answer', 'Give me one small hint.'],
     ])
     const workspace = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(workspace)).not.toContain('private marker')
@@ -575,7 +585,7 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(planner.getByRole('textbox')).toHaveCount(0)
     await expect(planner.getByText('Learner profile')).toHaveCount(0)
     await planner.getByRole('button', { name: 'Quick Check' }).click()
-    await expect(page.getByText(/State Continuity from memory/)).toBeVisible()
+    await expect(page.getByTitle(/State Continuity from memory/)).toBeVisible()
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')

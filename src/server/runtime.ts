@@ -29,7 +29,7 @@ export type TutorToolKit = {
   onArtifact?: (artifact: ToolArtifact) => void
   coursesNote?: string
   historyTools?: AgentTool[]
-  offerStudyCard?: boolean
+  offerStudyCard?: (offer: ToolArtifact) => void
   allowGeneratedUi?: boolean
   onVisualPending?: (pending: boolean) => void
 }
@@ -143,24 +143,31 @@ export async function tutor(
                 name: 'offer_study_card',
                 label: 'Offer study card',
                 description:
-                  'Offer a one-click start for a separate lesson or problem in the study stream.',
+                  'Offer a lesson, written problem or recall check (definition/theorem). Link known targetIds and matching taskId for practice. Never invent IDs; omit unknown links. Lessons cannot complete tasks.',
                 parameters: {
                   type: 'object',
                   properties: {
-                    kind: { type: 'string', enum: ['lesson', 'problem'] },
+                    kind: { type: 'string', enum: ['lesson', 'problem', 'check'] },
+                    courseId: { type: 'string' },
+                    taskId: { type: 'string' },
+                    targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
                     topic: { type: 'string', minLength: 1, maxLength: 4000 },
                   },
                   required: ['kind', 'topic'],
                   additionalProperties: false,
                 },
                 execute: async (_id, input) => {
-                  const args = (input ?? {}) as { kind: 'lesson' | 'problem'; topic: string }
+                  const args = (input ?? {}) as Record<string, unknown>
                   const artifact = {
                     type: 'study-card' as const,
                     kind: args.kind,
                     topic: args.topic,
+                    courseId: args.courseId,
+                    taskId: args.taskId,
+                    targetIds: args.targetIds,
                   }
                   if (!isToolArtifact(artifact)) throw Error('Invalid study card')
+                  toolKit.offerStudyCard!(artifact)
                   toolKit.onArtifact?.(artifact)
                   return {
                     content: [

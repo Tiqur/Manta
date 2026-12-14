@@ -41,6 +41,14 @@ export type PageMark = {
   box: [number, number, number, number]
   text: string
 }
+export type CardOffer = {
+  type: 'study-card'
+  kind: 'lesson' | 'problem' | 'check'
+  topic: string
+  courseId?: string
+  targetIds?: string[]
+  taskId?: string
+}
 export type ToolArtifact =
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
@@ -52,7 +60,7 @@ export type ToolArtifact =
       excerpts: { page: number; text: string }[]
     }
   | { type: 'marks'; pageId: string; marks: PageMark[] }
-  | { type: 'study-card'; kind: 'lesson' | 'problem'; topic: string }
+  | CardOffer
   | { type: 'thinking'; text: string }
   | TurnUsage
 export function isToolArtifact(value: unknown): value is ToolArtifact {
@@ -62,7 +70,11 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const id = (x: unknown) => str(x, 128)
   if (v.type === 'study-card')
     return (
-      (v.kind === 'lesson' || v.kind === 'problem') &&
+      (v.kind === 'lesson' || v.kind === 'problem' || v.kind === 'check') &&
+      (v.courseId === undefined || (!!v.courseId && id(v.courseId))) &&
+      (v.taskId === undefined || (v.kind !== 'lesson' && !!v.taskId && id(v.taskId))) &&
+      (v.targetIds === undefined || (Array.isArray(v.targetIds) && v.targetIds.length <= 32 &&
+        v.targetIds.every(x => !!x && id(x)) && new Set(v.targetIds).size === v.targetIds.length)) &&
       typeof v.topic === 'string' &&
       !!v.topic.trim() &&
       v.topic.length <= 4000

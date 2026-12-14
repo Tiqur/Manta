@@ -72,6 +72,36 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test.each([true, false])('linked problem credits only the exact Today target: %s', async (match) => {
+  let targetId = ''
+  const a = setup(async (_, _chat, _signal, emit, _summary, _visual, kit) => {
+    await kit!.assessment!.execute('grade', { observations: [{
+      targetId, sourceRef: 'turn:one', outcome: 'correct', help: 'independent', reason: 'Valid proof',
+    }] })
+    emit('Checked')
+  })
+  try {
+    const create = async (title: string) => (await a.post('targets', {
+      title, kind: 'proof', action: 'Prove', countsWhen: 'No cues',
+    })).json().id
+    const first = await create('A'), second = await create('B')
+    targetId = match ? first : second
+    await a.post('today', { action: 'add', targetId: first })
+    const task = async () => (await a.app.inject('/api/today')).json().tasks[0]
+    const card = { ...initial, mode: 'practice', cardKind: 'problem', taskId: (await task()).id,
+      parent: null, parentRevision: null, format: 'written', targetIds: [first, second] }
+    for (const targetIds of [[second], [first, 'invented'], [first, first]])
+      expect((await a.post('blocks', { ...card, targetIds })).statusCode).toBe(400)
+    expect((await a.post('blocks', card)).statusCode).toBe(200)
+    await a.post('chat', request)
+    expect((await a.post('chat', request)).json().feedback).toHaveLength(1)
+    expect((await task()).complete).toBe(match)
+    await a.app.inject({ method: 'PATCH', url: '/api/blocks/b', payload: { action: 'edit', revision: 1, draft: request.text } })
+    a.store.begin({ ...request, turnId: 'two', revision: 2 })
+    expect(a.store.db.prepare('SELECT attemptId,revision FROM attempt_work WHERE turnId=?').get('two'))
+      .toEqual({ attemptId: 'one', revision: 1 })
+  } finally { await a.app.close() }
+})
 test.each(['complete', 'stop', 'invalid', 'hint', 'prior reply'])(
   'M8b: scoped assessment %s',
   async (scenario) => {

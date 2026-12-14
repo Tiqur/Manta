@@ -15,6 +15,8 @@ import type { registerStudy } from './study-store.ts'
 import type { tutor, tutorModels } from './runtime.ts'
 import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
+import { cardLinks } from './card-links.ts'
+import { offerContext } from './today.ts'
 
 type Library = ReturnType<typeof registerLibrary>
 
@@ -229,7 +231,7 @@ export function registerChat(
               // Scratch/demo never receive a tool kit.
               historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
               // Offers stay available across a block's life, but never during a cold attempt.
-              offerStudyCard: !!accepted && !coldStart(),
+              offerStudyCard: accepted && !coldStart() ? offer => cardLinks(store.db, offer) : undefined,
               allowGeneratedUi: !!accepted && !coldStart(),
               onVisualPending: (pending) => {
                 if (pending === visualPending) return
@@ -243,7 +245,7 @@ export function registerChat(
                 store.db
                   .prepare("SELECT 1 FROM blocks WHERE id=? AND mode='learn'")
                   .get(accepted.blockId)
-                  ? '\n' + learnerNote(store.db, accepted.blockId)
+                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, Date.now())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
                 if (artifacts.length < 8) {
