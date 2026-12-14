@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { EVIDENCE_SQL, registerEvidence, captureWork, snapshotFiles } from './evidence.ts'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -77,7 +78,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 4 ||
       version === 5 ||
       version === 6 ||
-      version === 7
+      version === 7 ||
+      version === 8
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -100,6 +102,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         db.exec(
           'ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7',
         )
+      if (version < 8) db.exec(EVIDENCE_SQL)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -122,6 +125,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       ALTER TABLE relay_receipts ADD COLUMN turnId TEXT REFERENCES turns(id); PRAGMA user_version=5;
       ALTER TABLE relay_receipts ADD COLUMN bbox TEXT; PRAGMA user_version=6;
       ALTER TABLE blocks ADD COLUMN assistanceUsed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=7;`)
+    db.exec(EVIDENCE_SQL)
     makeFts(db)
   })
   function makeFts(handle: typeof db) {
@@ -138,6 +142,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     .get()
     ?.sql?.toString()
     .includes('fts5')
+  registerEvidence(app, db, clock)
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
@@ -256,6 +261,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     atomic(() => {
       const key = id(req.params.id)
       db.prepare('UPDATE blocks SET assistanceUsed=1 WHERE id=?').run(key)
+      block(key)
+      db.prepare(
+        'INSERT INTO assistance_events SELECT ?,?,coalesce(max(ordinal),0),? FROM turns WHERE blockId=?',
+      ).run(crypto.randomUUID(), key, clock(), key)
       return block(key)
     }),
   )
@@ -360,6 +369,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
       SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
       ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
+      if (s.intent === 'message') captureWork(db, s.turnId, s.evidence)
+      else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' ? '' : b.draft,
         now,
@@ -418,6 +429,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.prepare(
         "UPDATE relay_receipts SET state='submitted',targetBlockId=?,turnId=?,updatedAt=? WHERE room=? AND deliveryId=?",
       ).run(b.id, args.turnId, now, args.room, args.deliveryId)
+      captureWork(db, args.turnId)
       const history = db
         .prepare(
           "SELECT userText,tutorText FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
@@ -507,6 +519,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         claimedFileIds.push(row.fileId)
       }
     }
+    if (claimedFileIds.length) snapshotFiles(db, turnId)
     return { images, fileIds: claimedFileIds }
   }
   return { get, replay, begin, beginRelay, armedImages, lastModelForBlock, finish, db, fts }

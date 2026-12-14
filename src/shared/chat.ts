@@ -146,6 +146,7 @@ export function parseVisuals(value: unknown): VisualSpec[] | undefined {
 }
 export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
 export type Submission = Choice & {
+  evidence?: { targetIds: string[] } | { repairOf: string }
   blockId: string
   turnId: string
   revision: number

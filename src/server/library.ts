@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { exportEvidence, importEvidence } from './evidence.ts'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
@@ -370,6 +371,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     return {
       version: 1,
       exportedAt: Date.now(),
+      evidence: exportEvidence(db),
       courses: db.prepare('SELECT * FROM courses').all(),
       files,
       pages: db.prepare('SELECT * FROM pages ORDER BY fileId,number').all(),
@@ -514,6 +516,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
           ).changes,
         )
       }
+      importEvidence(db, b.evidence)
     })
     return { ok: true, counts }
   })

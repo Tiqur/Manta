@@ -1,0 +1,286 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { FastifyInstance } from 'fastify'
+import { randomUUID } from 'node:crypto'
+import { targetKinds } from '../shared/evidence.ts'
+
+export const EVIDENCE_SQL = `CREATE TABLE IF NOT EXISTS targets (
+  id TEXT PRIMARY KEY,
+  courseId TEXT REFERENCES courses(id),
+  kind TEXT NOT NULL CHECK(kind IN ('definition','theorem','procedure','problem_family','proof','connection')),
+  title TEXT NOT NULL,
+  action TEXT NOT NULL,
+  countsWhen TEXT NOT NULL,
+  sourceFileId TEXT REFERENCES files(id) ON DELETE SET NULL,
+  sourcePage INTEGER,
+  createdAt INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS targets_course ON targets(courseId, kind);
+
+CREATE TABLE IF NOT EXISTS attempts (
+  id TEXT PRIMARY KEY,
+  blockId TEXT NOT NULL REFERENCES blocks(id),
+  promptAsShown TEXT NOT NULL,
+  intended TEXT NOT NULL CHECK(json_type(intended)='array'),       -- JSON array of target IDs
+  submittedAt INTEGER NOT NULL,
+  mode TEXT NOT NULL,
+  assessmentStatus TEXT NOT NULL DEFAULT 'pending'
+    CHECK(assessmentStatus IN ('pending','assessed','disputed'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS attempts_block ON attempts(blockId, submittedAt);
+
+CREATE TABLE IF NOT EXISTS assessments (
+  id TEXT PRIMARY KEY,
+  attemptId TEXT NOT NULL REFERENCES attempts(id),
+  turnId TEXT REFERENCES turns(id),
+  source TEXT NOT NULL CHECK(source IN ('tutor','user_override')),
+  effective INTEGER NOT NULL CHECK(effective IN (0, 1)),
+  supersedesId TEXT REFERENCES assessments(id),
+  note TEXT,
+  createdAt INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX assessment_owner ON assessments(id,attemptId);
+CREATE UNIQUE INDEX IF NOT EXISTS one_effective_assessment
+  ON assessments(attemptId) WHERE effective = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS assessment_turn_idempotent
+  ON assessments(attemptId, turnId) WHERE turnId IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS observations (
+  id TEXT PRIMARY KEY,
+  attemptId TEXT NOT NULL REFERENCES attempts(id),
+  assessmentId TEXT NOT NULL REFERENCES assessments(id),
+  targetId TEXT NOT NULL REFERENCES targets(id),
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  sourceRef TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('correct','partial','missed','unclear')),
+  help TEXT NOT NULL CHECK(help IN ('independent','assisted','unknown')),
+  failureMode TEXT CHECK(failureMode IS NULL OR failureMode IN (
+    'recall','recognition','execution','proof_gap','variation','pacing'
+  )),
+  reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500),
+  createdAt INTEGER NOT NULL,
+  FOREIGN KEY(assessmentId,attemptId) REFERENCES assessments(id,attemptId),
+  FOREIGN KEY(attemptId,revision) REFERENCES attempt_work(attemptId,revision),
+  UNIQUE(assessmentId,targetId,revision)
+) STRICT;
+CREATE INDEX IF NOT EXISTS obs_attempt ON observations(attemptId, assessmentId);
+CREATE INDEX IF NOT EXISTS obs_target ON observations(targetId, createdAt);
+
+CREATE TABLE attempt_work(
+ turnId TEXT PRIMARY KEY REFERENCES turns(id),attemptId TEXT NOT NULL REFERENCES attempts(id),
+ revision INTEGER NOT NULL CHECK(revision>=0),files TEXT NOT NULL DEFAULT '[]' CHECK(json_type(files)='array'),
+ UNIQUE(attemptId,revision)) STRICT;
+CREATE TABLE assistance_events(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),
+ afterOrdinal INTEGER NOT NULL,createdAt INTEGER NOT NULL) STRICT;
+CREATE INDEX help_block ON assistance_events(blockId,afterOrdinal);
+PRAGMA user_version=8;`
+
+const tables = [
+  'targets',
+  'assistance_events',
+  'attempts',
+  'attempt_work',
+  'assessments',
+  'observations',
+] as const
+export function exportEvidence(db: DatabaseSync) {
+  return Object.fromEntries(
+    tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]),
+  )
+}
+// Called inside the archive transaction, after restoring the owning turns.
+export function importEvidence(db: DatabaseSync, value: unknown) {
+  if (value === undefined) return // legacy v1 archive
+  const data = object(value)
+  try {
+    for (const table of tables) {
+      const rows = data[table]
+      if (!Array.isArray(rows)) invalid('Incomplete evidence archive')
+      const columns = db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((c) => String(c.name))
+      const pk = columns[0]
+      const lookup = db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`)
+      const insert = db.prepare(`INSERT INTO ${table} VALUES(${columns.map(() => '?').join(',')})`)
+      for (const item of rows) {
+        const row = object(item),
+          key = field(row[pk], 128),
+          existing = lookup.get(key)
+        if (existing) {
+          if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
+          continue
+        }
+        insert.run(
+          ...columns.map((c) => {
+            const v = row[c]
+            if (v === null || typeof v === 'string' || typeof v === 'number') return v
+            return invalid('Invalid archive field')
+          }),
+        )
+      }
+    }
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM attempts a LEFT JOIN attempt_work w ON w.attemptId=a.id AND w.revision=0 WHERE w.turnId IS NULL OR w.turnId!=a.id LIMIT 1`,
+        )
+        .get() ||
+      db
+        .prepare(
+          `SELECT 1 FROM attempt_work w JOIN attempts a ON a.id=w.attemptId JOIN turns t ON t.id=w.turnId WHERE t.blockId!=a.blockId OR t.intent!='message' LIMIT 1`,
+        )
+        .get()
+    )
+      invalid('Invalid attempt ownership')
+  } catch {
+    invalid('Invalid or conflicting evidence archive')
+  }
+}
+
+function invalid(message: string): never {
+  throw Object.assign(new Error(message), { statusCode: 400 })
+}
+function field(v: unknown, max = 500) {
+  if (typeof v !== 'string' || !v.trim() || v.length > max || !v.isWellFormed() || v.includes('\0'))
+    invalid('Invalid field')
+  return v.trim()
+}
+function object(v: unknown) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) invalid('Expected object')
+  return v as Record<string, unknown>
+}
+
+// Inside the same transaction as the pending user turn. Only persisted turns can be sources.
+export function captureWork(db: DatabaseSync, turnId: string, input?: unknown) {
+  const t = db
+    .prepare(
+      `SELECT blockId,problem,mode,createdAt FROM turns JOIN blocks ON blocks.id=turns.blockId WHERE turns.id=?`,
+    )
+    .get(turnId)!
+  if (input === undefined && t.mode !== 'practice') return
+  const spec = input === undefined ? { targetIds: [] } : object(input)
+  if (Object.keys(spec).length !== 1) invalid('Expected targetIds or repairOf')
+  let attemptId = turnId,
+    revision = 0
+  if ('repairOf' in spec) {
+    attemptId = field(spec.repairOf, 128)
+    const prior = db
+      .prepare(
+        `SELECT max(revision) AS last FROM attempt_work JOIN attempts ON attempts.id=attemptId WHERE attemptId=? AND blockId=?`,
+      )
+      .get(attemptId, t.blockId)
+    if (typeof prior?.last !== 'number') invalid('Unknown attempt in this block')
+    revision = prior.last + 1
+    db.prepare("UPDATE attempts SET assessmentStatus='pending' WHERE id=?").run(attemptId)
+  } else {
+    const ids = spec.targetIds
+    if (!Array.isArray(ids) || ids.length > 32 || new Set(ids).size !== ids.length)
+      invalid('Invalid targets')
+    const exists = db.prepare('SELECT 1 FROM targets WHERE id=?')
+    for (const id of ids) if (typeof id !== 'string' || !exists.get(id)) invalid('Unknown target')
+    db.prepare(
+      `INSERT INTO attempts(id,blockId,promptAsShown,intended,submittedAt,mode) VALUES(?,?,?,?,?,?)`,
+    ).run(turnId, t.blockId, t.problem, JSON.stringify(ids), t.createdAt, t.mode)
+  }
+  db.prepare('INSERT INTO attempt_work(turnId,attemptId,revision) VALUES(?,?,?)').run(
+    turnId,
+    attemptId,
+    revision,
+  )
+  snapshotFiles(db, turnId)
+}
+export function snapshotFiles(db: DatabaseSync, turnId: string) {
+  db.prepare(
+    `UPDATE attempt_work SET files=(SELECT json_group_array(fileId) FROM relay_receipts WHERE turnId=? AND fileId IS NOT NULL) WHERE turnId=?`,
+  ).run(turnId, turnId)
+}
+
+export function registerEvidence(app: FastifyInstance, db: DatabaseSync, clock: () => number) {
+  app.post('/api/targets', async (req) => {
+    const b = object(req.body),
+      kind = field(b.kind),
+      id = randomUUID()
+    if (!targetKinds.some((k) => k === kind)) invalid('Invalid target kind')
+    let course = b.courseId === undefined ? null : field(b.courseId, 128)
+    const file = b.sourceFileId === undefined ? null : field(b.sourceFileId, 128)
+    if (file) {
+      const source = db.prepare('SELECT courseId FROM files WHERE id=?').get(file)
+      if (!source || (course && source.courseId !== course)) invalid('Invalid course source')
+      course = String(source.courseId)
+    }
+    if (course && !db.prepare('SELECT 1 FROM courses WHERE id=?').get(course))
+      invalid('Unknown course')
+    const page = b.sourcePage
+    if (
+      page !== undefined &&
+      (!file ||
+        typeof page !== 'number' ||
+        !Number.isSafeInteger(page) ||
+        page < 1 ||
+        !db.prepare('SELECT 1 FROM pages WHERE fileId=? AND number=?').get(file, page))
+    )
+      invalid('Invalid source page')
+    db.prepare('INSERT INTO targets VALUES(?,?,?,?,?,?,?,?,?)').run(
+      id,
+      course,
+      kind,
+      field(b.title, 200),
+      field(b.action),
+      field(b.countsWhen),
+      file,
+      page ?? null,
+      clock(),
+    )
+    return db.prepare('SELECT * FROM targets WHERE id=?').get(id)
+  })
+  app.get('/api/targets', async (req) => {
+    const q = object(req.query),
+      course = q.courseId === undefined ? null : field(q.courseId, 128),
+      kind = q.kind === undefined ? null : field(q.kind)
+    return db
+      .prepare(
+        'SELECT * FROM targets WHERE (? IS NULL OR courseId=?) AND (? IS NULL OR kind=?) ORDER BY createdAt,rowid',
+      )
+      .all(course, course, kind, kind)
+  })
+  app.get<{ Params: { id: string } }>('/api/blocks/:id/attempts', async (req, res) => {
+    const key = req.params.id
+    if (!db.prepare('SELECT 1 FROM blocks WHERE id=?').get(key)) return res.code(404).send()
+    const work = db.prepare(
+      'SELECT w.*,t.ordinal,t.status FROM attempt_work w JOIN turns t ON t.id=w.turnId WHERE attemptId=? ORDER BY revision',
+    )
+    const help = db.prepare(
+      `SELECT 'turn:'||id ref,ordinal position FROM turns WHERE blockId=? AND intent='hint' AND ordinal<? UNION ALL SELECT 'scratch:'||id,afterOrdinal FROM assistance_events WHERE blockId=? AND afterOrdinal<? ORDER BY position`,
+    )
+    const assessments = db.prepare(
+      'SELECT * FROM assessments WHERE attemptId=? ORDER BY createdAt,rowid',
+    )
+    const observations = db.prepare('SELECT * FROM observations WHERE assessmentId=?')
+    return db
+      .prepare('SELECT * FROM attempts WHERE blockId=? ORDER BY submittedAt,rowid')
+      .all(key)
+      .map((a) => {
+        const steps = work
+          .all(a.id)
+          .map((w) => ({
+            ...w,
+            refs: [
+              `turn:${w.turnId}`,
+              ...JSON.parse(String(w.files)).map((f: string) => `file:${f}`),
+            ],
+            helpRefs: help.all(key, w.ordinal, key, w.ordinal).map((h) => h.ref),
+          }))
+        return {
+          ...a,
+          intended: JSON.parse(String(a.intended)),
+          originalRefs: steps[0].refs,
+          helpRefs: steps[0].helpRefs,
+          revisions: steps.map((s) => s.refs),
+          steps,
+          assessments: assessments
+            .all(a.id)
+            .map((r) => ({ ...r, effective: !!r.effective, observations: observations.all(r.id) })),
+        }
+      })
+  })
+}

@@ -1,0 +1,75 @@
+export const targetKinds = [
+  'definition',
+  'theorem',
+  'procedure',
+  'problem_family',
+  'proof',
+  'connection',
+] as const
+export type TargetKind = (typeof targetKinds)[number]
+
+export const outcomes = ['correct', 'partial', 'missed', 'unclear'] as const
+export type Outcome = (typeof outcomes)[number]
+
+export const helpLevels = ['independent', 'assisted', 'unknown'] as const
+export type HelpLevel = (typeof helpLevels)[number]
+
+export const failureModes = [
+  'recall',
+  'recognition',
+  'execution',
+  'proof_gap',
+  'variation',
+  'pacing',
+] as const
+export type FailureMode = (typeof failureModes)[number]
+
+export type Target = {
+  id: string
+  courseId?: string
+  kind: TargetKind
+  title: string
+  action: string
+  countsWhen: string
+  sourceFileId?: string
+  sourcePage?: number
+  createdAt: number
+}
+
+export type Attempt = {
+  id: string
+  blockId: string
+  promptAsShown: string
+  intended: string[] // target IDs
+  submittedAt: number
+  originalRefs: string[] // e.g. turn:<id>, receipt:<room>:<deliveryId>, file:<id>
+  helpRefs: string[] // hint turn IDs or assistance markers
+  revisions: string[][] // revision 0 = originalRefs; revision k >= 1 = repair refs
+  mode: string
+  assessmentStatus: 'pending' | 'assessed' | 'disputed'
+}
+
+export type Observation = {
+  id: string
+  attemptId: string
+  assessmentId: string // groups observations from one assessment pass
+  targetId: string
+  revision: number // 0 = first performance; >= 1 = repair
+  sourceRef: string // validated against attempt's stored refs
+  outcome: Outcome
+  help: HelpLevel
+  failureMode?: FailureMode
+  reason: string
+  createdAt: number
+}
+
+export type Assessment = {
+  id: string
+  attemptId: string
+  turnId?: string // tutor turn that emitted it, if model-generated
+  source: 'tutor' | 'user_override'
+  effective: boolean // exactly one effective assessment per attempt
+  supersedesId?: string
+  note?: string
+  createdAt: number
+}
