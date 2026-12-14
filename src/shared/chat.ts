@@ -60,6 +60,7 @@ export type CardOffer = {
   type: 'study-card'
   kind: 'lesson' | 'problem' | 'check'
   topic: string
+  brief?: string
   courseId?: string
   targetIds?: string[]
   taskId?: string
@@ -210,7 +211,9 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
       targetsOk(v.targetIds) &&
       typeof v.topic === 'string' &&
       !!v.topic.trim() &&
-      v.topic.length <= 4000
+      v.topic.length <= 4000 &&
+      (v.brief === undefined ||
+        (typeof v.brief === 'string' && !!v.brief.trim() && v.brief.length <= 4000))
     if (!base) return false
     if (v.parts === undefined) return true
     if (v.kind !== 'problem' || v.taskId !== undefined || v.targetIds !== undefined) return false

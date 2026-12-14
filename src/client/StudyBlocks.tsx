@@ -13,6 +13,7 @@ export function BlockHeader({
   title,
   prompt,
   promptTitle,
+  brief,
   meta,
   status,
   timer,
@@ -24,6 +25,7 @@ export function BlockHeader({
   title?: string
   prompt?: ReactNode
   promptTitle?: string
+  brief?: string
   meta?: string
   status?: string
   timer?: string
@@ -46,6 +48,12 @@ export function BlockHeader({
         </div>
       )}
       {prompt && <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem" title={promptTitle}>{prompt}</div>}
+      {brief && (
+        <details className="studyBriefDropdown">
+          <summary>Brief · objective &amp; stopping check</summary>
+          <Prose text={brief} />
+        </details>
+      )}
     </div>
   )
 }

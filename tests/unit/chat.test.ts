@@ -523,6 +523,18 @@ test('context budget keeps the problem and newest pairs for a small model', asyn
   }
 })
 
+test('study-card offers accept a bounded brief without changing topic rules', () => {
+  const offer = {
+    type: 'study-card' as const,
+    kind: 'lesson' as const,
+    topic: 'Identify algebraic elements over Q',
+    brief: 'Objective: distinguish algebraic elements.\nStopping check: give a polynomial with √2+√3 as a root.',
+  }
+  expect(isToolArtifact(offer)).toBe(true)
+  expect(isToolArtifact({ ...offer, brief: '   ' })).toBe(false)
+  expect(isToolArtifact({ ...offer, brief: 'x'.repeat(4001) })).toBe(false)
+})
+
 test('marks artifacts are bounded to valid fractions and kinds', () => {
   const good = {
     type: 'marks',

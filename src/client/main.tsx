@@ -243,6 +243,15 @@ function TaskChangeCard({ change, refresh }: {
   </article>
 }
 
+function StudyCardBrief({ text }: { text: string }) {
+  return (
+    <details className="studyBriefDropdown studyCardBrief">
+      <summary>Brief · objective &amp; stopping check</summary>
+      <Prose text={text} />
+    </details>
+  )
+}
+
 function ArtifactView({
   artifact,
   onOpen,
@@ -308,6 +317,7 @@ function ArtifactView({
         <div>
           <small>{artifact.kind === 'lesson' ? 'Lesson' : artifact.kind === 'check' ? 'Quick Check' : 'Problem'}</small>
           <Prose text={artifact.topic} className="studyCardTitle" />
+          {artifact.brief && <StudyCardBrief text={artifact.brief} />}
         </div>
         <button
           className="primary"
@@ -1950,6 +1960,7 @@ function App() {
                             title={personal.active?.title}
                             prompt={personal.active?.problem ? <Prose text={personal.currentStep?.text ?? personal.active.problem} /> : undefined}
                             promptTitle={personal.currentStep?.text ?? personal.active?.problem}
+                            brief={personal.active?.cardBrief ?? undefined}
                             meta={
                               personal.activeAssignment
                                 ? `Practice set: ${personal.activeAssignment.title} · Part ${

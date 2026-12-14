@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS card_links(blockId TEXT PRIMARY KEY REFERENCES study_
 CREATE TABLE IF NOT EXISTS assignments(id TEXT PRIMARY KEY, parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, title TEXT NOT NULL, courseId TEXT REFERENCES courses(id), hash TEXT NOT NULL, createdAt INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS assignment_parts(assignmentId TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE, blockId TEXT NOT NULL UNIQUE REFERENCES blocks(id), ordinal INTEGER NOT NULL, PRIMARY KEY(assignmentId, ordinal)) STRICT;
 CREATE INDEX IF NOT EXISTS assignment_parts_block ON assignment_parts(blockId);
-PRAGMA user_version=14;`
+PRAGMA user_version=15;`
 
 export function learnerNote(db: DatabaseSync, blockId: string) {
   const notes = db

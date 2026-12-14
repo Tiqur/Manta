@@ -28,6 +28,7 @@ export type Summary = {
 export type Active = Summary & {
   draft: string
   problem: string
+  cardBrief?: string | null
   activeSince: number | null
   assistanceUsed?: number
 }
@@ -334,7 +335,7 @@ export function usePersonal(
       await load().catch(() => {})
     }
   }
-  async function startCard({ kind, topic, courseId, targetIds, taskId, parts }: import('../shared/chat').CardOffer) {
+  async function startCard({ kind, topic, brief, courseId, targetIds, taskId, parts }: import('../shared/chat').CardOffer) {
     if (!(await flush()) || conflictRef.current) return false
     const active = activeRef.current
     try {
@@ -358,6 +359,7 @@ export function usePersonal(
           id: crypto.randomUUID(),
           title: topic.slice(0, 200),
           problem: topic,
+          ...(brief ? { cardBrief: brief } : {}),
           mode: kind === 'lesson' ? 'learn' : 'practice',
           cardKind: kind,
           courseId, targetIds, taskId,

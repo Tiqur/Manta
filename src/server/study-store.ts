@@ -132,7 +132,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11 || version === 12 || version === 13 || version === 14
+      version === 11 || version === 12 || version === 13 || version === 14 || version === 15
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -158,6 +158,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (version < 8) db.exec(EVIDENCE_SQL)
       if (version < 9) db.exec(REVIEW_SQL)
       if (version < 10) makeHistoryFts(db)
+      if (
+        version < 15 &&
+        !db.prepare("SELECT 1 FROM pragma_table_info('blocks') WHERE name='cardBrief'").get()
+      )
+        db.exec('ALTER TABLE blocks ADD COLUMN cardBrief TEXT')
       db.exec(TODAY_SQL)
       if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='dismissed'").get())
         db.exec('ALTER TABLE tasks ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0')
@@ -165,7 +170,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
     db.exec(`CREATE TABLE blocks(
-      id TEXT PRIMARY KEY,title TEXT NOT NULL,mode TEXT NOT NULL,problem TEXT NOT NULL,
+      id TEXT PRIMARY KEY,title TEXT NOT NULL,mode TEXT NOT NULL,problem TEXT NOT NULL,cardBrief TEXT,
       status TEXT NOT NULL CHECK(status IN ('active','paused','finished')),draft TEXT NOT NULL,
       elapsedMs INTEGER NOT NULL DEFAULT 0,activeSince INTEGER,revision INTEGER NOT NULL DEFAULT 0,
       updatedAt INTEGER NOT NULL,creationHash TEXT NOT NULL) STRICT;
@@ -225,7 +230,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   registerEvidence(app, db, clock, atomic)
   registerToday(app, db, clock)
   const lookup = db.prepare(
-    'SELECT id,title,mode,problem,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
+    'SELECT id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )
   const turns = db.prepare('SELECT * FROM turns WHERE blockId=? ORDER BY ordinal')
   const feedbackFor = db.prepare(
@@ -343,6 +348,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         title = text(b.title, 200),
         mode = text(b.mode, 20),
         problem = text(b.problem),
+        cardBrief = b.cardBrief === undefined ? null : text(b.cardBrief, 4000),
         draft = text(b.draft === undefined ? '' : b.draft)
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
       if (b.parts !== undefined) fail(400, 'Use the assignment endpoint for multi-part sets')
@@ -364,6 +370,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             title,
             mode,
             problem,
+            cardBrief,
             draft,
             ...(b.paused === true ? ['paused'] : []),
             ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
@@ -412,12 +419,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       }
       if (b.paused !== true) pauseActive()
       db.prepare(
-        'INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?)',
+        'INSERT INTO blocks(id,title,mode,problem,cardBrief,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?,?)',
       ).run(
         key,
         title,
         mode,
         problem,
+        cardBrief && cardBrief.trim() ? cardBrief : null,
         draft,
         b.paused === true ? 'paused' : 'active',
         clock(),
@@ -765,7 +773,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return {
         history,
         topic: String(b.title),
-        problem: String(b.problem),
+        problem:
+          typeof b.cardBrief === 'string' && b.cardBrief.trim()
+            ? `${b.problem}\n\nStudy brief (objective, scope and stopping check; hidden from the learner unless opened):\n${b.cardBrief}`
+            : String(b.problem),
         finishedStudy: s.followupCard ? {
           event: 'learner_clicked_finish',
           card: db.prepare(`
@@ -813,13 +824,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .get(args.room, args.deliveryId) as { state: string; turnId: string | null } | undefined
       if (!receipt || receipt.state !== 'staged' || receipt.turnId) return null
       const b = db
-        .prepare('SELECT id,title,mode,problem,status,revision FROM blocks WHERE id=?')
+        .prepare('SELECT id,title,mode,problem,cardBrief,status,revision FROM blocks WHERE id=?')
         .get(id(args.blockId)) as
         | {
             id: string
             title: string
             mode: string
             problem: string
+            cardBrief: string | null
             status: string
             revision: number
           }
@@ -847,7 +859,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return {
         history,
         topic: String(b.title),
-        problem: String(b.problem),
+        problem: b.cardBrief?.trim()
+          ? `${b.problem}\n\nStudy brief (objective, scope and stopping check; hidden from the learner unless opened):\n${b.cardBrief}`
+          : String(b.problem),
         revision: Number(b.revision) + 1,
       }
     })

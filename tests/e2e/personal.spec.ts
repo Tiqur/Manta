@@ -148,6 +148,18 @@ async function setup(holdVisual?: Promise<void>) {
         emit('Confirm the task change.')
         return
       }
+      if (last === 'start briefed lesson') {
+        if (!toolKit?.offerStudyCard) throw Error('Study card offer not enabled')
+        toolKit.onArtifact?.({
+          type: 'study-card',
+          kind: 'lesson',
+          topic: 'Algebraic elements over Q',
+          brief:
+            'Objective: distinguish algebraic elements from non-algebraic ones.\n\nStopping check: give a nonzero polynomial in Q[x] with √2+√3 as a root, or explain the obstruction.',
+        })
+        emit('Open the card to start.')
+        return
+      }
       const offer = /^start (lesson|problem):\s*(.+)$/.exec(last.trim())
       if (offer && toolKit?.offerStudyCard) {
         toolKit.onArtifact?.({
@@ -820,6 +832,43 @@ test('study block titles render math in the header and queue, and orchestrator o
     await expect(queue.locator('.queueTitle .katex').first()).toBeVisible()
     await expect(queue).not.toContainText('$Av')
     await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('study card brief stays in a collapsed dropdown and reaches the tutor', async ({
+  page,
+}) => {
+  const { app, url, prompts } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('start briefed lesson')
+    await composer.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested lesson: Algebraic elements over Q' })
+    await expect(offer).toBeVisible()
+    const offerBrief = offer.locator('.studyBriefDropdown')
+    await expect(offerBrief).toBeVisible()
+    await expect(offerBrief).not.toHaveAttribute('open', '')
+    await expect(offer.getByText(/Stopping check:/)).toBeHidden()
+    await offerBrief.locator('summary').click()
+    await expect(offerBrief).toHaveAttribute('open', '')
+    await expect(offer.getByText(/Stopping check:/)).toBeVisible()
+    await offer.getByRole('button', { name: 'Start lesson', exact: true }).click()
+    const active = page.locator('.activeStudyCard')
+    await expect(active).toContainText('Algebraic elements over Q')
+    const headerBrief = active.locator('.studyRole .studyBriefDropdown')
+    await expect(headerBrief).toBeVisible()
+    await expect(headerBrief).not.toHaveAttribute('open', '')
+    await expect(active.getByText(/Stopping check:/)).toBeHidden()
+    await expect(active.locator('.stickyStudyTask')).toContainText('Algebraic elements over Q')
+    await expect(active.locator('.pinnedStudyPrompt')).toContainText('Algebraic elements over Q')
+    expect(prompts.at(-1)?.join('\n')).toContain('Study brief')
+    expect(prompts.at(-1)?.join('\n')).toContain('Stopping check')
+    await headerBrief.locator('summary').click()
+    await expect(active.getByText(/Stopping check:/)).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

@@ -2207,6 +2207,35 @@ input[type='checkbox']:disabled {
   letter-spacing: normal;
   overflow-wrap: anywhere;
 }
+.studyBriefDropdown {
+  margin-top: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.studyBriefDropdown > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font: 500 11px/1.5 var(--chrome);
+  letter-spacing: 0.02em;
+}
+.studyBriefDropdown[open] > summary {
+  color: var(--sub);
+}
+.studyBriefDropdown .prose {
+  margin: 6px 0 0;
+  padding-right: 4px;
+  font: 13px/1.55 var(--reading);
+  color: var(--sub);
+  max-height: min(26dvh, 190px);
+  overflow: auto;
+}
+.studyBriefDropdown .prose > :first-child { margin-top: 0; }
+.studyBriefDropdown .prose > :last-child { margin-bottom: 0; }
+.studyCardBrief {
+  margin-top: 7px;
+  width: 100%;
+  flex-basis: 100%;
+}
 .pinnedStudyPrompt .prose > :first-child { margin-top: 0; }
 .pinnedStudyPrompt .prose > :last-child { margin-bottom: 0; }
 .stickyStudyTask {

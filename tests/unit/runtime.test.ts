@@ -226,6 +226,7 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
   expect(seen[0].text).toContain('Call propose_profile_update')
   expect(seen[0].text).toContain('you ONLY plan, delegate and debrief; you are NEVER the tutor')
   expect(seen[0].text).toContain('call offer_study_card')
+  expect(seen[0].text).toContain('NEVER put definitions')
   expect(seen[0].text).toContain('already in your context')
   expect(seen[0].tools).toEqual(expect.arrayContaining(['offer_task', 'propose_profile_update']))
   expect(artifacts).toEqual([])
