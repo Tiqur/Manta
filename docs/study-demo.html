@@ -20,7 +20,18 @@ main{max-width:700px;margin:auto;height:calc(100dvh - 60px);display:flex;flex-di
 #chat{flex:1;overflow:auto;padding:22px 0;scrollbar-width:thin}
 .mine{width:fit-content;max-width:85%;margin:16px 0 28px auto;background:#203446;border-radius:18px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
 .card{border:1px solid #414141;border-radius:14px;padding:18px;margin:22px 0}
-.card button{margin-top:12px}
+#history{flex:1;min-height:0;overflow:auto;padding:16px 0;scrollbar-width:thin}
+#history > :last-child{margin-bottom:0}
+.card{margin:12px 0;flex:none;display:flex;flex-direction:column;min-height:0;padding:14px;transition:height .26s ease,border-color .2s;height:96px}
+.card.active{height:min(62dvh,calc(100% - 94px));border-color:#47627a}
+.card>.row{flex:none;min-height:66px;gap:6px}
+#workspace{min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden;opacity:0;transition:opacity .15s}
+.active #workspace{opacity:1;transition-delay:.08s}
+#chat{min-height:0;padding:12px 0 0}
+#actions{gap:5px}
+#actions button{padding:6px 8px}
+#history{overflow-anchor:none}
+@media(prefers-reduced-motion:reduce){.card,#workspace{transition:none}}
 form{padding:11px;background:#1c1c1c;border:1px solid #444;border-radius:16px}
 input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;border:none;background:none;outline:none;padding-left:6px}
 form:focus-within{border-color:#829cb4}
@@ -30,7 +41,7 @@ input:checked+span{text-decoration:line-through;color:#999}
 hr{border:0;border-top:1px solid #383838;margin:24px 0}
 aside button{background:none;width:100%;text-align:left;padding:10px;border-color:transparent;font:inherit}
 aside small{font-size:12px}
-#problem{padding:18px 0;border-bottom:1px solid #383838}
+#problem{padding:8px 0 12px;border-block:1px solid #383838;max-height:45%;overflow:auto;flex:none}
 #equation{text-align:center;font:25px Georgia,serif;margin:16px auto 6px}
 .frac{display:inline-grid;vertical-align:middle;margin-left:8px}
 .frac span:first-child{border-bottom:1px solid;padding:0 8px 4px}
@@ -39,14 +50,23 @@ aside small{font-size:12px}
 @media(max-width:540px){body{font-size:15px}header{gap:6px}button{padding:7px 9px}header small{display:none}#equation{font-size:21px}}
 </style>
 <header>
-  <strong id="brand">Manta</strong><button id="back" hidden>← Orchestrator</button>
+  <strong>Manta</strong>
   <small>Interactive demo</small><div class="right"></div>
   <button id="toggle">Today &amp; queue</button>
-  <div class="row" id="actions" hidden><button id="pause">Pause</button><button class="blue" id="finish">Finish ✓</button></div>
 </header>
 <main>
-  <section id="problem" hidden><small id="goal"></small><strong id="question"></strong><div id="equation"></div></section>
-  <div id="chat"></div>
+  <div id="history"></div>
+  <section class="card">
+    <div class="row">
+      <div><small>CALCULUS I / LIMITS</small><strong id="goal"></strong></div>
+      <button class="blue right" id="start"></button>
+      <div class="row right" id="actions" hidden><button id="pause">Pause</button><button class="blue" id="finish">Finish ✓</button></div>
+    </div>
+    <div id="workspace">
+      <section id="problem"><strong id="question"></strong><div id="equation"></div></section>
+      <div id="chat"></div>
+    </div>
+  </section>
   <small id="role"></small>
   <form><input type="text" aria-label="Message" autocomplete="off"><button class="blue" aria-label="Send">↑</button></form>
 </main>
@@ -72,38 +92,55 @@ let current = home
 const input = $('form input'), chat = $('#chat')
 function render(){
   const planning = current === home
-  $('#brand').hidden = $('aside').hidden = $('#toggle').hidden = !planning
-  $('#back').hidden = $('#actions').hidden = $('#problem').hidden = planning
+  const historyPane = $('#history')
+  const pending = blocks.filter(b=>!b.done)
+  const selected = planning ? pending[0] : current
+  $('.card').hidden = !selected
+  $('.card').classList.toggle('active',!planning)
+  $('#workspace').inert = planning
+  $('#actions').hidden = planning
+  $('#start').hidden = !planning
+  $('#goal').textContent = selected?.title || ''
   $('aside').classList.remove('open')
   $('#role').textContent = planning ? 'Orchestrator' : 'Tutor · '+current.title
   input.placeholder = planning ? 'Message Orchestrator…' : 'Answer or ask a question…'
   input.value = current.draft || ''
-  chat.innerHTML = '<small>'+(planning?'ORCHESTRATOR':'TUTOR')+'</small>'+current.chat
+  $('#queue').replaceChildren()
+  for(const b of pending){
+    const btn = document.createElement('button')
+    btn.innerHTML = `<small>${b===current?'● Open':b.started?'In progress':b===pending[0]?'Up next':'Queued'} · ${b.time}</small>${b.title} →`
+    if(b===selected) btn.className='blue'
+    btn.onclick = ()=>openBlock(b)
+    $('#queue').append(btn)
+  }
   if(planning){
-    const pending = blocks.filter(b=>!b.done)
-    $('#queue').replaceChildren()
-    for(const b of pending){
-      const btn = document.createElement('button')
-      btn.innerHTML = `<small>${b.started?'● In progress':b===pending[0]?'Up next':'Queued'} · ${b.time}</small>${b.title} →`
-      if(b===pending[0]) btn.className='blue'
-      btn.onclick = ()=>openBlock(b)
-      $('#queue').append(btn)
-    }
+    historyPane.innerHTML = '<small>ORCHESTRATOR</small>'+home.chat
+    historyPane.scrollTop = home.scroll ?? historyPane.scrollHeight
     $('#count').textContent = `Completed today (${1+blocks.length-pending.length})`
     $('#done').innerHTML = ['Limit laws',...blocks.filter(b=>b.done).map(b=>b.title)].map(t=>`<p>✓ ${t}</p>`).join('')
     const b = pending[0]
     if(b){
-      chat.insertAdjacentHTML('beforeend',`<div class="card"><small>CALCULUS I / LIMITS · ${b.time}</small><strong>${b.title}</strong><br><button class="blue">${b.started?'Resume':'Start'} block →</button></div>`)
-      $('.card button').onclick = ()=>openBlock(b)
+      $('#start').textContent = b.started?'Resume ↑':'Start ↑'
+      $('#start').onclick = ()=>openBlock(b)
     }
   }else{
-    $('#goal').textContent = 'CALCULUS I / '+current.title
+    chat.innerHTML = current.chat
     $('#question').textContent = current.question
     $('#equation').innerHTML = current.math
+    chat.scrollTop = current.scroll ?? chat.scrollHeight
   }
-  chat.scrollTop = current.scroll ?? chat.scrollHeight
 }
-function openBlock(b){home.draft=input.value; home.scroll=chat.scrollTop; current=b; b.started=true; render()}
+new ResizeObserver(()=>{
+  if(current!==home){
+    $('#history').scrollTop=$('#history').scrollHeight
+    chat.scrollTop=current.scroll ?? chat.scrollHeight
+  }else $('#history').scrollTop=home.scroll ?? $('#history').scrollHeight
+}).observe($('#history'))
+function openBlock(b){
+  current.draft=input.value
+  current.scroll=(current===home?$('#history'):chat).scrollTop
+  current=b; b.started=true; render()
+}
 function leave(finish){
   current.draft=input.value; current.scroll=chat.scrollTop
   if(finish){
@@ -114,7 +151,7 @@ function leave(finish){
   current=home;render()
 }
 $('#toggle').onclick=()=>$('aside').classList.toggle('open')
-$('#back').onclick=$('#pause').onclick=()=>leave(false)
+$('#pause').onclick=()=>leave(false)
 $('#finish').onclick=()=>leave(true)
 $('form').onsubmit=e=>{
   e.preventDefault(); if(!input.value.trim()) return
