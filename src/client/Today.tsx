@@ -126,14 +126,16 @@ export function Today({
               )}
               <div className="taskBody">
               <span className={task.complete ? 'doneTask' : undefined}>{task.title}</span>
-              {task.deadline && <small>{task.deadline}</small>}
               {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind) && (
                 <button disabled={busy} onClick={() => void quickCheck(task)}>
                   Quick Check
                 </button>
               )}
               </div>
-              <button className="removeTask" aria-label={`Remove ${task.title}`} title="Remove task" disabled={busy} onClick={() => void remove(task)}><Trash2 /></button>
+              <div className="taskMeta">
+                {task.deadline && <small>Due {task.deadline}</small>}
+                <button className="removeTask" aria-label={`Remove ${task.title}`} title="Remove task" disabled={busy} onClick={() => void remove(task)}><Trash2 /></button>
+              </div>
             </li>
           ))}
         </ul>

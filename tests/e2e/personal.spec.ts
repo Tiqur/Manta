@@ -611,7 +611,7 @@ test('Today saves the draft and starts a private focused recall check', async ({
       payload: { action: 'add', targetId: target.json().id },
     })
     expect(task.statusCode).toBe(200)
-    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(url)
     const composer = page.getByLabel('Message tutor')
     await composer.fill('Add review limits to my to-do list')
@@ -841,7 +841,7 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
 }) => {
   const { app, url } = await setup()
   try {
-    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(url)
     const composer = page.getByLabel('Message tutor')
     await composer.fill('add 10 tasks to test')
@@ -859,6 +859,10 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     )
     const planner = page.getByLabel('Today planner')
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
+    const dock = (await planner.boundingBox())!
+    const chat = (await page.locator('footer .column').boundingBox())!
+    expect(dock.width).toBeGreaterThanOrEqual(300)
+    expect(dock.x).toBeGreaterThan(chat.x + chat.width)
     await expect(planner.getByText('Test task 1', { exact: true })).toHaveCount(0)
     const task = today.tasks.find((item: { title: string }) => item.title === 'Test task 2')
     await composer.fill(`mark test task done: ${task.id}`)
@@ -925,6 +929,7 @@ test('narrow screens show Today as a popup without shifting the chat', async ({ 
     await expect(planner).toBeVisible()
     const box = (await planner.boundingBox())!
     expect(box.x + box.width).toBeGreaterThan(480 - 20)
+    expect(box.width).toBeGreaterThanOrEqual(400)
     expect(box.y).toBeLessThan(120)
     const shifted = (await page.locator('footer .column').boundingBox())!
     expect(shifted.x).toBeCloseTo(column.x, 0)
