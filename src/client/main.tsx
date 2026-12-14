@@ -26,9 +26,7 @@ import {
   Library,
   ListTodo,
 } from 'lucide-react'
-import Markdown from 'react-markdown'
-import math from 'remark-math'
-import katex from 'rehype-katex'
+import { Prose } from './Prose.tsx'
 import '@fontsource-variable/source-sans-3'
 import '@fontsource-variable/jetbrains-mono'
 import 'katex/dist/katex.min.css'
@@ -55,27 +53,6 @@ import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
 import { parseAddTaskCommand } from './local-command.ts'
 
-function Prose({ text, className }: { text: string; className?: string }) {
-  return (
-    <div className={className ? `prose ${className}` : 'prose'}>
-      <Markdown
-        remarkPlugins={[math]}
-        rehypePlugins={[katex]}
-        skipHtml
-        components={{
-          img: () => null,
-          a: (props) => (
-            <a href={props.href} target="_blank" rel="noreferrer">
-              {props.children}
-            </a>
-          ),
-        }}
-      >
-        {text}
-      </Markdown>
-    </div>
-  )
-}
 type Block = {
   id: number
   elapsed: number
@@ -1341,7 +1318,7 @@ function App() {
                   }
                 >
                   <i className="dot d0" />
-                  {b.title} · {b.status}
+                  <span className="sideBlockTitle"><Prose text={b.title} /></span> · {b.status}
                 </button>
               ))}
             </>
@@ -1410,10 +1387,14 @@ function App() {
               <span>{l.title}</span>
             </>
           ) : (
-            <span>
-              {personal.viewing
-                ? `${personal.viewing.title} · ${personal.viewing.status}`
-                : (personal.active?.title ?? 'Today')}
+            <span className="workspaceTitle">
+              {personal.viewing ? (
+                <>
+                  <Prose text={personal.viewing.title} /> · {personal.viewing.status}
+                </>
+              ) : (
+                <Prose text={personal.active?.title ?? 'Today'} />
+              )}
             </span>
           )}
           {!demo && (
@@ -1555,9 +1536,7 @@ function App() {
                           className="viewingHeader"
                         />
                         <div className="row actions">
-                          <span>
-                            {personal.viewing.title} · {personal.viewing.status}
-                          </span>
+                          <span>{personal.viewing.status}</span>
                           <button disabled={busy} onClick={() => personal.back()}>
                             Back to Today
                           </button>

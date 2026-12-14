@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react'
+import { Prose } from './Prose.tsx'
 import type { Assignment, BriefObservation, StudyBrief } from '../shared/chat.ts'
 
 export function formatRecordedTime(ms: number, measured: boolean) {
@@ -40,9 +41,9 @@ export function BlockHeader({
       </div>
       {meta && <span className="blockHeaderMeta">{meta}</span>}
       {title && (
-        <span className="stickyStudyTask" title={title}>
-          {title}
-        </span>
+        <div className="stickyStudyTask" title={title}>
+          <Prose text={title} />
+        </div>
       )}
       {prompt && <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem" title={promptTitle}>{prompt}</div>}
     </div>

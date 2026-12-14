@@ -748,6 +748,39 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
   }
 })
 
+test('study block titles render math in the header and queue, and orchestrator text is dimmer', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('start lesson: Eigenvalues for $Av=\\lambda v$')
+    await composer.press('Enter')
+    await page.getByRole('button', { name: 'Start lesson', exact: true }).click()
+    const active = page.locator('.activeStudyCard')
+    const headerTitle = active.locator('.stickyStudyTask')
+    await expect(headerTitle.locator('.katex')).toBeVisible()
+    await expect(headerTitle).not.toContainText('$Av')
+    const queue = page.getByLabel('Today planner').getByRole('region', { name: 'Study queue' })
+    await expect(queue.locator('.queueTitle .katex').first()).toBeVisible()
+    await expect(queue).not.toContainText('$Av')
+    await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
+    const colors = await page.evaluate(() => {
+      const orch = document.querySelector<HTMLElement>('.orchestratorTurn .prose')
+      const tutor = document.querySelector<HTMLElement>('.activeStudyCard .prose')
+      return {
+        orch: orch ? getComputedStyle(orch).color : '',
+        tutor: tutor ? getComputedStyle(tutor).color : '',
+      }
+    })
+    expect(colors.orch).not.toBe('')
+    expect(colors.orch).not.toBe(colors.tutor)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('lesson and problem study cards return to the main draft and reopen after reload', async ({
   page,
 }) => {

@@ -1420,6 +1420,19 @@ input[type='checkbox']:disabled {
   padding-inline-start: 12px;
   display: flow-root;
 }
+/* Orchestrator chat is background planning; study-block tutor text stays full-strength. */
+.orchestratorTurn {
+  color: var(--muted);
+}
+.orchestratorTurn .prose {
+  color: var(--sub);
+}
+.orchestratorTurn .prose :is(strong, h1, h2, h3, h4, h5, h6) {
+  color: var(--sub);
+}
+.orchestratorTurn .prose a {
+  color: #7fa8c9;
+}
 .orchestratorRole,
 .orchestratorComposerRole {
   color: var(--muted);
@@ -1471,6 +1484,53 @@ input[type='checkbox']:disabled {
   font: 500 15px/1.4 var(--reading);
   text-transform: none;
   letter-spacing: normal;
+}
+.stickyStudyTask .prose {
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  overflow-wrap: inherit;
+}
+.stickyStudyTask .prose p,
+.queueTitle .prose p,
+.sideBlockTitle .prose p {
+  display: inline;
+}
+.sideBlockTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sideBlockTitle .prose {
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspaceTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspaceTitle .prose {
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  display: inline;
+}
+.workspaceTitle .prose p {
+  display: inline;
+}
+.stickyStudyTask .prose > :first-child {
+  margin-top: 0;
+}
+.stickyStudyTask .prose > :last-child {
+  margin-bottom: 0;
 }
 .jumpToStudy {
   padding: 0;
@@ -1549,8 +1609,9 @@ input[type='checkbox']:disabled {
   color: #b7daff;
 }
 .activeStudyCard > .studyRole .stickyStudyTask {
-  display: block;
-  -webkit-line-clamp: unset;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   margin-top: 6px;
   font: 600 clamp(18px, 3vw, 24px) / 1.2 var(--reading);
   overflow-wrap: anywhere;
@@ -1606,6 +1667,27 @@ input[type='checkbox']:disabled {
 }
 .queueItem .taskBody span {
   overflow-wrap: anywhere;
+}
+.queueTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.queueTitle .prose,
+.taskBody .prose {
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+}
+.queueTitle .prose > *,
+.taskBody .prose > * {
+  margin: 0;
+}
+.queueTitle .prose > * + *,
+.taskBody .prose > * + * {
+  margin-top: 0;
 }
 .queueItem small {
   line-height: 1.35;

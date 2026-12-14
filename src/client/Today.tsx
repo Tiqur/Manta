@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ListTodo, Trash2, X } from 'lucide-react'
 import { api } from './api.ts'
 import { formatRecordedTime } from './StudyBlocks.tsx'
+import { Prose } from './Prose.tsx'
 import type { StudyQueueItem } from '../shared/chat.ts'
 
 type Task = {
@@ -133,7 +134,7 @@ export function Today({
                 </label>
               )}
               <div className="taskBody">
-              <span className={task.complete ? 'doneTask' : undefined}>{task.title}</span>
+              <div className={task.complete ? 'doneTask' : undefined}><Prose text={task.title} /></div>
               {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind) && (
                 <button disabled={busy} onClick={() => void quickCheck(task)}>
                   Quick Check
@@ -172,9 +173,9 @@ export function Today({
                           <small>
                             {status} · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}
                           </small>
-                          <span className={item.status === 'active' ? 'queueActiveTitle' : undefined}>
-                            {item.title}
-                          </span>
+                          <div className={`queueTitle${item.status === 'active' ? ' queueActiveTitle' : ''}`}>
+                            <Prose text={item.title} />
+                          </div>
                         </div>
                         {item.status === 'active' ? (
                           <small className="queueCurrent">Current</small>
@@ -202,7 +203,7 @@ export function Today({
                         <span aria-hidden="true">✓</span>
                         <div className="taskBody">
                           <small>Finished · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}</small>
-                          <span>{item.title}</span>
+                          <div className="queueTitle"><Prose text={item.title} /></div>
                         </div>
                         <button
                           type="button"
