@@ -1,5 +1,10 @@
 # Learning contracts and milestones M8–14
 
+This roadmap takes precedence over the handoff drafts below. They are untested implementation references based on `b8c74d3`; check migrations, tool signatures and permissions against current code before use.
+
+- [M8 evidence](references/learning/M8-DESIGN-SPEC.md) and [code audit](references/learning/CODE-AUDIT-NOTES.md). A block-wide Scratch flag cannot date help. Keep an ordered marker without private content; preserve earlier independent work and mark later ambiguous steps unknown.
+- [M9 scheduling](references/learning/M9-DESIGN-SPEC.md), [M10–11 courses and planning](references/learning/M10-M11-DESIGN-SPEC.md), [M12 exams](references/learning/M12-DESIGN-SPEC.md).
+
 These are implementation instructions for later slices. Use the [study plan](../STUDY-PLAN.md) for examples. M8 can be tested on text after M3, without waiting for a tablet or a complete course map. Use synthetic cases first.
 
 ## M8 · Credit the work actually done
