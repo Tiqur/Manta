@@ -35,6 +35,7 @@ export async function stream(
   onVisual?: (spec: VisualSpec) => void,
   onTool?: (artifact: ToolArtifact) => void,
   headers?: Record<string, string>,
+  onVisualPending?: (pending: boolean) => void,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
@@ -62,6 +63,7 @@ export async function stream(
       if (event.error) throw Error(event.error)
       if (event.accepted) accepted?.(event.revision)
       if (event.visual) onVisual?.(event.visual)
+      if (typeof event.visualPending === 'boolean') onVisualPending?.(event.visualPending)
       if (event.tool) onTool?.(event.tool)
       if (event.done) return event.turn
       if (event.text) append(event.text, 'text')

@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import {
+  lessonOpening,
   parseArtifacts,
   parseVisuals,
   type Submission,
@@ -411,9 +412,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const status = action === 'finish' ? 'finished' : action === 'pause' ? 'paused' : 'active'
       const activeSince =
         action === 'resume' ? clock() : status === 'active' ? current.activeSince : null
+      const at = clock()
+      const elapsed = (action === 'finish' || action === 'pause') && typeof current.activeSince === 'number'
+        ? Math.min(Math.max(at - current.activeSince, 0), 15000)
+        : 0
       db.prepare(
-        'UPDATE blocks SET draft=?,status=?,activeSince=?,revision=revision+1,updatedAt=? WHERE id=?',
-      ).run(draft, status, activeSince, clock(), key)
+        'UPDATE blocks SET draft=?,status=?,activeSince=?,revision=revision+1,updatedAt=?,elapsedMs=elapsedMs+? WHERE id=?',
+      ).run(draft, status, activeSince, at, elapsed, key)
       if (action === 'pause' || action === 'finish') {
         const link = db.prepare('SELECT parentId FROM study_cards WHERE blockId=?').get(key)
         if (link)
@@ -528,7 +533,21 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const existing = replay(s)
       if (existing) return { existing }
       const b = writable(id(s.blockId), s.revision)
-      if (!b || (s.intent === 'message' && b.draft !== s.text)) fail(409, 'Stale submission')
+      const card = s.followupCard
+        ? (db
+            .prepare(
+              'SELECT c.parentId FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.blockId=? AND b.status=?',
+            )
+            .get(id(s.followupCard), 'finished') as { parentId: string } | undefined)
+        : undefined
+      if (s.followupCard && card?.parentId !== s.blockId) fail(400, 'Not a finished study block')
+      const automatic = s.followupCard || s.openLesson
+      if (!b || (s.intent === 'message' && !automatic && b.draft !== s.text))
+        fail(409, 'Stale submission')
+      if (s.openLesson && !db.prepare(`
+        SELECT 1 FROM study_cards c WHERE c.blockId=? AND c.kind='lesson'
+        AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.blockId=c.blockId AND t.status IN ('pending','complete'))
+      `).get(s.blockId)) fail(409, 'This lesson has already started or is not active')
       if (b.mode !== 'learn' && b.mode !== 'practice') fail(400, 'Unknown mode')
       idle()
       const now = clock()
@@ -539,11 +558,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const task = db
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
         .get(s.blockId)
-      if (s.intent === 'message')
+      // A follow-up recaps finished work; it is never a graded attempt.
+      if (s.intent === 'message' && !automatic)
         captureWork(db, s.turnId, task ? { targetIds: [task.targetId] } : s.evidence)
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
-        s.intent === 'message' ? '' : b.draft,
+        s.intent === 'message' && !automatic ? '' : b.draft,
         now,
         s.blockId,
       )
@@ -557,6 +577,32 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         history,
         topic: String(b.title),
         problem: String(b.problem),
+        finishedStudy: s.followupCard ? {
+          event: 'learner_clicked_finish',
+          card: db.prepare(`
+            SELECT b.title,c.kind,substr(b.problem,1,1200) AS problem,b.elapsedMs,b.assistanceUsed,
+              (SELECT substr(t.userText,1,1800) FROM turns t
+                WHERE t.blockId=c.parentId AND t.ordinal=c.afterOrdinal) AS originatingRequest
+            FROM study_cards c JOIN blocks b ON b.id=c.blockId WHERE c.blockId=?
+          `).get(s.followupCard),
+          exchanges: db.prepare(`
+            SELECT intent,status,
+              CASE WHEN userText=? THEN 'lesson_opening' ELSE 'learner_turn' END AS source,
+              CASE WHEN userText<>? THEN substr(userText,1,600) END AS learner,
+              substr(tutorText,1,600) AS tutor
+            FROM turns WHERE blockId=? ORDER BY ordinal DESC LIMIT 4
+          `).all(lessonOpening, lessonOpening, s.followupCard).reverse(),
+        } : undefined,
+        recentStudy: s.intent === 'message' && !task
+          ? db.prepare(`
+              SELECT b.title,c.kind,b.elapsedMs,b.assistanceUsed,
+                (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.intent='hint') AS hints,
+                (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.status='complete') AS completed
+              FROM study_cards c JOIN blocks b ON b.id=c.blockId
+              WHERE c.parentId=? AND b.status='finished'
+              ORDER BY b.updatedAt DESC LIMIT 3
+            `).all(s.blockId)
+          : [],
         revision: s.revision + 1,
       }
     })

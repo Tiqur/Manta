@@ -844,12 +844,79 @@ h3 {
 .studyCard small {
   opacity: 0.7;
 }
+.studyCard[aria-label^="Study recap:"] {
+  display: block;
+  padding: 0.5rem 0.8rem;
+}
+.studyCard[aria-label^="Study recap:"] > summary {
+  cursor: pointer;
+  font: 0.8rem var(--chrome);
+}
+.studyCard[aria-label^="Study recap:"] > summary span {
+  margin-inline-start: 0.5rem;
+  opacity: 0.55;
+}
+.studyCard[aria-label^="Study recap:"] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+}
+.studyCard[aria-label^="Study recap:"] dl > div {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+}
+.studyCard[aria-label^="Study recap:"] dt { opacity: 0.7; }
+.studyCard[aria-label^="Study recap:"] dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .inlineCardTranscript {
   flex: 0 0 100%;
   min-width: 0;
   border-top: 1px solid var(--line);
   padding-top: 0.5rem;
 }
+.generatedWidget {
+  position: relative;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  margin-block: 0.6rem;
+}
+.generatedWidget iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  margin-top: 0.5rem;
+}
+.generatedWidget iframe.widgetLoading {
+  position: absolute;
+  visibility: hidden;
+  width: calc(100% - 1.5rem);
+}
+.visualSkeleton {
+  display: grid;
+  align-content: center;
+  gap: 0.65rem;
+  min-height: 8rem;
+  margin-block: 0.6rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  font: 0.8rem var(--chrome);
+}
+.visualSkeleton i {
+  display: block;
+  height: 0.55rem;
+  width: 65%;
+  border-radius: 0.3rem;
+  background: var(--line);
+}
+.visualSkeleton i:last-child { width: 40%; }
 .chatRole {
   font: 11px var(--chrome);
   text-transform: uppercase;

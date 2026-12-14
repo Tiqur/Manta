@@ -22,6 +22,8 @@ For M8 aim for **43+ implementation / 57+ independent review**. See [coding mode
 
 ## Coding model guidance
 
+**Finished study cards:** Finish returns to the Orchestrator, opens a separate compact recap, and requests a debrief when a model is connected. Only the response appears in chat. Recent finished-card stats also ride along with normal Orchestrator messages. Original work remains separately expandable. The next recap slice should add source-linked problems covered, measured time per tracked problem, and observed strengths and sticking points. Untimed examples and missing evidence stay unknown. Recaps do not grade or grant mastery. See [the study plan](../../STUDY-PLAN.md).
+
 Use the owner's Artificial Analysis Intelligence Index snapshot as a rough guide. Scores refer to the specific model and effort combination. They are estimates of fit, not tested coding requirements. Give cheaper models bounded tasks and acceptance tests. Escalate concrete failures or risky decisions rather than repeating the entire implementation.
 
 | Tier | Index | Work | Comparable examples |

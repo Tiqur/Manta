@@ -9,7 +9,7 @@ import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import type { tutorModels } from '../../src/server/runtime.ts'
 
-async function setup() {
+async function setup(holdVisual?: Promise<void>) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
   app.get('/api/providers', async () => ({
@@ -34,6 +34,40 @@ async function setup() {
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'spin an Earth widget') {
+        toolKit?.onVisualPending?.(true)
+        await holdVisual
+        onVisual?.({
+          version: 1, kind: 'generated', title: 'Spinning Earth',
+          html: '<div id="earth">🌍</div><button id="play">Pause</button><input aria-label="Longitude" type="range" max="360">',
+          css: '#earth{font-size:4rem;height:540px;animation:spin 3s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}',
+          script: 'const earth=document.querySelector("#earth");const play=document.querySelector("#play");play.onclick=()=>{const pause=play.textContent==="Pause";earth.style.animationPlayState=pause?"paused":"running";play.textContent=pause?"Play":"Pause"};document.querySelector("input").oninput=e=>earth.dataset.longitude=e.target.value;',
+        })
+        emit('Explore the spinning Earth.')
+        return
+      }
+      if (last.startsWith('Begin the lesson on this block')) {
+        emit('Lesson opener: try an open cover of a closed interval.')
+        return
+      }
+      if (last.startsWith('Debrief the study block')) {
+        if (chat.messages.some((m) => m.text.includes('"title":"Compactness"'))) {
+          if (!toolKit?.offerStudyCard) throw Error('Follow-up card tool not enabled')
+          toolKit.onArtifact?.({ type: 'study-card', kind: 'problem', topic: 'Compactness follow-up' })
+        }
+        emit('Study debrief received.')
+        return
+      }
+      const offer = /^start (lesson|problem):\s*(.+)$/.exec(last.trim())
+      if (offer && toolKit?.offerStudyCard) {
+        toolKit.onArtifact?.({
+          type: 'study-card',
+          kind: offer[1] as 'lesson' | 'problem',
+          topic: offer[2],
+        })
+        emit('Open the card to start.')
+        return
+      }
       if (last === 'start topology lesson') {
         if (!toolKit?.offerStudyCard) throw Error('Study card offer not enabled')
         summary('Provider-supplied study planning summary')
@@ -266,6 +300,9 @@ test('tutor can offer a study card and thinking can reopen after reload', async 
     await page.getByText('Thinking details', { exact: true }).click()
     await expect(page.getByText('Provider-supplied study planning summary')).toBeVisible()
     await offer.getByRole('button', { name: 'Start lesson' }).click()
+    await expect(page.locator('.activeStudyCard')).toContainText('Lesson opener: try an open cover')
+    await expect(page.getByText(/^Begin the lesson on this block/)).toHaveCount(0)
+    await expect(composer).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
     await expect(offer).toHaveCount(0)
     await expect
@@ -311,7 +348,7 @@ test('empty chat hides problem controls until there is work', async ({ page }) =
   }
 })
 
-test('recovery: autosave, switch, park, finish, view and two-tab conflict', async ({ page }) => {
+test('recovery: autosave, switch, park and two-tab conflict', async ({ page }) => {
   const { app, url } = await setup()
   try {
     await page.goto(url)
@@ -335,17 +372,8 @@ test('recovery: autosave, switch, park, finish, view and two-tab conflict', asyn
     await page.getByRole('button', { name: 'first draft' }).click()
     await expect(draft).toHaveValue('first draft')
 
-    await page.getByRole('button', { name: 'Finish' }).click()
-    await expect(page.getByRole('button', { name: 'Study session · finished' })).toBeVisible()
-    await expect(draft).toBeDisabled()
-    await page.getByRole('button', { name: 'Back to Today' }).click()
     await draft.fill('block three')
     await expect(page.getByText('Draft saved')).toBeVisible()
-
-    await page.getByRole('button', { name: /finished/ }).click()
-    await expect(page.getByRole('button', { name: 'Back to Today' })).toBeVisible()
-    await page.getByRole('button', { name: 'Back to Today' }).click()
-    await expect(draft).toHaveValue('block three')
 
     const other = await page.context().newPage()
     await other.goto(url)
@@ -376,6 +404,36 @@ test('recovery: autosave, switch, park, finish, view and two-tab conflict', asyn
     const afterDemo = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(afterDemo)).not.toContain('demo only question')
   } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('generated visual runs in a sandbox and reloads without a model call', async ({ page }) => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const { app, url, prompts } = await setup(promise)
+  try {
+    await page.goto(url)
+    await page.getByLabel('Message tutor').fill('spin an Earth widget')
+    await page.getByLabel('Message tutor').press('Enter')
+    await expect(page.getByText('Generating interactive visual…')).toBeVisible()
+    resolve()
+    const widget = page.getByRole('region', { name: 'Spinning Earth' })
+    await widget.getByRole('button', { name: 'Run interactive visual' }).click()
+    await expect(widget.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts')
+    await expect.poll(async () => (await widget.locator('iframe').boundingBox())?.height ?? 0).toBeGreaterThan(540)
+    await expect(page.getByText('Generating interactive visual…')).toHaveCount(0)
+    const frame = widget.frameLocator('iframe')
+    await frame.getByRole('button', { name: 'Pause' }).click()
+    await expect(frame.getByRole('button', { name: 'Play' })).toBeVisible()
+    await frame.getByRole('slider', { name: 'Longitude' }).fill('90')
+    await expect(frame.locator('#earth')).toHaveAttribute('data-longitude', '90')
+    await page.reload()
+    await widget.getByRole('button', { name: 'Run interactive visual' }).click()
+    await expect(frame.getByRole('button', { name: 'Pause' })).toBeVisible()
+    expect(prompts).toHaveLength(1)
+  } finally {
+    resolve()
     app.server.closeAllConnections()
     await app.close()
   }
@@ -483,18 +541,17 @@ test('Today saves the draft and starts a private focused recall check', async ({
 test('lesson and problem study cards return to the main draft and reopen after reload', async ({
   page,
 }) => {
-  const { app, url } = await setup()
+  const { app, url, prompts } = await setup()
   try {
     await page.goto(url)
     const composer = page.getByLabel('Message tutor')
     await composer.fill('Plan my session')
     await composer.press('Enter')
     await expect(page.getByText('saved answer', { exact: true })).toBeVisible()
-    await composer.fill('main draft')
-    await page.getByText('Draft saved').waitFor()
-    await page.getByRole('button', { name: 'Start lesson', exact: true }).click()
-    await page.getByLabel('Lesson topic').fill('Compactness')
-    await page.getByRole('button', { name: 'Start', exact: true }).click()
+    await composer.fill('start lesson: Compactness')
+    await composer.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested lesson: Compactness' })
+    await offer.getByRole('button', { name: 'Start lesson' }).click()
     await expect(composer).toHaveValue('')
     await expect(page.getByRole('region', { name: 'Orchestrator chat' })).toContainText(
       'saved answer',
@@ -503,29 +560,49 @@ test('lesson and problem study cards return to the main draft and reopen after r
       'Compactness',
     )
     await expect(page).toHaveURL(url + '/')
+    await composer.fill('Why do we need an open cover?')
+    await composer.press('Enter')
+    await expect(page.locator('.activeStudyCard')).toContainText('saved answer')
     await composer.fill('lesson draft')
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     const lesson = page.getByRole('article', { name: 'lesson: Compactness' })
     await expect(lesson).toBeVisible()
-    await expect(composer).toHaveValue('main draft')
+    await composer.fill('main draft')
+    await page.getByText('Draft saved').waitFor()
     await page.reload()
     await lesson.getByRole('button', { name: 'Resume' }).click()
     await expect(composer).toHaveValue('lesson draft')
     await page.getByRole('button', { name: 'Finish', exact: true }).click()
     await expect(lesson).toContainText('finished')
-    await page.getByRole('button', { name: 'Start problem', exact: true }).click()
-    await page.getByLabel('Problem statement').fill('Prove uniqueness of limits')
-    await page.getByRole('button', { name: 'Start', exact: true }).click()
+    await expect(page.getByLabel('Study recap: Compactness')).toContainText('Active study time')
+    await expect(page.getByText('Study debrief received.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('article', { name: 'Suggested problem: Compactness follow-up' })).toBeVisible()
+    await expect(composer).toBeEnabled()
+    expect(prompts.at(-1)?.join('\n')).toContain('"title":"Compactness"')
+    expect(prompts.at(-1)?.join('\n')).toContain('"event":"learner_clicked_finish"')
+    expect(prompts.at(-1)?.join('\n')).toContain('"source":"lesson_opening","learner":null')
+    expect(prompts.at(-1)?.join('\n')).toContain('"learner":"Why do we need an open cover?"')
+    expect(prompts.at(-1)?.join('\n')).toContain('"originatingRequest":"start lesson: Compactness"')
+    await expect(page.getByText(/^Debrief the study block/)).toHaveCount(0)
+    await expect(page.getByText(/^I just finished the lesson/)).toHaveCount(0)
+    await expect(composer).toHaveValue('main draft')
+    await composer.fill('start problem: Prove uniqueness of limits')
+    await composer.press('Enter')
+    const problemOffer = page.getByRole('article', {
+      name: 'Suggested problem: Prove uniqueness of limits',
+    })
+    await expect(problemOffer).toBeVisible()
+    const beforeProblem = prompts.length
+    await problemOffer.getByRole('button', { name: 'Start problem' }).click()
+    await expect(page.locator('.activeStudyCard')).toContainText('Prove uniqueness of limits')
+    expect(prompts).toHaveLength(beforeProblem)
+    expect(prompts.at(-1)?.join('\n')).toContain('Recorded finished study cards')
+    expect(prompts.at(-1)?.join('\n')).toContain('"title":"Compactness"')
     await page.getByRole('button', { name: 'Finish', exact: true }).click()
-    await expect(composer).toHaveValue('main draft')
-    await page
-      .getByRole('article', { name: 'problem: Prove uniqueness of limits' })
-      .getByRole('button', { name: 'Open' })
-      .click()
     await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
-    await expect(page.locator('.inlineCardTranscript')).toContainText('No messages')
-    await expect(page.getByText('Prove uniqueness of limits', { exact: true })).toHaveCount(1)
-    await expect(composer).toHaveValue('main draft')
+    await expect(page.getByText('Study block conversation', { exact: true })).toHaveCount(0)
+    await expect(page.getByLabel('Study recap: Prove uniqueness of limits')).toContainText('Active study time')
+    await expect(page.getByText(/^I just finished the problem/)).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

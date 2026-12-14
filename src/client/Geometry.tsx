@@ -1,9 +1,62 @@
-import { useId, useState } from 'react'
-import type { VisualSpec } from '../shared/chat.ts'
+import { useLayoutEffect, useId, useRef, useState } from 'react'
+import type { EigenVisual, GeneratedVisual, VisualSpec } from '../shared/chat.ts'
 
 const round = (n: number) => Math.round(n * 100) / 100
 
 export function Visual({ spec, onAsk }: { spec: VisualSpec; onAsk?: (summary: string) => void }) {
+  return spec.kind === 'generated' ? <GeneratedWidget spec={spec} /> : <EigenWidget spec={spec} onAsk={onAsk} />
+}
+
+function GeneratedWidget({ spec }: { spec: GeneratedVisual }) {
+  const [running, setRunning] = useState(false)
+  const [height, setHeight] = useState(0)
+  const frame = useRef<HTMLIFrameElement>(null)
+  useLayoutEffect(() => {
+    if (!running) return
+    const resize = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.origin !== 'null') return
+      const message = event.data
+      if (message?.type !== 'manta:widget-size' || typeof message.height !== 'number' || !Number.isFinite(message.height)) return
+      setHeight(Math.max(96, Math.min(1200, Math.ceil(message.height))))
+    }
+    window.addEventListener('message', resize)
+    return () => window.removeEventListener('message', resize)
+  }, [running])
+  const payload = JSON.stringify({ html: spec.html, css: spec.css, script: spec.script }).replaceAll('<', '\\u003c')
+  const document = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<style>body{margin:12px;background:#1b1b1b;color:#eee;font:14px system-ui}button,input{font:inherit}#widget{display:flow-root;min-width:0}canvas,svg,img{max-inline-size:100%}</style>
+<div id="widget"></div><script>
+{
+const data = ${payload};
+const style = document.createElement('style'); style.textContent = data.css; document.head.append(style);
+const widget = document.getElementById('widget'); widget.innerHTML = data.html;
+function reportSize(){
+  const bodyStyle = getComputedStyle(document.body);
+  parent.postMessage({type:'manta:widget-size',height:Math.max(widget.scrollHeight,widget.getBoundingClientRect().height)+parseFloat(bodyStyle.marginTop)+parseFloat(bodyStyle.marginBottom)},'*');
+}
+new ResizeObserver(reportSize).observe(widget);
+addEventListener('load', reportSize);
+const script = document.createElement('script'); script.textContent = data.script; document.body.append(script);
+}
+</script></html>`
+  return (
+    <section className="generatedWidget" aria-label={spec.title}>
+      <div className="row"><strong>{spec.title}</strong><button onClick={() => { setHeight(0); setRunning(!running) }}>{running ? 'Close interactive visual' : 'Run interactive visual'}</button></div>
+      {running && <>
+        {!height && <VisualSkeleton label="Loading interactive visual" />}
+        <iframe ref={frame} title={spec.title} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={() => setHeight((h) => h || 384)} style={{ height: height || 384 }} className={height ? undefined : 'widgetLoading'} />
+      </>}
+    </section>
+  )
+}
+
+export function VisualSkeleton({ label }: { label: string }) {
+  return <div className="visualSkeleton" role="status"><span>{label}…</span><i /><i /></div>
+}
+
+function EigenWidget({ spec, onAsk }: { spec: EigenVisual; onAsk?: (summary: string) => void }) {
   const [angle, rotate] = useState(spec.angleDeg)
   const rad = (angle * Math.PI) / 180
   const x = Math.cos(rad),

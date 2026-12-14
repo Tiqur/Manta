@@ -33,7 +33,7 @@ import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
 import { Today } from './Today.tsx'
-import { Geometry, Visual } from './Geometry.tsx'
+import { Geometry, Visual, VisualSkeleton } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
 import { Notebook } from './Notebook.tsx'
 import { lessons, general } from './lessons.ts'
@@ -41,9 +41,9 @@ import { api, defaultModel, stream, type Status } from './api.ts'
 import { demo, usePersonal } from './personal.ts'
 import type { Message, Choice } from '../shared/chat.ts'
 
-function Prose({ text }: { text: string }) {
+function Prose({ text, className }: { text: string; className?: string }) {
   return (
-    <div className="prose">
+    <div className={className ? `prose ${className}` : 'prose'}>
       <Markdown
         remarkPlugins={[math]}
         rehypePlugins={[katex]}
@@ -96,7 +96,7 @@ function ArtifactView({
       <article className="studyCard" aria-label={`Suggested ${artifact.kind}: ${artifact.topic}`}>
         <div>
           <small>{artifact.kind === 'lesson' ? 'Lesson' : 'Problem'}</small>
-          <div>{artifact.topic}</div>
+          <Prose text={artifact.topic} className="studyCardTitle" />
         </div>
         <button
           disabled={!onStartCard}
@@ -239,6 +239,7 @@ function Turns({
     ) : (
       <div key={i}>
         {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
+        {m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
         {m.artifact && (
           <ArtifactView
             artifact={m.artifact}
@@ -257,6 +258,7 @@ function Turns({
         ) : (
           !m.text &&
           !m.visual &&
+          !m.visualPending &&
           !m.artifact && (
             <span className="thinking" role="status">
               Thinking
@@ -353,9 +355,9 @@ function App() {
   const [history, save] = useState<Block[]>([])
   const [current, set] = useState(block(demo ? 0 : -1))
   const [draft, type] = useState('')
-  const [openCard, setOpenCard] = useState<{ id: string; problem: string; messages: Message[] }>()
-  const [cardKind, setCardKind] = useState<'lesson' | 'problem'>()
-  const [cardTopic, setCardTopic] = useState('')
+  const [openCard, setOpenCard] = useState<
+    { id: string } & Awaited<ReturnType<typeof personal.readCard>>
+  >()
   const [startingCard, setStartingCard] = useState(false)
   const [error, fail] = useState('')
   const personal = usePersonal(draft, type, fail, () => includePagesRef.current)
@@ -521,8 +523,8 @@ function App() {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     moving.current = true
     pinned.current = false
-    setOpenCard(undefined)
     if (focusedId) {
+      setOpenCard(undefined)
       const block = pane.querySelector<HTMLElement>('.activeStudyCard')
       if (block)
         pane.scrollTo({
@@ -1148,6 +1150,7 @@ function App() {
                             personal.cards
                               .filter((card) => card.index === index)
                               .map((card) => (
+                                <Fragment key={card.blockId}>
                                 <article
                                   className="studyCard"
                                   data-study-id={card.blockId}
@@ -1163,11 +1166,14 @@ function App() {
                                           : 'Problem'}{' '}
                                       · {card.status}
                                     </small>
-                                    <div>
-                                      {openCard?.id === card.blockId
-                                        ? openCard.problem || card.title
-                                        : card.title}
-                                    </div>
+                                    <Prose
+                                      text={
+                                        openCard?.id === card.blockId
+                                          ? openCard.problem || card.title
+                                          : card.title
+                                      }
+                                      className="studyCardTitle"
+                                    />
                                   </div>
                                   <button
                                     disabled={busy}
@@ -1185,7 +1191,11 @@ function App() {
                                       }
                                     }}
                                   >
-                                    {openCard?.id === card.blockId ? 'Collapse' : 'Open'}
+                                    {openCard?.id === card.blockId
+                                      ? 'Collapse'
+                                      : card.status === 'finished'
+                                              ? 'Open work'
+                                        : 'Open'}
                                   </button>
                                   {card.status === 'paused' && (
                                     <button
@@ -1195,11 +1205,32 @@ function App() {
                                       Resume
                                     </button>
                                   )}
-                                  {openCard?.id === card.blockId && (
+                                </article>
+                                {card.status === 'finished' && (
+                                  <details className="studyCard" aria-label={`Study recap: ${card.title}`} open={openCard?.id === card.blockId}>
+                                    <summary>Study recap <span>Recorded activity</span></summary>
+                                    {openCard?.id === card.blockId ? (
+                                      <dl>
+                                        <div><dt>Active study time</dt><dd>{openCard.elapsedMs === 0 ? 'Not recorded' : openCard.elapsedMs < 1000 ? '<1s' : `${Math.floor(openCard.elapsedMs / 60000)}m ${Math.floor(openCard.elapsedMs / 1000) % 60}s`}</dd></div>
+                                        <div><dt>Hints requested</dt><dd>{openCard.hints}</dd></div>
+                                        <div><dt>Completed exchanges</dt><dd>{openCard.completed}</dd></div>
+                                        {openCard.unfinished > 0 && <div><dt>Interrupted exchanges</dt><dd>{openCard.unfinished}</dd></div>}
+                                      </dl>
+                                    ) : (
+                                      <button onClick={async () => {
+                                        try {
+                                          setOpenCard({ id: card.blockId, ...(await personal.readCard(card.blockId)) })
+                                        } catch {
+                                          fail('Could not load this recap.')
+                                        }
+                                      }}>Load recorded stats</button>
+                                    )}
+                                  </details>
+                                )}
+                                  {openCard?.id === card.blockId && openCard.messages.length > 0 && (
+                                    <details>
+                                      <summary>Study block conversation</summary>
                                     <div className="inlineCardTranscript">
-                                      {!openCard.messages.length && (
-                                        <small>No messages in this block.</small>
-                                      )}
                                       <Turns
                                         messages={openCard.messages}
                                         onOpenCitation={openViewer}
@@ -1212,8 +1243,9 @@ function App() {
                                         }
                                       />
                                     </div>
+                                    </details>
                                   )}
-                                </article>
+                                </Fragment>
                               ))
                           }
                           refreshGrades={personal.reloadGrades}
@@ -1224,6 +1256,15 @@ function App() {
                                   setStartingCard(true)
                                   void personal
                                     .startCard(kind, topic)
+                                    .then(async (started) => {
+                                      if (!started || kind !== 'lesson' || !live) return
+                                      wait(true)
+                                      try {
+                                        await personal.openLesson(choice)
+                                      } finally {
+                                        wait(false)
+                                      }
+                                    })
                                     .finally(() => setStartingCard(false))
                                 }
                               : undefined
@@ -1232,63 +1273,71 @@ function App() {
                           onOpenNotebook={setNotebookFileId}
                         />
                         <div className="row actions">
-                          {personal.inCard ? (
-                            <button
-                              disabled={busy || !personal.ready}
-                              onClick={() => void personal.finishBlock('pause')}
-                            >
-                              Pause <CirclePause />
-                            </button>
-                          ) : (
-                            personal.loaded && (
-                              <>
-                                <button
-                                  disabled={busy || !personal.ready}
-                                  onClick={() => setCardKind('lesson')}
-                                >
-                                  Start lesson
-                                </button>
-                                <button
-                                  disabled={busy || !personal.ready}
-                                  onClick={() => setCardKind('problem')}
-                                >
-                                  Start problem
-                                </button>
-                              </>
-                            )
-                          )}
-                          {personal.active &&
-                            (personal.active.problem?.trim() ||
-                              personal.messages.length > 0 ||
-                              draft.trim()) && (
+                          {personal.inCard && (
+                            <>
                               <button
                                 disabled={busy || !personal.ready}
-                                onClick={() => void send('Give me one small hint.', false, 'hint')}
+                                onClick={() => void personal.finishBlock('pause')}
                               >
-                                <Lightbulb />
-                                Hint
+                                Pause <CirclePause />
                               </button>
-                            )}
-                          {!demo &&
-                            personal.active &&
-                            (personal.active.problem?.trim() ||
-                              personal.messages.length > 0 ||
-                              draft.trim()) && (
+                              {(personal.active?.problem?.trim() ||
+                                personal.messages.length > 0 ||
+                                draft.trim()) && (
+                                <button
+                                  disabled={busy || !personal.ready}
+                                  onClick={() =>
+                                    void send('Give me one small hint.', false, 'hint')
+                                  }
+                                >
+                                  <Lightbulb />
+                                  Hint
+                                </button>
+                              )}
+                              {!demo &&
+                                (personal.active?.problem?.trim() ||
+                                  personal.messages.length > 0 ||
+                                  draft.trim()) && (
+                                  <button
+                                    disabled={busy || !!detour || !personal.active || demo}
+                                    title={
+                                      detour
+                                        ? 'A detour is already running (no nesting)'
+                                        : 'Park the current step for a 5-minute prerequisite detour'
+                                    }
+                                    onClick={() => {
+                                      setDetourTopicInput('')
+                                      setDetourArming(true)
+                                    }}
+                                  >
+                                    Detour
+                                  </button>
+                                )}
                               <button
-                                disabled={busy || !!detour || !personal.active || demo}
-                                title={
-                                  detour
-                                    ? 'A detour is already running (no nesting)'
-                                    : 'Park the current step for a 5-minute prerequisite detour'
-                                }
-                                onClick={() => {
-                                  setDetourTopicInput('')
-                                  setDetourArming(true)
+                                className="finish"
+                                disabled={busy || !personal.ready}
+                                onClick={async () => {
+                                  const id = await personal.finishBlock()
+                                  if (!id) return
+                                  try {
+                                    setOpenCard({ id, ...(await personal.readCard(id)) })
+                                  } catch {
+                                    fail('Study block saved, but the recap could not be opened.')
+                                  }
+                                  if (live) {
+                                    wait(true)
+                                    try {
+                                      await personal.recapCard(choice, id)
+                                    } finally {
+                                      wait(false)
+                                    }
+                                  }
                                 }}
                               >
-                                Detour
+                                Finish <Check />
                               </button>
-                            )}
+                            </>
+                          )}
                           {retry && (
                             <button
                               disabled={
@@ -1302,52 +1351,7 @@ function App() {
                               Retry
                             </button>
                           )}
-                          {personal.active &&
-                            (personal.active.problem?.trim() ||
-                              personal.messages.length > 0 ||
-                              draft.trim()) && (
-                              <button
-                                className="finish"
-                                disabled={busy || !personal.ready}
-                                onClick={() => void personal.finishBlock()}
-                              >
-                                Finish <Check />
-                              </button>
-                            )}
                         </div>
-                        {cardKind && !personal.inCard && (
-                          <form
-                            className="row actions"
-                            onSubmit={async (event) => {
-                              event.preventDefault()
-                              if (startingCard || busy || !personal.ready || !cardTopic.trim())
-                                return
-                              setStartingCard(true)
-                              try {
-                                if (await personal.startCard(cardKind, cardTopic.trim())) {
-                                  setCardKind(undefined)
-                                  setCardTopic('')
-                                }
-                              } finally {
-                                setStartingCard(false)
-                              }
-                            }}
-                          >
-                            <textarea
-                              aria-label={
-                                cardKind === 'lesson' ? 'Lesson topic' : 'Problem statement'
-                              }
-                              value={cardTopic}
-                              onChange={(event) => setCardTopic(event.target.value)}
-                            />
-                            <button disabled={busy || startingCard || !cardTopic.trim()}>
-                              Start
-                            </button>
-                            <button type="button" onClick={() => setCardKind(undefined)}>
-                              Cancel
-                            </button>
-                          </form>
-                        )}
                       </>
                     )
                   ) : (
@@ -1409,14 +1413,12 @@ function App() {
                           type="button"
                           className="studyComposerRole jumpToStudy"
                           onClick={() =>
-                            timeline.current
-                              ?.querySelector('.activeStudyCard')
-                              ?.scrollIntoView({
-                                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-                                  ? 'instant'
-                                  : 'smooth',
-                                block: 'start',
-                              })
+                            timeline.current?.querySelector('.activeStudyCard')?.scrollIntoView({
+                              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                                ? 'instant'
+                                : 'smooth',
+                              block: 'start',
+                            })
                           }
                         >
                           Study block ↑

@@ -12,6 +12,7 @@ export type Message = {
   text: string
   summary?: string
   visual?: VisualSpec
+  visualPending?: true
   artifact?: ToolArtifact
 }
 export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
@@ -126,11 +127,24 @@ export type EigenVisual = {
   angleDeg: number
   question?: string
 }
-export type VisualSpec = EigenVisual
+export type GeneratedVisual = {
+  version: 1
+  kind: 'generated'
+  title: string
+  html: string
+  css: string
+  script: string
+}
+export type VisualSpec = EigenVisual | GeneratedVisual
 export function isVisualSpec(value: unknown): value is VisualSpec {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
   const keys = Object.keys(v)
+  if (v.kind === 'generated') {
+    const bounded = (value: unknown, max: number) => typeof value === 'string' && value.length <= max
+    return v.version === 1 && keys.every((k) => ['version', 'kind', 'title', 'html', 'css', 'script'].includes(k)) &&
+      bounded(v.title, 120) && bounded(v.html, 16000) && bounded(v.css, 8000) && bounded(v.script, 16000)
+  }
   if (!keys.every((k) => ['version', 'kind', 'matrix', 'angleDeg', 'question'].includes(k)))
     return false
   const finite = (n: unknown, max: number) =>
@@ -156,8 +170,12 @@ export function parseVisuals(value: unknown): VisualSpec[] | undefined {
   }
 }
 export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
+export const lessonOpening = 'Begin the lesson on this block’s topic. Teach the first idea with a concrete worked example, then ask a short check for understanding. Keep the rest of the lesson interactive in this block. Do not present the check as evidence of independent mastery.'
 export type Submission = Choice & {
   evidence?: { targetIds: string[] } | { repairOf: string }
+  /** A finished study block this Orchestrator message follows up on. */
+  followupCard?: string
+  openLesson?: true
   blockId: string
   turnId: string
   revision: number
@@ -191,9 +209,13 @@ export type Turn = {
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
+  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1)
   return (
     !!v &&
-    Object.keys(v).length === (v.evidence === undefined ? 8 : 9) &&
+    Object.keys(v).length === 8 + extras &&
+    (v.openLesson === undefined || (v.openLesson === true && v.intent === 'message' && v.text === lessonOpening && v.followupCard === undefined && v.evidence === undefined)) &&
+    (v.followupCard === undefined ||
+      (v.intent === 'message' && typeof v.followupCard === 'string' && v.evidence === undefined)) &&
     (v.evidence === undefined ||
       (v.intent === 'message' &&
         !!v.evidence &&

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, stream } from './api.ts'
 import type { Choice, Message, Submission, Turn } from '../shared/chat.ts'
+import { lessonOpening } from '../shared/chat.ts'
+
+const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
 
 export const demo = new URLSearchParams(location.search).has('demo')
 export type Summary = {
@@ -302,15 +305,16 @@ export function usePersonal(
     }
     const active = activeRef.current
     const turns = stateRef.current?.turns ?? []
+    const card = stateRef.current?.cards?.find((c) => c.blockId === active.id)
     try {
       const b = (await api(
         'blocks/' + active.id,
         { revision: active.revision, action },
         'PATCH',
       )) as Active
-      const linked = stateRef.current?.cards?.some((card) => card.blockId === active.id)
       await load()
-      setViewing(linked ? undefined : { id: active.id, title: b.title, status: b.status, turns })
+      setViewing(card ? undefined : { id: active.id, title: b.title, status: b.status, turns })
+      if (action === 'finish' && card) return card.blockId
     } catch {
       fail('Could not finish this session.')
       await load().catch(() => {})
@@ -401,7 +405,10 @@ export function usePersonal(
     intent: Submission['intent'],
     draftText: string,
     evidence?: Submission['evidence'],
+    followupCard?: string,
+    openLesson?: true,
   ) {
+    const automatic = followupCard || openLesson
     const turnId = crypto.randomUUID(),
       controller = new AbortController()
     let dispatched = false
@@ -430,6 +437,8 @@ export function usePersonal(
         text,
         intent,
         evidence,
+        ...(followupCard ? { followupCard } : {}),
+        ...(openLesson ? { openLesson } : {}),
       }
       dispatched = true
       const result = await stream(
@@ -439,7 +448,7 @@ export function usePersonal(
           show((rows) => {
             let idx = -1
             rows.forEach((m, i) => {
-              if (m.role === 'assistant' && !m.visual && !m.artifact) idx = i
+              if (m.role === 'assistant' && !m.visual && !m.artifact && !m.visualPending) idx = i
             })
             if (idx < 0)
               return [
@@ -453,13 +462,13 @@ export function usePersonal(
             return rows.map((m, i) => (i === idx ? { ...m, [field]: (m[field] ?? '') + delta } : m))
           }),
         (revision) => {
-          if (intent === 'message') {
+          if (intent === 'message' && !automatic) {
             if (draftRef.current === draftText) editDraft('')
             syncedRef.current = ''
           }
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
           show([
-            { role: 'user', text },
+            ...(automatic ? [] : [{ role: 'user' as const, text }]),
             { role: 'assistant', text: '' },
           ])
           const cancel = async () => {
@@ -473,9 +482,15 @@ export function usePersonal(
           stop(() => cancel)
           if (cancelled) void cancel()
         },
-        (spec) => show((rows) => [...rows, { role: 'assistant', text: '', visual: spec }]),
-        (artifact) => show((rows) => [...rows, { role: 'assistant', text: '', artifact }]),
-        includePages() ? { 'x-manta-attachments': '1' } : { 'x-manta-attachments': '0' },
+        (spec) => show((rows) => [...rows.filter((m) => !m.visualPending), { role: 'assistant', text: '', visual: spec }]),
+        (artifact) => {
+          if (artifact.type !== 'study-card')
+            show((rows) => [...rows, { role: 'assistant', text: '', artifact }])
+        },
+        { 'x-manta-attachments': !automatic && includePages() ? '1' : '0' },
+        (pending) => show((rows) => pending
+          ? rows.some((m) => m.visualPending) ? rows : [...rows, { role: 'assistant', text: '', visualPending: true }]
+          : rows.filter((m) => !m.visualPending)),
       )
       if (!result) throw Error('Stream interrupted.')
       await load(true)
@@ -508,7 +523,7 @@ export function usePersonal(
   const cards = state?.cards ?? []
   const toMessages = (turns: Turn[]): Message[] =>
     turns.flatMap<Message>((t) => [
-      { role: 'user', text: t.userText },
+      ...(t.userText === recapPrompt || t.userText === lessonOpening ? [] : [{ role: 'user' as const, text: t.userText }]),
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
@@ -572,10 +587,21 @@ export function usePersonal(
     switchTo,
     newSession,
     finishBlock,
+    recapCard: (choice: Choice, id: string) =>
+      submit(choice, recapPrompt, 'message', draftRef.current, undefined, id),
+    openLesson: (choice: Choice) =>
+      submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
     viewBlock,
     readCard: async (id: string) => {
       const block = (await api('blocks/' + encodeURIComponent(id))) as Active & { turns: Turn[] }
-      return { problem: block.problem, messages: toMessages(block.turns) }
+      return {
+        problem: block.problem,
+        messages: toMessages(block.turns),
+        elapsedMs: block.elapsedMs,
+        hints: block.turns.filter((turn) => turn.intent === 'hint').length,
+        completed: block.turns.filter((turn) => turn.status === 'complete').length,
+        unfinished: block.turns.filter((turn) => turn.status !== 'complete').length,
+      }
     },
     back: () => setViewing(undefined),
     park,
