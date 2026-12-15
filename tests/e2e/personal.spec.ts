@@ -217,6 +217,10 @@ async function setup(holdVisual?: Promise<void>) {
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
         return
       }
+      if (last === 'wait before replying') {
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+        return
+      }
       if (grading && toolKit?.assessment) {
         await toolKit.assessment.execute('grade', {
           observations: [
@@ -437,6 +441,27 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
     const workspace = (await app.inject('/api/workspace')).json()
     expect(JSON.stringify(workspace)).not.toContain('private marker')
     expect(workspace.turns).toHaveLength(3)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('pressing Enter moves the message into chat and shows thinking before the reply', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('wait before replying')
+    await composer.press('Enter')
+    await expect(composer).toHaveValue('')
+    await expect(page.locator('.userTurn .user').last()).toHaveText('wait before replying')
+    const details = page.locator('details.thinkingDetails')
+    await expect(details.locator('summary.thinking')).toBeVisible()
+    await expect(details).toHaveJSProperty('open', false)
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await expect(page.getByText('Retry', { exact: true })).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

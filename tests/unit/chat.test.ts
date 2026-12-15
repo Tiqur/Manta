@@ -86,6 +86,8 @@ test('Orchestrator saves bounded summaries once, corrections survive new session
     const errors: boolean[] = []
     calls.push({ prompt: kit?.dossier ?? '', writable: !!kit?.saveMemory, errors })
     if (kit?.saveMemory) {
+      expect(kit.saveMemory.description).toContain('YYYY-MM-DD')
+      expect(kit.saveMemory.description).toContain('atomic')
       for (const args of [
         { text: ' ' },
         { text: 'x'.repeat(301) },
@@ -108,6 +110,7 @@ test('Orchestrator saves bounded summaries once, corrections survive new session
     const result = await send('first', exam)
     expect(result.artifacts).toContainEqual({ type: 'memory', text: summary })
     expect(calls).toHaveLength(1)
+    expect(calls[0].prompt).toMatch(/Today: \d{4}-\d\d-\d\d \((Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\)\./)
     expect(calls[0].errors).toEqual([true, true, false])
     const original = await memory()
     await send('second', change)

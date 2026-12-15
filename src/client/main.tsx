@@ -806,12 +806,12 @@ function Turns({
             onTaskChanged={onTaskChanged}
           />
         )}
-        {m.summary ? (
+        {m.summary !== undefined ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
               {m.text ? 'Thinking details' : 'Thinking'}
             </summary>
-            <Prose text={m.summary} />
+            <Prose text={m.summary || 'Thinking…'} />
           </details>
         ) : (
           !m.text &&
@@ -1439,7 +1439,7 @@ function App() {
     if (temp) noteSet('')
     else if (intent === 'message') type('')
     add(user, temp)
-    add({ role: 'assistant', text: '' }, temp)
+    add({ role: 'assistant', text: '', summary: '' }, temp)
     try {
       if (temp) await markHelp(personal.active?.id)
       await stream(

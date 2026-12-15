@@ -115,7 +115,7 @@ Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by s
 
 **M13a L presentation / M aggregation:** weekly view of comparable unseen points by cutoff, viable first moves, cue dependence and delayed success after help. Show denominators, missing follow-ups, task conditions and original work. Never equate attempted count with retention. **M13b H only if interpretation is contentious:** examine held-out results before changing scheduler assumptions. If the dashboard doesn't change what the learner studies, simplify it.
 
-## M14 · Installable PWA (last milestone)
+## M14 · Installable PWA (last queued milestone)
 
 **M14a L/M:** package Manta as an installable Progressive Web App so one centrally updated web app works cleanly on iPad, Android, and desktop without native builds or App Store distribution:
 
@@ -123,3 +123,9 @@ Keep lesson, problem, quick check and exam blocks flat. Link sibling blocks by s
 - Add a minimal service worker for static app-shell assets only—never cache stale `/api/*`, auth, SSE streams, or exam-cutoff responses. Handle app updates cleanly without losing unsent drafts.
 - Document and verify a private HTTPS serving/tunneling path (e.g., Tailscale HTTPS or private reverse proxy, required by iOS Safari for service workers and standalone install; keep single-user server unexposed to the public internet).
 - **Acceptance:** install on iPad and Android in standalone mode, verify session persistence, draft autosave across app switches, clean update reload, and auth stability.
+
+## M15 · Native Manta widget design system (deferred, very late)
+
+**Status:** deferred idea; not in the implementation queue. Revisit after M14 and only when several real screens need shared reusable widgets.
+
+Design and build Manta's own widget system for exams, quizzes, progress views and similar study surfaces: shared layout, typography, spacing, controls, question/answer states, timers, progress indicators and data-display components used consistently instead of one-off UI. Tie every widget to the existing semantic theme variables so Manta, Dracula, Nord and Gruvbox work without component hex colors. Keep behavior server-authoritative and version saved specs, accessible with keyboard/focus, responsive on mobile, and covered by visual/browser tests. Prefer native deterministic components over embedding arbitrary generated HTML.

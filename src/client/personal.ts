@@ -80,6 +80,7 @@ export function usePersonal(
   const loadedRef = useRef(false)
   const conflictRef = useRef(false)
   const submittingRef = useRef(false)
+  const skipDraftSync = useRef(false)
   const chainRef = useRef<Promise<boolean>>(Promise.resolve(true))
   const elapsedBase = useRef({ ms: 0, at: performance.now() })
   const pending = state?.turns.at(-1)?.status === 'pending' ? state.turns.at(-1)!.id : undefined
@@ -130,6 +131,10 @@ export function usePersonal(
   }, [pending])
   // Autosave: debounce edits, create the first block on the first nonempty edit.
   useEffect(() => {
+    if (skipDraftSync.current) {
+      skipDraftSync.current = false
+      return
+    }
     draftRef.current = draft
     if (demo || !loadedRef.current || conflictRef.current || submittingRef.current) return
     if (draft === syncedRef.current) {
@@ -454,13 +459,37 @@ export function usePersonal(
     const turnId = crypto.randomUUID(),
       controller = new AbortController()
     let dispatched = false
+    let accepted = false
     let cancelled = false
+    let clearedComposer = false
+    const visible = !automatic
+    const restoreComposer = () => {
+      if (!clearedComposer || draftRef.current !== draftText) return
+      clearedComposer = false
+      editDraft(draftText)
+    }
+    if (visible) {
+      show([
+        {
+          role: 'user' as const,
+          text,
+          ...(previewAttachments?.length ? { attachments: previewAttachments } : {}),
+        },
+        { role: 'assistant', text: '', summary: '' },
+      ])
+      if (intent === 'message' && draft !== '') {
+        skipDraftSync.current = true
+        type('')
+        clearedComposer = true
+      }
+    }
     stop(() => () => {
       cancelled = true
     })
     draftRef.current = draftText
     try {
       if (!(await flush()) || conflictRef.current || !activeRef.current) {
+        if (!accepted) restoreComposer()
         fail(
           conflictRef.current
             ? 'This session changed in another tab. Resolve the conflict above before sending.'
@@ -468,7 +497,10 @@ export function usePersonal(
         )
         return
       }
-      if (cancelled) return
+      if (cancelled) {
+        if (!accepted) restoreComposer()
+        return
+      }
       const b = activeRef.current
       submittingRef.current = true
       const request: Submission = {
@@ -504,26 +536,14 @@ export function usePersonal(
             return rows.map((m, i) => (i === idx ? { ...m, [field]: (m[field] ?? '') + delta } : m))
           }),
         (revision) => {
+          accepted = true
           if (intent === 'message' && !automatic) {
             if (draftRef.current === draftText) editDraft('')
             syncedRef.current = ''
           }
           onAccepted?.()
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
-          show([
-            ...(automatic
-              ? []
-              : [
-                  {
-                    role: 'user' as const,
-                    text,
-                    ...(previewAttachments?.length
-                      ? { attachments: previewAttachments }
-                      : {}),
-                  },
-                ]),
-            { role: 'assistant', text: '' },
-          ])
+          if (!visible) show([{ role: 'assistant', text: '', summary: '' }])
           const cancel = async () => {
             try {
               await api(`turns/${turnId}/stop`, {})
@@ -554,6 +574,7 @@ export function usePersonal(
         )
     } catch (e) {
       if (!dispatched) {
+        restoreComposer()
         fail('Draft save failed. Copy your draft before reloading.')
         return
       }
@@ -568,6 +589,7 @@ export function usePersonal(
         }
       }
     } finally {
+      if (!accepted) restoreComposer()
       submittingRef.current = false
       show([])
       stop(undefined)
@@ -590,7 +612,7 @@ export function usePersonal(
       {
         role: 'assistant',
         text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
-        summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text,
+        summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text ?? (t.status === 'pending' ? '' : undefined),
         feedback: t.feedback,
         usage: t.artifacts?.find((artifact) => artifact.type === 'usage'),
         retryText: t.intent === 'message' && t.status !== 'pending' && ![recapPrompt, lessonOpening, legacyOpening].includes(t.userText) && !t.feedback?.length ? t.userText : undefined,
