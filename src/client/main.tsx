@@ -706,7 +706,6 @@ function PageAnnotationPopover({
 }
 function Turns({
   messages,
-  pinnedStep,
   onVisualAsk,
   onOpenCitation,
   onOpenNotebook,
@@ -722,7 +721,6 @@ function Turns({
   onRetry,
 }: {
   messages: Message[]
-  pinnedStep?: Message['artifact']
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
@@ -787,9 +785,7 @@ function Turns({
       <div key={i}>
         {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
         {m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
-        {m.artifact && (m.artifact === pinnedStep && pinnedStep.type === 'study-step' && pinnedStep.kind !== 'wrap' ? (
-          <small className="stepMarker" aria-label="Tutor step">↑ {pinnedStep.kind === 'check' ? 'Check' : 'Practice'} pinned above</small>
-        ) : (
+        {m.artifact && (
           <ArtifactView
             artifact={m.artifact}
             onOpen={onOpenCitation}
@@ -800,7 +796,7 @@ function Turns({
             onSaveProfile={onSaveProfile}
             onTaskChanged={onTaskChanged}
           />
-        ))}
+        )}
         {m.summary ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -1668,23 +1664,31 @@ function App() {
           Manta
         </div>
         <nav>
-          <button
-            className={current.id === -1 && (demo || !personal.active) ? 'selected' : ''}
+          {demo && <button
+            className={current.id === -1 ? 'selected' : ''}
             disabled={busy}
-            onClick={() => (demo ? navigate(-1) : personal.back())}
+            onClick={() => navigate(-1)}
           >
             <BookOpen />
             Today
-          </button>
+          </button>}
           {!demo && (
             <>
               <button disabled={busy} onClick={() => show('Courses')}>
                 <Library />
                 Courses
               </button>
-              {(['Study', 'History'] as const).map((group) => {
-                const entries = personal.blocks.filter(b => (b.status === 'finished') === (group === 'History'))
+              {(['Study', 'Sessions', 'History'] as const).map((group) => {
+                const entries = personal.blocks.filter(b => group === (b.status === 'finished' ? 'History' : b.status === 'paused' && b.title === 'Study session' ? 'Sessions' : 'Study'))
                 if (!entries.length) return null
+                if (group === 'Sessions' && entries.length > 1) return (
+                  <details className="olderSessions" key={group}>
+                    <summary>Paused sessions ({entries.length})</summary>
+                    {entries.map(b => <button key={b.id} disabled={busy} onClick={() => void personal.switchTo(b.id)}>
+                      {new Date(b.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </button>)}
+                  </details>
+                )
                 return <section key={group}>
                   <h4>{group}
                     {group === 'Study' && !personal.inCard && (
@@ -2030,7 +2034,6 @@ function App() {
                         <Turns
                           key={personal.active?.id}
                           messages={personal.messages}
-                          pinnedStep={personal.activeCard && personal.active?.problem ? personal.currentStep : undefined}
                           onOpenAnnotations={openAnnotations}
                           onEdit={!busy && personal.ready ? (text) => {
                             if (!roleLive(activeRole())) { show('Settings'); return false }

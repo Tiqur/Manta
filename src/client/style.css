@@ -353,6 +353,7 @@ h4 {
   font-size: 12px;
 }
 .workspace {
+  container-type: inline-size;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -1588,7 +1589,7 @@ input[type='checkbox']:disabled {
   .planPanel[data-open='false'] {
     display: block;
     position: absolute;
-    inset: 22px max(16px, calc((100% - 1440px) / 2 + 16px)) auto auto;
+    inset: 22px 28px auto auto;
     width: 310px;
     max-height: calc(100% - 44px);
     padding: 0;
@@ -2247,7 +2248,8 @@ input[type='checkbox']:disabled {
 .stepRecord .prose { font-size: 15px; margin: 0; }
 .stepRecord p, .studyCardTitle p, .pinnedStudyPrompt .prose { margin: 0; }
 .studyCardTitle { font-weight: 600; margin: 3px 0; }
-.stepMarker { color: var(--muted); font: 13px var(--reading); }
+.olderSessions summary { margin: 14px 13px; font: 14px var(--reading); color: var(--sub); cursor: pointer; }
+.sideBlockTitle { text-align: left; }
 .parked:has(strong) { width: 100%; }
 .parked small { color: var(--muted); }
 .parked .prose, .parked .prose p { font: 16px/1.4 var(--reading); margin: 0; }
