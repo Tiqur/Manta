@@ -67,6 +67,32 @@ export async function fixture() {
       images: 0,
       limit: 400000,
     })
+    if (last === 'Help me practice cancellation.') {
+      toolKit?.onArtifact?.({
+        type: 'study-card', kind: 'lesson', topic: 'Removable limits',
+        brief: 'Factor a difference of squares. Finish by explaining why cancellation is valid near the limit point.',
+      })
+      emit('Let’s work through one example, then try a fresh one.')
+      return
+    }
+    if (last.startsWith('Begin the lesson on this block')) {
+      toolKit?.onArtifact?.({ type: 'study-step', kind: 'check', text: 'Factor $x^2-4$.' })
+      emit('Start with a difference of squares.')
+      return
+    }
+    if (last === '(x-2)(x+2)') {
+      toolKit?.onArtifact?.({
+        type: 'study-step', kind: 'problem',
+        text: 'Evaluate $\\displaystyle \\lim_{x\\to 2}\\frac{x^2-4}{x-2}$ and explain why you can cancel even though the denominator vanishes at $x=2$.',
+      })
+      emit('Correct. Now apply that factorization to the limit.')
+      return
+    }
+    if (last.startsWith('Debrief the study block')) {
+      toolKit?.onArtifact?.({ type: 'study-card', kind: 'problem', topic: 'Evaluate $\\lim_{x\\to 3} (x^2-9)/(x-3)$.' })
+      emit('You factored correctly. Try explaining the cancellation on a fresh example.')
+      return
+    }
     summary('Keep the next step to one line; ask for the finite subcover by name.')
     if (chat.scratch) {
       emit('A side note: the finite-subcover step is the only place the compactness hypothesis is used.')
