@@ -14,6 +14,7 @@ import {
   isVisualSpec,
   type Chat,
   type Effort,
+  type PlanSessionOptions,
   type Provider,
   type VisualSpec,
 } from '../shared/chat.ts'
@@ -125,6 +126,7 @@ export function registerChat(
   models: ReturnType<typeof tutorModels>,
   run: typeof tutor,
   lib?: Library,
+  sessions?: { awaitCompiling: (timeoutMs?: number) => Promise<void> },
 ) {
   const running = new Map<string, AbortController>()
   type Params = { Params: { id: string } }
@@ -149,6 +151,10 @@ export function registerChat(
     if (s.uploadIds?.length && !vision) return res.code(400).send()
     const start = store.begin(s)
     if (start.existing) return start.existing
+    if (s.planSession && sessions) {
+      await sessions.awaitCompiling(18000)
+      if (res.raw.destroyed) return
+    }
     // Pages armed on this block ride this send once, unless the sender toggled
     // them off for a text-only send (header x-manta-attachments: 0).
     const wantsPages = s.intent === 'message' && !s.openLesson && !s.followupCard && req.headers['x-manta-attachments'] !== '0'
@@ -180,6 +186,7 @@ export function registerChat(
       dossier,
       memory,
       uploaded.images.length,
+      s.planSession,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -210,6 +217,7 @@ export function registerChat(
     dossier?: string,
     memory?: ReturnType<typeof planningMemory>,
     uploadedImageCount = 0,
+    planSession?: PlanSessionOptions,
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -271,6 +279,7 @@ export function registerChat(
         id && lib
           ? {
               dossier,
+              planSession: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) ? planSession : undefined,
               saveMemory: memory?.tool,
               adaptiveLesson: !!accepted && !!store.db.prepare(
                 "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",

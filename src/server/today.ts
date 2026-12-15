@@ -203,8 +203,9 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
       if (b.targetId && !target) reject('Unknown target')
       const deadline = b.deadline ? required(b.deadline) : null
       if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) reject('Invalid date')
+      const groupTitle = b.groupTitle ? required(b.groupTitle, 120) : null
       db.prepare(
-        'INSERT INTO tasks(id,title,targetId,day,reason,deadline) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO tasks(id,title,targetId,day,reason,deadline,groupTitle) VALUES(?,?,?,?,?,?,?)',
       ).run(
         randomUUID(),
         required(target?.title ?? b.title),
@@ -212,6 +213,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
         day(),
         required(b.reason ?? 'Manual'),
         deadline,
+        groupTitle,
       )
     } else if (b.action === 'manage') updateTask(db, b.id, b.operation)
     else if (b.action === 'carry')

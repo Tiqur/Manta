@@ -1054,12 +1054,15 @@ function App() {
   const [target, setTarget] = useState('')
   const [planRevision, refreshPlan] = useState(0)
   const [planOpen, openPlan] = useState(false)
+  const [planMinutes, setPlanMinutes] = useState<25 | 45 | 90>(45)
+  const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
   const addOfferedTasks = async (tasks: TaskOffer['tasks']) => {
     for (const task of tasks) {
       await api('today', {
         action: 'add',
         title: task.title,
+        ...(task.groupTitle ? { groupTitle: task.groupTitle } : {}),
         ...(task.targetId ? { targetId: task.targetId } : {}),
         ...(task.deadline ? { deadline: task.deadline } : {}),
         reason: task.reason ?? 'Suggested by tutor',
@@ -1284,6 +1287,29 @@ function App() {
     if (!status) return false
     const selected = resolvedChoice(role)
     return status.catalog[selected.provider]?.connected === true
+  }
+  const handleNewSession = async () => {
+    const hasWork = personal.messages.length > 0 || personal.cards.length > 0
+    if (
+      hasWork &&
+      !window.confirm(
+        'End the current session and start a new one? Your current session will be compiled into Memory (any paused study blocks remain resumable).',
+      )
+    )
+      return
+    await personal.newSession(roleLive('orchestrator') ? resolvedChoice('orchestrator') : undefined)
+    refreshPlan((n) => n + 1)
+  }
+  const handlePlanSession = async () => {
+    if (!roleLive('orchestrator')) {
+      show('Settings')
+      return
+    }
+    await personal.planSession(resolvedChoice('orchestrator'), {
+      minutes: planMinutes,
+      energy: planEnergy,
+    })
+    refreshPlan((n) => n + 1)
   }
   const activeRole = (): ModelRole => {
     if (!personal.inCard) return 'orchestrator'
@@ -1814,43 +1840,171 @@ function App() {
                 <Library />
                 Courses
               </button>
-              {(['Study', 'Sessions', 'History'] as const).map((group) => {
-                const entries = personal.blocks.filter(b => group === (b.status === 'finished' ? 'History' : b.status === 'paused' && b.title === 'Study session' ? 'Sessions' : 'Study'))
-                if (!entries.length) return null
-                if (group === 'Sessions' && entries.length > 1) return (
-                  <details className="olderSessions" key={group}>
-                    <summary>Paused sessions ({entries.length})</summary>
-                    {entries.map(b => <button key={b.id} disabled={busy} onClick={() => void personal.switchTo(b.id)}>
-                      {new Date(b.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                    </button>)}
-                  </details>
+              {(() => {
+                const digestMap = new Map(personal.sessionDigests.map((d) => [d.sessionId, d]))
+                const childrenByParent = new Map<string, typeof personal.sessionChildren>()
+                const childIdSet = new Set<string>()
+                const parentIdSet = new Set<string>()
+                for (const c of personal.sessionChildren) {
+                  childIdSet.add(c.blockId)
+                  parentIdSet.add(c.parentId)
+                  const list = childrenByParent.get(c.parentId) ?? []
+                  list.push(c)
+                  childrenByParent.set(c.parentId, list)
+                }
+                const activeBlocks = personal.blocks.filter(
+                  (b) =>
+                    b.status === 'active' ||
+                    (b.status === 'paused' && (childIdSet.has(b.id) || parentIdSet.has(b.id))),
                 )
-                return <section key={group}>
-                  <h4>{group}
-                    {group === 'Study' && !personal.inCard && (
-                      <button aria-label="New session" title="New session" disabled={busy} onClick={() => void personal.newSession()}><Plus /></button>
+                const pausedLegacySessions = personal.blocks.filter(
+                  (b) =>
+                    b.status === 'paused' && !childIdSet.has(b.id) && !parentIdSet.has(b.id),
+                )
+                const closedSessions = personal.blocks.filter(
+                  (b) => b.status === 'finished' && !childIdSet.has(b.id),
+                )
+                const closedSessionIds = new Set(closedSessions.map((b) => b.id))
+                const standaloneFinishedBlocks = personal.blocks.filter(
+                  (b) =>
+                    b.status === 'finished' &&
+                    childIdSet.has(b.id) &&
+                    !personal.sessionChildren.some(
+                      (c) => c.blockId === b.id && closedSessionIds.has(c.parentId),
+                    ),
+                )
+                return (
+                  <>
+                    <section key="Study">
+                      <h4>
+                        Session
+                        {!personal.inCard && (
+                          <button
+                            aria-label="New session"
+                            title="End current session and start a new one"
+                            disabled={busy}
+                            onClick={() => void handleNewSession()}
+                          >
+                            <Plus />
+                          </button>
+                        )}
+                      </h4>
+                      {activeBlocks.map((b) => (
+                        <button
+                          key={b.id}
+                          disabled={busy}
+                          className={
+                            b.id === personal.active?.id && !personal.viewing ? 'selected' : ''
+                          }
+                          onClick={() =>
+                            b.status === 'paused' ? void personal.switchTo(b.id) : personal.back()
+                          }
+                        >
+                          <i
+                            className={`dot ${b.status === 'active' ? 'dot-active' : 'dot-paused'}`}
+                          />
+                          <span className="sideBlockTitle">
+                            <Prose text={b.title} />
+                          </span>
+                          <small>{b.status}</small>
+                        </button>
+                      ))}
+                      {pausedLegacySessions.length > 0 && (
+                        <details className="olderSessions">
+                          <summary>Paused sessions ({pausedLegacySessions.length})</summary>
+                          {pausedLegacySessions.map((b) => (
+                            <button
+                              key={b.id}
+                              disabled={busy}
+                              className="sideClosedItem"
+                              onClick={() => void personal.switchTo(b.id)}
+                            >
+                              <i className="dot dot-paused" />
+                              <span className="sideBlockTitle">
+                                {b.title === 'Study session'
+                                  ? new Date(b.updatedAt).toLocaleString(undefined, {
+                                      dateStyle: 'medium',
+                                      timeStyle: 'short',
+                                    })
+                                  : b.title}
+                              </span>
+                            </button>
+                          ))}
+                        </details>
+                      )}
+                    </section>
+                    {(closedSessions.length > 0 || standaloneFinishedBlocks.length > 0) && (
+                      <section key="History" className="sideHistory">
+                        <h4>History</h4>
+                        {closedSessions.map((b) => {
+                          const digest = digestMap.get(b.id)
+                          const isEnding =
+                            digest?.state === 'ending' || personal.compilingIds.includes(b.id)
+                          const children = childrenByParent.get(b.id) ?? []
+                          const selected = personal.viewing?.id === b.id
+                          return (
+                            <div key={b.id} className="sideSessionGroup">
+                              <button
+                                disabled={busy}
+                                className={`sideClosedItem${selected ? ' selected' : ''}${isEnding ? ' sideEndingItem' : ''}`}
+                                onClick={() => void personal.viewBlock(b.id)}
+                              >
+                                <i
+                                  className={`dot ${isEnding ? 'dot-ending' : 'dot-closed'}`}
+                                />
+                                <span className="sideBlockTitle">
+                                  <Prose text={digest?.title ?? b.title} />
+                                </span>
+                                {isEnding && <small className="endingBadge">ending…</small>}
+                              </button>
+                              {children.length > 0 && (
+                                <details className="sideSessionChildren">
+                                  <summary>
+                                    {children.length} study{' '}
+                                    {children.length === 1 ? 'block' : 'blocks'}
+                                  </summary>
+                                  {children.map((c) => (
+                                    <button
+                                      key={c.blockId}
+                                      disabled={busy}
+                                      className={`sideChildItem${personal.viewing?.id === c.blockId ? ' selected' : ''}`}
+                                      onClick={() =>
+                                        c.status === 'paused'
+                                          ? void personal.switchTo(c.blockId)
+                                          : void personal.viewBlock(c.blockId)
+                                      }
+                                    >
+                                      <i
+                                        className={`dot ${c.status === 'paused' ? 'dot-paused' : 'dot-closed'}`}
+                                      />
+                                      <span className="sideBlockTitle">
+                                        <Prose text={c.title} />
+                                      </span>
+                                    </button>
+                                  ))}
+                                </details>
+                              )}
+                            </div>
+                          )
+                        })}
+                        {standaloneFinishedBlocks.map((b) => (
+                          <button
+                            key={b.id}
+                            disabled={busy}
+                            className={`sideClosedItem${personal.viewing?.id === b.id ? ' selected' : ''}`}
+                            onClick={() => void personal.viewBlock(b.id)}
+                          >
+                            <i className="dot dot-closed" />
+                            <span className="sideBlockTitle">
+                              <Prose text={b.title} />
+                            </span>
+                          </button>
+                        ))}
+                      </section>
                     )}
-                  </h4>
-                  {entries.map((b) => (
-                <button
-                  key={b.id}
-                  disabled={busy}
-                  className={b.id === personal.active?.id && !personal.viewing ? 'selected' : ''}
-                  onClick={() =>
-                    b.status === 'paused'
-                      ? void personal.switchTo(b.id)
-                      : b.status === 'finished'
-                        ? void personal.viewBlock(b.id)
-                        : personal.back()
-                  }
-                >
-                  <i className="dot d0" />
-                  <span className="sideBlockTitle"><Prose text={b.title} /></span>
-                  {b.status !== 'finished' && <small>{b.status}</small>}
-                </button>
-                  ))}
-                </section>
-              })}
+                  </>
+                )
+              })()}
             </>
           )}
           {demo &&
@@ -1938,13 +2092,13 @@ function App() {
               <button
                 type="button"
                 className="todayToggle"
-                aria-label="Today's tasks"
+                aria-label="Session Plan"
                 aria-expanded={planOpen}
                 aria-controls="today-plan"
                 onClick={() => openPlan((open) => !open)}
               >
                 <ListTodo />
-                Today
+                Plan
               </button>
               <button
                 type="button"
@@ -2076,17 +2230,44 @@ function App() {
                     personal.viewing ? (
                       <>
                         <BlockHeader
-                          role="Study block"
-                          title={personal.viewing.title}
-                          status={personal.viewing.status}
+                          role={personal.viewing.sessionDigest ? 'Closed session (read-only)' : 'Study block'}
+                          title={personal.viewing.sessionDigest?.title ?? personal.viewing.title}
+                          status={
+                            personal.viewing.sessionDigest?.state === 'ending'
+                              ? 'compiling…'
+                              : personal.viewing.status
+                          }
                           className="viewingHeader"
                         />
                         <div className="row actions">
-                          <span>{personal.viewing.status}</span>
+                          <span>
+                            {personal.viewing.sessionDigest
+                              ? `Closed ${personal.viewing.sessionDigest.day} · read-only`
+                              : personal.viewing.status}
+                          </span>
                           <button disabled={busy} onClick={() => personal.back()}>
-                            Back to Today
+                            Back to active session
                           </button>
                         </div>
+                        {personal.viewing.sessionDigest && (
+                          <section className="closedDigestBanner" aria-label="Session summary">
+                            {personal.viewing.sessionDigest.narrative && (
+                              <p>{personal.viewing.sessionDigest.narrative}</p>
+                            )}
+                            {personal.viewing.sessionDigest.openThreads.length > 0 && (
+                              <ul>
+                                {personal.viewing.sessionDigest.openThreads.map((t, i) => (
+                                  <li key={i}>{t}</li>
+                                ))}
+                              </ul>
+                            )}
+                            {personal.viewing.sessionDigest.nextCue && (
+                              <p className="closedDigestCue">
+                                <strong>Next cue:</strong> {personal.viewing.sessionDigest.nextCue}
+                              </p>
+                            )}
+                          </section>
+                        )}
                         <Turns
                           messages={personal.viewing.messages}
                           refreshGrades={personal.reloadGrades}
@@ -2143,7 +2324,7 @@ function App() {
                               </>
                             }
                           />
-                        ) : (personal.messages.length > 0 || personal.active?.problem) && (
+                        ) : (personal.messages.length > 0 || personal.active?.problem) ? (
                           <BlockHeader
                             role="Orchestrator"
                             title={personal.active?.title}
@@ -2151,6 +2332,55 @@ function App() {
                             timer={format(personal.elapsedSec)}
                             className="orchestratorRole"
                           />
+                        ) : (
+                          <section className="sessionBriefingHero" aria-label="Start session briefing">
+                            <div className="briefingEyebrow">Orchestrator · Deep Briefing</div>
+                            <h2>Ready to decide what to study?</h2>
+                            <p>
+                              Analyze your due reviews, recent failure modes, last session handoff, and deadlines to build today&apos;s Session Plan and launch Step 1.
+                            </p>
+                            <div className="briefingControls">
+                              <div className="briefingChips" role="group" aria-label="Session time">
+                                {([25, 45, 90] as const).map((m) => (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    className={planMinutes === m ? 'chipSelected' : ''}
+                                    disabled={busy}
+                                    onClick={() => setPlanMinutes(m)}
+                                  >
+                                    {m}m
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="briefingChips" role="group" aria-label="Energy level">
+                                {(['fresh', 'tired'] as const).map((level) => (
+                                  <button
+                                    key={level}
+                                    type="button"
+                                    className={planEnergy === level ? 'chipSelected' : ''}
+                                    disabled={busy}
+                                    onClick={() => setPlanEnergy(level)}
+                                  >
+                                    {level === 'fresh' ? 'Fresh' : 'Tired'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="briefingActions">
+                              <button
+                                type="button"
+                                className="primary"
+                                disabled={busy || !personal.ready}
+                                onClick={() => void handlePlanSession()}
+                              >
+                                {personal.compilingIds.length > 0
+                                  ? 'Plan my session (wrapping up last session…)'
+                                  : 'Plan my session'}
+                              </button>
+                              <small>or paste any problem below to jump straight in</small>
+                            </div>
+                          </section>
                         )}
                         {!personal.activeCard && personal.active?.problem && <Prose text={personal.active.problem} />}
                         {personal.activeAssignment && (

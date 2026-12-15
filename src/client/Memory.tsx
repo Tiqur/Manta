@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { api } from './api.ts'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { maxNotes, maxNoteLength, memoryLimit, type StudyMemory } from '../shared/memory.ts'
+import type { SessionDigest } from '../shared/chat.ts'
 
 type Overview = {
   counts: { turns: number; blocks: number; skills: number; observations: number }
@@ -54,6 +55,7 @@ export function MemoryPage({ onBack }: { onBack: () => void }) {
           </>}
         </section>
       </div>
+      <SessionArchivePanel />
     </div>
   </dialog>
 }
@@ -126,4 +128,98 @@ function MemoryPanel() {
       </div>
     ) : null)}
   </>
+}
+
+
+function SessionArchivePanel() {
+  const [query, setQuery] = useState('')
+  const [digests, setDigests] = useState<SessionDigest[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(() => {
+      setLoading(true)
+      const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''
+      void api(`sessions/digests${qs}`)
+        .then((res: { digests: SessionDigest[] }) => {
+          if (!active) return
+          setDigests(res.digests ?? [])
+          setError('')
+        })
+        .catch(() => {
+          if (active) setError('Could not load past sessions.')
+        })
+        .finally(() => {
+          if (active) setLoading(false)
+        })
+    }, query ? 180 : 0)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [query])
+
+  return (
+    <section className="memorySessions" aria-label="Searchable past sessions">
+      <div className="row between">
+        <div>
+          <h2>Past sessions (searchable)</h2>
+          <p>
+            Closed sessions are compiled into searchable digests. Only the most recent session handoff enters active Orchestrator context; older sessions stay searchable on demand.
+          </p>
+        </div>
+        <input
+          type="search"
+          className="sessionSearchInput"
+          placeholder="Search past sessions…"
+          aria-label="Search past sessions"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!loading && !digests.length && (
+        <p className="memoryEmpty">
+          {query.trim() ? 'No matching sessions found.' : 'No compiled past sessions yet. End a session to compile it here.'}
+        </p>
+      )}
+      {digests.length > 0 && (
+        <div className="sessionDigestList">
+          {digests.map((d) => {
+            const mins = Math.round(d.summary.elapsedMs / 60000)
+            const obs = d.summary.observations
+            return (
+              <article key={d.sessionId} className="memoryItem sessionDigestCard">
+                <div className="row between">
+                  <strong>{d.title}</strong>
+                  <small className={`digestState state-${d.state}`}>
+                    {d.state === 'ending' ? 'compiling…' : d.day}
+                  </small>
+                </div>
+                {d.narrative && <p className="digestNarrative">{d.narrative}</p>}
+                {d.openThreads.length > 0 && (
+                  <ul className="digestThreads">
+                    {d.openThreads.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                )}
+                {d.nextCue && (
+                  <p className="digestNextCue">
+                    <strong>Next cue:</strong> {d.nextCue}
+                  </p>
+                )}
+                <small className="digestMeta">
+                  {d.summary.childBlocks.length} study block(s) · {mins}m active · {obs.independent} independent / {obs.assisted} assisted / {obs.missed} missed
+                  {d.summary.failureModes.length ? ` · friction: ${d.summary.failureModes.join(', ')}` : ''}
+                </small>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
 }

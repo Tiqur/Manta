@@ -156,8 +156,43 @@ export type Assignment = {
   total: number
   parts: AssignmentPart[]
 }
+export type PlanSessionOptions = {
+  minutes?: number
+  energy?: 'fresh' | 'tired'
+}
+export type SessionDigestSummary = {
+  turnCount: number
+  elapsedMs: number
+  childBlocks: {
+    blockId: string
+    title: string
+    kind: string
+    status: string
+    elapsedMs: number
+  }[]
+  observations: {
+    independent: number
+    assisted: number
+    missed: number
+  }
+  failureModes: string[]
+  parkedQuestions: string[]
+}
+export type SessionDigest = {
+  sessionId: string
+  state: 'ending' | 'ready' | 'failed'
+  day: string
+  title: string
+  summary: SessionDigestSummary
+  narrative: string | null
+  openThreads: string[]
+  nextCue: string | null
+  createdAt: number
+  compiledAt: number | null
+}
 export type TaskOfferItem = {
   title: string
+  groupTitle?: string
   reason?: string
   targetId?: string
   deadline?: string
@@ -261,6 +296,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
         const t = task as TaskOfferItem
         return (
           title(t.title, 200) &&
+          (t.groupTitle === undefined || title(t.groupTitle, 120)) &&
           (t.reason === undefined || title(t.reason, 200)) &&
           (t.targetId === undefined || (!!t.targetId && id(t.targetId))) &&
           (t.deadline === undefined || date(t.deadline))
@@ -421,6 +457,8 @@ export type Submission = Choice & {
   editTurnId?: string
   /** Pending image uploads claimed by this message, in display order. */
   uploadIds?: string[]
+  /** Runs a proactive deep-briefing session planning turn. */
+  planSession?: PlanSessionOptions
   blockId: string
   turnId: string
   revision: number
@@ -455,7 +493,27 @@ export type Turn = {
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
-  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1) + (v.uploadIds === undefined ? 0 : 1)
+  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1) + (v.uploadIds === undefined ? 0 : 1) + (v.planSession === undefined ? 0 : 1)
+  const planOk =
+    v.planSession === undefined ||
+    (v.intent === 'message' &&
+      v.evidence === undefined &&
+      v.followupCard === undefined &&
+      v.openLesson === undefined &&
+      v.editTurnId === undefined &&
+      v.uploadIds === undefined &&
+      !!v.planSession &&
+      typeof v.planSession === 'object' &&
+      !Array.isArray(v.planSession) &&
+      Object.keys(v.planSession).every((k) => k === 'minutes' || k === 'energy') &&
+      (v.planSession.minutes === undefined ||
+        (typeof v.planSession.minutes === 'number' &&
+          Number.isFinite(v.planSession.minutes) &&
+          v.planSession.minutes >= 5 &&
+          v.planSession.minutes <= 240)) &&
+      (v.planSession.energy === undefined ||
+        v.planSession.energy === 'fresh' ||
+        v.planSession.energy === 'tired'))
   return (
     !!v &&
     Object.keys(v).length === 8 + extras &&
@@ -463,7 +521,9 @@ export function isSubmission(value: unknown): value is Submission {
       (Array.isArray(v.uploadIds) && v.uploadIds.length >= 1 && v.uploadIds.length <= 4 &&
         v.uploadIds.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) &&
         new Set(v.uploadIds).size === v.uploadIds.length &&
-        v.intent === 'message' && v.followupCard === undefined && v.openLesson === undefined)) &&
+        v.intent === 'message' && v.followupCard === undefined && v.openLesson === undefined &&
+        v.editTurnId === undefined && v.planSession === undefined)) &&
+    planOk &&
     (v.editTurnId === undefined ||
       (typeof v.editTurnId === 'string' && v.editTurnId === v.turnId && v.intent === 'message' &&
         v.followupCard === undefined && v.openLesson === undefined && v.evidence === undefined)) &&

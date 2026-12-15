@@ -5,6 +5,8 @@ import type {
   Choice,
   ContextSnapshot,
   Message,
+  PlanSessionOptions,
+  SessionDigest,
   StudyBrief,
   StudyQueueItem,
   Submission,
@@ -52,9 +54,32 @@ type Snapshot = {
   active: Active | null
   turns: Turn[]
   parked: Parked[]
+  sessionDigests?: {
+    sessionId: string
+    state: 'ending' | 'ready' | 'failed'
+    day: string
+    title: string
+    createdAt: number
+    compiledAt: number | null
+  }[]
+  sessionChildren?: {
+    parentId: string
+    blockId: string
+    kind: string
+    title: string
+    status: string
+    elapsedMs: number
+    updatedAt: number
+  }[]
 }
 export type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'offline' | 'conflict'
-type Viewing = { id: string; title: string; status: string; turns: Turn[] }
+type Viewing = {
+  id: string
+  title: string
+  status: string
+  turns: Turn[]
+  sessionDigest?: SessionDigest | null
+}
 
 function isConflict(e: unknown) {
   const body = (e as { body?: { current?: unknown } })?.body
@@ -74,6 +99,7 @@ export function usePersonal(
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
   const [elapsedSec, setElapsedSec] = useState(0)
   const [viewing, setViewing] = useState<Viewing>()
+  const [compilingIds, setCompilingIds] = useState<string[]>([])
   const activeRef = useRef<Active | null>(null)
   const stateRef = useRef<Snapshot | undefined>(undefined)
   const draftRef = useRef(draft)
@@ -110,6 +136,25 @@ export function usePersonal(
   useEffect(() => {
     if (!demo) void load().catch(() => fail('Cannot load session. Reload to try again.'))
   }, [])
+  useEffect(() => {
+    if (demo) return
+    const endingInDb = (state?.sessionDigests ?? [])
+      .filter((d) => d.state === 'ending')
+      .map((d) => d.sessionId)
+    if (!compilingIds.length && !endingInDb.length) return
+    const timer = setInterval(async () => {
+      try {
+        const res = (await api('sessions/status')) as { compilingIds: string[] }
+        setCompilingIds(res.compilingIds ?? [])
+        if (!(res.compilingIds ?? []).length) {
+          await load(true)
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [compilingIds.length, state?.sessionDigests?.filter((d) => d.state === 'ending').length])
   useEffect(() => {
     if (!pending) return
     let checking = false
@@ -298,22 +343,21 @@ export function usePersonal(
     setViewing(undefined)
     await load()
   }
-  async function newSession() {
+  async function newSession(choice?: Choice) {
     if (demo) return
     if (!(await flush()) || conflictRef.current) {
       fail('Save first, then start a new session.')
       return
     }
     try {
-      await api('blocks', {
+      const res = (await api('sessions/start', {
         id: crypto.randomUUID(),
-        title: 'Study session',
-        mode: 'learn',
-        problem: '',
-        draft: '',
-      })
+        ...(choice ? choice : {}),
+      })) as { workspace: Snapshot; compilingIds?: string[] }
       setViewing(undefined)
-      await load()
+      setCompilingIds(res.compilingIds ?? [])
+      if (res.workspace) applySnapshot(res.workspace)
+      else await load()
     } catch {
       fail('Could not start a new session.')
     }
@@ -388,8 +432,17 @@ export function usePersonal(
   async function viewBlock(id: string) {
     if (demo) return
     try {
-      const b = (await api('blocks/' + id)) as Active & { turns: Turn[] }
-      setViewing({ id, title: b.title, status: b.status, turns: b.turns })
+      const b = (await api('blocks/' + id)) as Active & {
+        turns: Turn[]
+        sessionDigest?: SessionDigest | null
+      }
+      setViewing({
+        id,
+        title: b.title,
+        status: b.status,
+        turns: b.turns,
+        sessionDigest: b.sessionDigest ?? null,
+      })
     } catch {
       fail('Could not open that session.')
     }
@@ -457,6 +510,7 @@ export function usePersonal(
     onAccepted?: () => void,
     editTurnId?: string,
     uploadIds?: string[],
+    planSession?: PlanSessionOptions,
   ) {
     const automatic = followupCard || openLesson
     const turnId = editTurnId ?? crypto.randomUUID(),
@@ -496,6 +550,16 @@ export function usePersonal(
     })
     draftRef.current = draftText
     try {
+      if (!activeRef.current && planSession) {
+        const b = (await api('blocks', {
+          id: crypto.randomUUID(),
+          title: 'Study session',
+          mode: 'learn',
+          problem: '',
+          draft: '',
+        })) as Active
+        patchState(b)
+      }
       if (!(await flush()) || conflictRef.current || !activeRef.current) {
         if (!accepted) restoreComposer()
         fail(
@@ -523,6 +587,7 @@ export function usePersonal(
         ...(openLesson ? { openLesson } : {}),
         ...(editTurnId ? { editTurnId } : {}),
         ...(uploadIds?.length ? { uploadIds } : {}),
+        ...(planSession ? { planSession } : {}),
       }
       dispatched = true
       const result = await stream(
@@ -719,6 +784,33 @@ export function usePersonal(
       submit(choice, recapPrompt, 'message', draftRef.current, undefined, id),
     openLesson: (choice: Choice) =>
       submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
+    planSession: (choice: Choice, opts: PlanSessionOptions) => {
+      const label = [
+        'Plan my session',
+        opts.minutes ? `(${opts.minutes}m` : '',
+        opts.energy ? `${opts.minutes ? ', ' : '('}${opts.energy})` : opts.minutes ? ')' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      return submit(
+        choice,
+        label,
+        'message',
+        draftRef.current,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        opts,
+      )
+    },
+    compilingIds,
+    sessionDigests: state?.sessionDigests ?? [],
+    sessionChildren: state?.sessionChildren ?? [],
     viewBlock,
     readCard: async (id: string) => {
       const block = (await api('blocks/' + encodeURIComponent(id))) as Active & {

@@ -8,6 +8,7 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { registerRelay } from '../../src/server/relay.ts'
+import { registerSessions } from '../../src/server/sessions.ts'
 import type { tutorModels } from '../../src/server/runtime.ts'
 
 async function setup(holdVisual?: Promise<void>) {
@@ -37,6 +38,7 @@ async function setup(holdVisual?: Promise<void>) {
       }
     | undefined
   registerRelay(app, dir, store)
+  const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace)
   registerChat(
     app,
     store,
@@ -313,6 +315,7 @@ async function setup(holdVisual?: Promise<void>) {
       } else emit('saved answer')
     },
     lib,
+    sessions,
   )
   return {
     app,
@@ -567,7 +570,7 @@ test('empty chat hides problem controls until there is work', async ({ page }) =
   }
 })
 
-test('recovery: autosave, switch, park and two-tab conflict', async ({ page }) => {
+test('recovery: autosave, new session, park and two-tab conflict', async ({ page }) => {
   const { app, url } = await setup()
   try {
     await page.goto(url)
@@ -582,14 +585,12 @@ test('recovery: autosave, switch, park and two-tab conflict', async ({ page }) =
     await expect(draft).toHaveValue('')
     await draft.fill('second draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
-    await page.getByRole('button', { name: /paused/ }).click()
-    await expect(draft).toHaveValue('first draft')
 
     await page.getByRole('button', { name: 'Park question' }).click()
     await expect(draft).toHaveValue('')
     await page.getByRole('button', { name: /Parked/ }).click()
-    await page.getByRole('button', { name: 'first draft' }).click()
-    await expect(draft).toHaveValue('first draft')
+    await page.getByRole('button', { name: 'second draft' }).click()
+    await expect(draft).toHaveValue('second draft')
 
     await draft.fill('block three')
     await expect(page.getByText('Draft saved')).toBeVisible()
@@ -781,7 +782,7 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(composer).toHaveValue('')
     await page.getByLabel('Message tutor').fill('keep my draft')
     await expect(page.getByText('Draft saved')).toBeVisible()
-    const planner = page.getByLabel('Today planner')
+    const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner).toBeVisible()
     await expect(page.getByRole('button', { name: /^(Plan|Collapse Today)$/ })).toHaveCount(0)
     const workspace = (await page.locator('.workspaceBody').boundingBox())!
@@ -883,7 +884,7 @@ test('Orchestrator sees the study queue and archives a queued card only after co
     const confirm = page.getByLabel('Suggested card archive')
     await expect(confirm).toBeVisible()
     await expect(confirm).toContainText('Queued lesson')
-    const planner = page.getByLabel('Today planner')
+    const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner.getByRole('region', { name: 'Study queue' })).toContainText('Queued lesson')
     const queue = await app.inject('/api/workspace')
     expect(queue.json().studyQueue.some((item: { blockId: string }) => item.blockId === 'queued-card')).toBe(true)
@@ -920,9 +921,9 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
     await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
     await expect(page.locator('.orchestratorPeekBody')).toBeVisible()
     await expect(page.locator('.orchestratorPeekBody')).toContainText('Open the card to start.')
-    const planner = page.getByLabel('Today planner')
+    const planner = page.getByRole('region', { name: 'Session Plan' })
     const queue = planner.getByRole('region', { name: 'Study queue' })
-    await expect(page.getByLabel("Today's tasks")).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Session Plan', exact: true })).toBeHidden()
     await page.setViewportSize({ width: 2400, height: 1000 })
     await expect.poll(async () => planner.evaluate(el => innerWidth - el.getBoundingClientRect().right)).toBeLessThan(40)
     await page.setViewportSize({ width: 1800, height: 900 })
@@ -944,7 +945,7 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
     await expect(queue).toContainText('Queue skill')
     await expect(queue.getByRole('button', { name: 'Open' })).toBeVisible()
     await page.reload()
-    await expect(page.getByLabel('Today planner').getByRole('region', { name: 'Study queue' })).toContainText('Completed (1)')
+    await expect(page.getByRole('region', { name: 'Session Plan' }).getByRole('region', { name: 'Study queue' })).toContainText('Completed (1)')
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -982,7 +983,7 @@ test('study block titles render math in the header and queue, and orchestrator o
     const headerTitle = active.locator('.stickyStudyTask')
     await expect(headerTitle.locator('.katex')).toBeVisible()
     await expect(headerTitle).not.toContainText('$Av')
-    const queue = page.getByLabel('Today planner').getByRole('region', { name: 'Study queue' })
+    const queue = page.getByRole('region', { name: 'Session Plan' }).getByRole('region', { name: 'Study queue' })
     await expect(queue.locator('.queueTitle .katex').first()).toBeVisible()
     await expect(queue).not.toContainText('$Av')
     await page.getByRole('button', { name: 'Orchestrator · View plan' }).click()
@@ -1392,7 +1393,7 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     expect(today.tasks.map((task: { title: string }) => task.title)).toEqual(
       Array.from({ length: 9 }, (_, i) => `Test task ${i + 2}`),
     )
-    const planner = page.getByLabel('Today planner')
+    const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
     const dock = (await planner.boundingBox())!
     const chat = (await page.locator('footer .column').boundingBox())!
@@ -1455,8 +1456,8 @@ test('narrow screens show Today as a popup without shifting the chat', async ({ 
     })
     await page.setViewportSize({ width: 480, height: 800 })
     await page.goto(url)
-    const planner = page.getByLabel('Today planner')
-    const toggle = page.getByRole('button', { name: "Today's tasks" })
+    const planner = page.getByRole('region', { name: 'Session Plan' })
+    const toggle = page.getByRole('button', { name: 'Session Plan', exact: true })
     await expect(toggle).toBeVisible()
     await expect(planner).toBeHidden()
     const column = (await page.locator('footer .column').boundingBox())!
@@ -1469,8 +1470,8 @@ test('narrow screens show Today as a popup without shifting the chat', async ({ 
     const shifted = (await page.locator('footer .column').boundingBox())!
     expect(shifted.x).toBeCloseTo(column.x, 0)
     expect(shifted.width).toBeCloseTo(column.width, 0)
-    await expect(page.getByRole('button', { name: 'Close Today' })).toBeVisible()
-    await page.getByRole('button', { name: 'Close Today' }).click()
+    await expect(page.getByRole('button', { name: 'Close Session Plan' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close Session Plan' }).click()
     await expect(planner).toBeHidden()
   } finally {
     app.server.closeAllConnections()
@@ -1515,7 +1516,7 @@ test('study memory: automatic receipt, edit, new prompt, manual note and removal
     await expect(panel.getByRole('checkbox')).not.toBeChecked()
     await page.setViewportSize({ width: 390, height: 844 })
     await panel.getByText('Back to chat').click()
-    for (const label of ['Memory', 'Context window', "Today's tasks"])
+    for (const label of ['Memory', 'Context window', 'Session Plan'])
       await expect(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 })
   } finally { await app.close() }
 })

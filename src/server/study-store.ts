@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
 import { registerMemory } from './memory.ts'
+import { SESSIONS_SQL, getSessionDigest } from './sessions.ts'
 import { cardLinks } from './card-links.ts'
 import { buildAssignments, buildStudyBrief } from './assignments.ts'
 import {
@@ -146,7 +147,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 9 ||
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
-      version === 16 || version === 17 || version === 18
+      version === 16 || version === 17 || version === 18 || version === 19
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -185,6 +186,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         db.exec('ALTER TABLE blocks ADD COLUMN archivedAt INTEGER')
       if (version < 17) db.exec('PRAGMA user_version=17')
       if (version < 18) db.exec(`${CHAT_UPLOADS_SQL} PRAGMA user_version=18`)
+      if (version < 19) {
+        db.exec(SESSIONS_SQL)
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='groupTitle'").get())
+          db.exec('ALTER TABLE tasks ADD COLUMN groupTitle TEXT')
+        db.exec('PRAGMA user_version=19')
+      }
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -213,6 +220,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db.exec(TODAY_SQL)
     makeFts(db)
     db.exec(`${TURN_EDITS_SQL}; ${CHAT_UPLOADS_SQL} PRAGMA user_version=18`)
+    db.exec(SESSIONS_SQL)
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='groupTitle'").get())
+      db.exec('ALTER TABLE tasks ADD COLUMN groupTitle TEXT')
+    db.exec('PRAGMA user_version=19')
   })
   function makeHistoryFts(handle: typeof db) {
     try {
@@ -345,6 +356,16 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'SELECT id,blockId,question,createdAt FROM parked WHERE restoredAt IS NULL ORDER BY createdAt,rowid',
         )
         .all(),
+      sessionDigests: db
+        .prepare('SELECT sessionId, state, day, title, createdAt, compiledAt FROM session_digests ORDER BY createdAt DESC, rowid DESC')
+        .all(),
+      sessionChildren: db
+        .prepare(
+          `SELECT sc.parentId, sc.blockId, sc.kind, b.title, b.status, b.elapsedMs, b.updatedAt
+           FROM study_cards sc JOIN blocks b ON b.id=sc.blockId
+           ORDER BY sc.afterOrdinal, sc.rowid`,
+        )
+        .all(),
     }
   }
   function writable(key: string, revision: unknown, resume = false) {
@@ -392,6 +413,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         ...block(key),
         turns: turns.all(key).map((r) => turnOut(r as never)),
         brief: buildStudyBrief(db, key, clock()),
+        sessionDigest: getSessionDigest(db, key),
       }
     }),
   )
@@ -1129,5 +1151,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db,
     fts,
     historyFts,
+    atomic,
+    workspace,
   }
 }

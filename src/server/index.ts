@@ -4,6 +4,7 @@ import serveStatic from '@fastify/static'
 import { resolve } from 'node:path'
 import { providers } from '../shared/chat.ts'
 import { registerChat } from './chat.ts'
+import { registerSessions } from './sessions.ts'
 import { registerLibrary } from './library.ts'
 import { registerRelay } from './relay.ts'
 import { credentialStore } from './storage.ts'
@@ -31,7 +32,11 @@ app.addHook('onRequest', async (req, res) => {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
-  const chat = registerChat(app, store, models, tutor, lib)
+  const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
+    models,
+    run: tutor,
+  })
+  const chat = registerChat(app, store, models, tutor, lib, sessions)
   registerRelay(
     app,
     dir,

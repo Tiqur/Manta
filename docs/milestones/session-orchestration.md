@@ -1,0 +1,147 @@
+# Session Orchestration, Lifecycle & Session Plan
+
+This document specifies the design, rationale, invariants, and implementation status for Manta's proactive Orchestrator, single-active-session lifecycle, session compilation pipeline, searchable session memory, sidebar overhaul, and nested **Session Plan** UI.
+
+It is written so any human or agent picking up Manta understands *why* each decision exists and which invariants must not be broken.
+
+---
+
+## 1. Problem Statement & Motivation
+
+Before this change, Manta had strong evidence/memory plumbing (`dossier.ts`, M8 observations, M9 scheduler, `history_fts`, `study_cards`), yet the actual study experience felt **reactive** and **cluttered**:
+
+1. **Passive Orchestrator ("I'm guiding it instead of it guiding me"):**
+   - Sessions didn't start until the learner typed the first nonempty draft (`src/client/personal.ts`).
+   - The Orchestrator system prompt (`src/server/runtime.ts`) told the model to *"Follow the latest explicit learner request"* and *"discuss planning only when asked"*, so even though it received a 6,000-token dossier on every turn, it waited to be told what to do.
+   - `GET /api/today` computed ranked suggestions, but neither `Today.tsx` nor the Orchestrator used them.
+   - On block `Finish`, the Orchestrator improvised one step at a time without a durable session agenda.
+2. **Zombie Sessions (`Paused sessions (38)`):**
+   - Clicking `+ New session` merely paused the previous `"Study session"` block and created another untitled `"Study session"`. Because learners rarely remember to manually click "End", dozens of paused sessions piled up.
+3. **Undifferentiated Sidebar & History:**
+   - Every item in `HISTORY` rendered with the exact same bright accent dot (`.dot.d0`) as the active session, eliminating visual hierarchy.
+   - `HISTORY` flattened individual child study blocks (`Limits practice set (Part 1 of 3)...`) into a single list detached from the session that ran them.
+4. **Disconnected Today vs. Study Queue:**
+   - The right-hand panel split "Today" (flat checkboxes) and "Study queue" (cards), with no grouping/nesting, no inline rationale/details on click, and minimal visual status differentiation.
+
+---
+
+## 2. Core Invariants (Do Not Break)
+
+Future agents modifying sessions, planning, or history MUST preserve these invariants:
+
+1. **Single Active Orchestrator Session:**
+   - In normal UX (`POST /api/sessions/start`), at most **one** Orchestrator session is active at a time. Starting a new session explicitly closes any prior open Orchestrator session(s) (`active` or `paused` learn blocks not in `study_cards` or `card_links`).
+   - Empty sessions (0 completed turns and 0 child study cards) are closed/discarded silently without running an LLM compile.
+   - Note: `POST /api/blocks` remains backward-compatible for low-level tests and study cards.
+2. **Deterministic-First Compilation (Never Lose Data on LLM Failure):**
+   - Closing a non-empty session **synchronously** writes a deterministic digest to `session_digests` inside the same SQLite transaction that closes the session block (recording child blocks, active time, M8 observations, failure modes, unresolved parked questions, and unfinished tasks).
+   - The LLM narrative compile (`title`, `narrative`, `openThreads`, `nextCue`) runs **asynchronously** after the close transaction commits. If the user is offline, unauthenticated, or the provider errors/times out, the session is still cleanly closed and its deterministic digest is intact and searchable.
+   - **Never claim mastery in a digest:** Session digests summarize *recorded work and friction*, never certifying mastery. M8/M9 remain the sole authority for mastery and scheduling.
+3. **Optimistic Close + Planning Barrier (Async Write, Barrier on Read):**
+   - Ending a session transitions the old session immediately to `ending` (pulsing indicator in sidebar) and opens the new `active` session right away—the learner is never blocked by a modal spinner.
+   - When the learner triggers **Plan my session** in the new session, `POST /api/chat` awaits any in-flight compile promise via `sessions.awaitCompiling(timeoutMs)` (default 18s) before building the dossier and invoking the Orchestrator.
+   - If the learner pastes a specific problem directly into the composer instead of clicking **Plan my session**, it skips the barrier and responds immediately.
+4. **Closed Sessions Are Read-Only:**
+   - Once an Orchestrator session is `finished` (closed), opening it from History shows its transcript, compiled digest banner, and child blocks in read-only mode (no live composer).
+5. **Searchable Session Memory Without Context Bloat:**
+   - Every compiled session digest is indexed into `history_fts` (`kind='session'`).
+   - Always-on Orchestrator context includes **only** the single most recent closed session's handoff (bounded ~200 tokens) plus deterministic **Priority Signals** at the top of `dossier.ts`.
+   - All older sessions stay at 0 always-on tokens and are retrievable on demand via `search_history` (for the Orchestrator) and via the searchable **Past Sessions** list on the `Memory` page (for the learner).
+6. **Session Plan (formerly Today) Preserves Evidence Integrity:**
+   - Renaming `Today` to **Session Plan** and adding 1-level nesting (`groupTitle`) and click-to-expand details never changes M8/M9 rules: manual completion never grants mastery credit, and target-linked tasks still complete only via qualifying independent revision-0 observations.
+
+---
+
+## 3. Session State Machine & Flow
+
+### Session States
+
+| State | DB Representation | Sidebar Visual | Behavior |
+|---|---|---|---|
+| **Active** | `blocks.status = 'active'` (no `session_digests` row) | Glowing accent dot (`.dot-active`), highlighted row | Live Orchestrator workspace; composer enabled; can launch study cards. |
+| **Ending (Compiling)** | `blocks.status = 'finished'`, `session_digests.state = 'ending'` | Pulsing accent/gold dot (`.dot-ending`), `compiling…` label | Read-only. Deterministic digest already committed; LLM narrative compile running in background. |
+| **Closed (Ready / Failed)** | `blocks.status = 'finished'`, `session_digests.state IN ('ready','failed')` | Dimmed muted outline dot (`.dot-closed`), dimmed text | Read-only archive. Shows compiled title + digest banner when opened. Indexed in `history_fts` and visible in `Memory`. |
+
+### End-to-End Flow: Starting a New Session & Deep Planning
+
+1. **Learner clicks `+ New session`:**
+   - If the active Orchestrator session has turns or child study cards, the UI prompts: *"End current session and start a new one?"* (mentioning that any paused study blocks remain resumable).
+   - If the active session is empty (0 turns, 0 cards), it skips confirmation.
+2. **`POST /api/sessions/start` executes atomically:**
+   - Flushes/idles any active timer.
+   - Closes all open Orchestrator sessions (`active` or `paused` learn blocks without `study_cards`/`card_links`).
+   - For each non-empty closed session: computes the deterministic rollup (`compileDeterministicSession`), inserts `session_digests` (`state = 'ending'` if a connected model choice is provided, else `'ready'`), and indexes the digest into `history_fts`.
+   - Creates the new `active` Orchestrator session (`blocks` row) and immediately returns `{ workspace, endedSessionIds, compilingIds }`.
+3. **Background LLM Narrative Compile (semi-deterministic handoff):**
+   - Scoped strictly to the closing session's deterministic rollup + its completed turns + parked questions (never the full semester dossier, keeping it fast and cheap).
+   - Produces strict JSON:
+     - `title` (3–6 words, replaces generic `"Study session"` in `blocks.title` and `session_digests.title`)
+     - `narrative` (1–3 sentences of recorded work and progress, zero fake mastery claims)
+     - `openThreads` (1–3 concrete friction points, misconceptions, or unfinished threads)
+     - `nextCue` (1-sentence concrete handoff for the next Orchestrator)
+   - Updates `session_digests` (`state = 'ready'`), updates `blocks.title`, and refreshes the `history_fts` entry. On error/timeout, marks `state = 'failed'` while preserving the deterministic digest.
+4. **Learner clicks `Plan my session` in the new session:**
+   - Optional 1-click chips let the learner set time (`25m` / `45m` / `90m`) and energy (`Fresh` / `Tired`).
+   - Client submits `POST /api/chat` with `planSession: { minutes, energy }`.
+   - Server awaits `sessions.awaitCompiling(18000)` (if a prior session is still compiling), then builds the fresh dossier (which now includes the **Priority Signals** header and the newly compiled **Last Session Handoff**).
+   - Orchestrator runs in **Deep Briefing** mode: inspects priority signals, optionally calls `get_target_history` / `search_history` / `search_files` on top risky targets, proposes a 2–4 step Session Plan via `offer_task` (with `groupTitle` nesting and concise `reason`), and immediately emits the first `offer_study_card` so the learner just clicks **Start**.
+
+---
+
+## 4. Schema (v17) & API Contracts
+
+### SQLite Migration (`user_version = 17`)
+
+```sql
+CREATE TABLE IF NOT EXISTS session_digests(
+  sessionId TEXT PRIMARY KEY REFERENCES blocks(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK(state IN ('ending','ready','failed')),
+  day TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summaryJson TEXT NOT NULL,
+  narrative TEXT,
+  openThreads TEXT,
+  nextCue TEXT,
+  createdAt INTEGER NOT NULL,
+  compiledAt INTEGER
+) STRICT;
+
+ALTER TABLE tasks ADD COLUMN groupTitle TEXT;
+```
+
+- `history_fts` stores session digests with `kind = 'session'`, `blockId = sessionId`, `refId = sessionId`, `body = title + narrative + openThreads + nextCue + deterministic highlights`.
+
+### API Endpoints
+
+- **`POST /api/sessions/start`**
+  - Body: `{ id?: string, provider?: Provider, model?: string, effort?: Effort }`
+  - Ends open Orchestrator sessions, runs deterministic compile, launches async LLM compile when connected credentials + model are provided, creates new active session, returns `{ workspace, endedSessionIds, compilingIds }`.
+- **`GET /api/sessions/digests?q=...`**
+  - Returns compiled session digests ordered newest-first, optionally filtered by FTS/LIKE query `q`, plus `compilingIds`. Used by the `Memory` page and sidebar status polling.
+- **`POST /api/chat` (`planSession` extension)**
+  - Accepts optional `planSession?: { minutes?: number; energy?: 'fresh' | 'tired' }`.
+  - Awaits any in-flight session compile barrier before building the dossier and running the proactive briefing prompt.
+- **`POST /api/today` (`groupTitle` extension)**
+  - `action: 'add'` accepts optional `groupTitle?: string` (1-level nesting label).
+
+---
+
+## 5. Implementation Status & Handoff
+
+### Implemented & Verified
+- [x] **Schema v17 (`study-store.ts`):** `session_digests` table, `tasks.groupTitle` column, FTS indexing for `kind='session'`, and workspace snapshot enrichment (`sessionStates`, `sessionChildren`).
+- [x] **Session Lifecycle & Compiler (`src/server/sessions.ts`):** Deterministic rollup compiler, single-active-session `POST /api/sessions/start`, async LLM structured narrative compiler (`title`, `narrative`, `openThreads`, `nextCue`), `awaitCompiling` barrier with timeout fallback, and `GET /api/sessions/digests` search endpoint.
+- [x] **Dossier Priority Signals & Last-Session Handoff (`src/server/dossier.ts`):** Deterministic `## Priority signals` header (top overdue targets, 7-day dominant failure modes, paused blocks, parked count) and bounded `Last session handoff` section.
+- [x] **Proactive Orchestrator & Deep Briefing (`src/server/chat.ts`, `src/server/runtime.ts`, `src/shared/chat.ts`):** `planSession` barrier + deep-briefing prompt, proactive default Orchestrator posture (preserving pasted-problem override), and `groupTitle` support in `offer_task` / `task-links.ts`.
+- [x] **Session Plan UI (`src/client/Today.tsx`, `src/client/style.css`):** Renamed to **Session Plan**, 1-level `groupTitle` nesting, click-to-expand inline details (`reason`, deadline, quick check), and theme-aware semantic status colors.
+- [x] **Sidebar, Empty-Session Briefing Card & Read-Only Closed View (`src/client/main.tsx`, `src/client/personal.ts`, `src/client/style.css`):** Semantic dots (`active` glowing, `ending` pulsing, `closed` dimmed), History grouped by closed sessions with collapsible child blocks, end-session confirmation on `+ New session`, **Plan my session** hero card with time/energy chips, and read-only closed session digest banner.
+- [x] **Memory Page Searchable Sessions (`src/client/Memory.tsx`):** Searchable **Past sessions** archive showing compiled digests, open threads, and next cues.
+- [x] **Unit Tests (`tests/unit/sessions.test.ts`):** Covers deterministic compile, single-active-session closing, empty session discard, async LLM compile + barrier + timeout fallback, FTS searchability, dossier priority signals + handoff, and `groupTitle` nesting.
+
+### Remaining / Follow-Up Work for Future Agents
+1. **Live E2E & Visual Verification:** Run Playwright e2e (`./scripts/study run test:e2e`) and opt-in visual tests (`./scripts/study run test:visual`) against a real browser, and test the live LLM narrative compiler against OpenRouter/Codex with real study data.
+2. **Inline Editing of Session Plan Items:** Currently users can add, toggle, remove, and expand details on Session Plan items; adding inline title/group/deadline editing and drag-or-button reordering inside `Today.tsx` is a clean next slice.
+3. **Export/Import Coverage for `session_digests` & `tasks.groupTitle`:** Ensure `study-store.ts` full-DB export/import round-trips `session_digests` and `tasks.groupTitle` cleanly alongside existing tables.
+4. **Live Status SSE/Polling Polish for `ending` Sessions:** Add a lightweight status text in the streaming indicator when `POST /api/chat` is waiting on the compile barrier (*"Wrapping up previous session…"* before *"Thinking…"*).
+5. **"Bring into current session" Action on Closed Sessions:** Add a 1-click button on read-only closed session views to carry a topic or open thread directly into the active session composer.
+6. **Migration Utility for Existing 38 Paused Sessions:** Optionally add a one-click *"Clean up older paused sessions"* action (or auto-close on first `POST /api/sessions/start`, which already closes all open/paused Orchestrator sessions!) so legacy DBs tidy up automatically on next session start.

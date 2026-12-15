@@ -50,7 +50,7 @@ test('upgrade v7 with a saved draft, reject invalid targets and preserve work be
   )
   await old.app.close()
   const { store, api } = setup(old.dir)
-  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(18)
+  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(19)
   await api('targets', { ...target, sourcePage: 1 }, 400)
   expect(() => store.begin({ ...send, evidence: { targetIds: ['fake'] } })).toThrow()
   expect((await api('workspace')).active.draft).toBe('x')
