@@ -39,7 +39,7 @@ export function buildContextChat(
     finishedStudy?: unknown
     dossier?: string
   },
-  submission: { provider: Provider; model: string; effort: Effort; text: string },
+  submission: { provider: Provider; model: string; effort: Effort; text: string; blockId?: string },
   imageCount = 0,
 ): Chat {
   const estimate = (t: string) => Math.ceil(t.length / 4)
@@ -63,13 +63,23 @@ export function buildContextChat(
       imageTokens,
     imageCount > 0 ? 0 : 400,
   )
+  // Conversational recency is not the study plan. Only planning turns have
+  // a dossier; leave the tutor's longer, block-local working history intact.
+  const planning = !!start.dossier
+  if (planning) budget = Math.min(budget, 3000)
   const kept: typeof start.history = []
   for (const pair of [...start.history].reverse()) {
-    const cost = estimate(String(pair.userText)) + estimate(String(pair.tutorText ?? ''))
-    if (cost > budget && (kept.length || imageCount > 0)) break
+    if (planning && kept.length === 6) break
+    const count = planning ? estimateDossierTokens : estimate
+    const cost = count(String(pair.userText)) + count(String(pair.tutorText ?? ''))
+    if (cost > budget && (planning || kept.length || imageCount > 0)) break
     kept.unshift(pair)
     budget -= cost
   }
+  const omitted = start.history[start.history.length - kept.length - 1]
+  const pointer = planning && submission.blockId && omitted?.ordinal
+    ? `Older planning chat omitted. Last omitted exchange: ${JSON.stringify({ blockId: submission.blockId, ordinal: omitted.ordinal })}. Use read_block with a narrow ordinal range if needed.`
+    : ''
   return {
     provider: submission.provider,
     model: submission.model,
@@ -79,6 +89,7 @@ export function buildContextChat(
     messages: [
       ...(start.problem ? [{ role: 'assistant' as const, text: start.problem }] : []),
       ...(recap ? [{ role: 'assistant' as const, text: recap }] : []),
+      ...(pointer ? [{ role: 'assistant' as const, text: pointer }] : []),
       ...kept.flatMap((t) => [
         { role: 'user' as const, text: String(t.userText) },
         { role: 'assistant' as const, text: String(t.tutorText) },

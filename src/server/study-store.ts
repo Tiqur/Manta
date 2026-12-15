@@ -729,11 +729,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       )
       const history = db
         .prepare(
-          "SELECT userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
+          "SELECT ordinal,userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
         )
         .all(s.blockId)
         .reverse()
-        .map(({ userText, tutorText, artifacts }) => {
+        .map(({ ordinal, userText, tutorText, artifacts }) => {
           const recorded = parseArtifacts(artifacts) ?? []
           const notes: string[] = []
           const step = recorded.find(a => a.type === 'study-step')
@@ -754,7 +754,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             else if (artifact.type === 'study-card')
               notes.push(`[Manta event record: offer_study_card proposed a ${artifact.kind}: ${artifact.topic}.]`)
           }
-          return { userText, tutorText: `${tutorText ?? ''}${notes.length ? `\n${notes.join('\n')}` : ''}` }
+          return { ordinal, userText, tutorText: `${tutorText ?? ''}${notes.length ? `\n${notes.join('\n')}` : ''}` }
         })
       const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
       const recentRows =

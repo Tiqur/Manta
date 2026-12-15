@@ -441,6 +441,7 @@ export function buildSemesterDossier(
 
   const openTasks = tasks.filter((task) => !task.complete && !dismissed(task))
   const todayTasks = tasks.filter((task) => task.day === today && !dismissed(task))
+    .sort((a, b) => Number(a.complete) - Number(b.complete))
   const carryoverAll = openTasks
     .filter((task) => task.day < today)
     .sort((a, b) => compare(b.day, a.day) || (taskOrder.get(a.id) ?? 0) - (taskOrder.get(b.id) ?? 0))
@@ -769,35 +770,47 @@ export function buildSemesterDossier(
   refresh()
   if (fits()) return last
 
-  // Next trim lower-priority optional sections, oldest items first.
-  const buckets: { limit: () => number; set: (n: number) => void }[] = [
-    { limit: () => config.parkedLimit, set: (n) => (config.parkedLimit = n) },
-    { limit: () => config.pausedLimit, set: (n) => (config.pausedLimit = n) },
-    { limit: () => config.profileLimit, set: (n) => (config.profileLimit = n) },
-    { limit: () => config.deadlineLimit, set: (n) => (config.deadlineLimit = n) },
-    { limit: () => config.carryoverLimit, set: (n) => (config.carryoverLimit = n) },
-    { limit: () => config.todayTaskLimit, set: (n) => (config.todayTaskLimit = n) },
-    { limit: () => config.sectionLimit, set: (n) => (config.sectionLimit = n) },
-    { limit: () => config.weekLimit, set: (n) => (config.weekLimit = n) },
-    { limit: () => config.recentLimit, set: (n) => (config.recentLimit = n) },
-  ]
-  for (const bucket of buckets) {
-    while (!fits() && bucket.limit() > 0) {
-      bucket.set(bucket.limit() - 1)
+  // Find a fitting prefix in logarithmic renders. Re-rendering the entire
+  // ledger for every omitted target or week makes long histories quadratic.
+  function trim(length: number, keep: (n: number) => void) {
+    if (length <= 0) return false
+    keep(0)
+    refresh()
+    if (!fits()) return false
+    let low = 0, high = length
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2)
+      keep(mid)
       refresh()
+      if (fits()) low = mid
+      else high = mid
     }
-    if (fits()) return last
+    keep(low)
+    refresh()
+    return true
   }
+  // Reserve a small planning slice on normal windows. A large catalog of
+  // unattempted targets must not crowd out today's actual commitments.
+  const floors = {
+    parkedLimit: 0, pausedLimit: 0, deadlineLimit: 0, sectionLimit: 0, weekLimit: 0,
+    recentLimit: 3, profileLimit: 2, carryoverLimit: 3, todayTaskLimit: 5,
+  }
+  const limits = Object.keys(floors) as (keyof typeof floors)[]
+  function trimSections(protect: boolean) {
+    return limits.some(key => {
+      const floor = protect ? floors[key] : 0
+      return trim(config[key] - floor, n => { config[key] = floor + n })
+    })
+  }
+  if (trimSections(capTokens >= 2400)) return last
 
   // Drop collapsed archived summaries only after optional sections are exhausted.
-  for (const key of archivedOldestFirst) {
-    config.droppedArchived.add(key)
-    refresh()
-    if (fits()) return last
-  }
+  if (trim(archivedOldestFirst.length, n => {
+    config.droppedArchived = new Set(archivedOldestFirst.slice(0, archivedOldestFirst.length - n))
+  })) return last
 
-  // Last resort: omit lower-priority active targets only after every archived
-  // course is already collapsed/omitted and optional material is trimmed.
+  // Keep the highest-priority targets, including due reviews, in preference
+  // to listing every untested skill.
   const activeTargets: TargetRow[] = []
   for (const group of groups) {
     if (config.collapsed.has(group.key)) continue
@@ -826,11 +839,10 @@ export function buildSemesterDossier(
       compare(a.title, b.title) ||
       compare(a.id, b.id),
   )
-  for (const target of activeTargets) {
-    config.omittedTargets.add(target.id)
-    refresh()
-    if (fits()) return last
-  }
+  if (trim(activeTargets.length, n => {
+    config.omittedTargets = new Set(activeTargets.slice(0, activeTargets.length - n).map(t => t.id))
+  })) return last
+  if (trimSections(false)) return last
   if (!fits()) return fitDossier(last, capTokens)
   return last
 }

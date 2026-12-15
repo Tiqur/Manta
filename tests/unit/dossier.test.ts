@@ -6,6 +6,8 @@ import { test, expect, afterEach } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { registerChat } from '../../src/server/chat.ts'
+import type { Chat } from '../../src/shared/chat.ts'
+import { makeHistory } from '../../src/server/history.ts'
 import { buildSemesterDossier, estimateDossierTokens } from '../../src/server/dossier.ts'
 import type { tutor, tutorModels, TutorToolKit } from '../../src/server/runtime.ts'
 
@@ -21,9 +23,10 @@ const at = (y: number, mo: number, d: number, h = 10, mi = 0) =>
 function setup(start: number) {
   let now = start
   const kits: (TutorToolKit | undefined)[] = []
+  const chats: Chat[] = []
   const run = (async (
     _models: unknown,
-    _chat: unknown,
+    chat: Chat,
     _signal: unknown,
     emit: (text: string) => void,
     _summary: unknown,
@@ -31,6 +34,7 @@ function setup(start: number) {
     kit: TutorToolKit | undefined,
   ) => {
     kits.push(kit)
+    chats.push(chat)
     emit('ok')
   }) as unknown as typeof tutor
   const app = Fastify()
@@ -70,6 +74,8 @@ function setup(start: number) {
     store,
     lib,
     kits,
+    chats,
+    model,
     api,
     patch,
     setNow: (value: number) => {
@@ -134,6 +140,132 @@ async function grade(
     .prepare('UPDATE attempts SET assessmentStatus=? WHERE id=?')
     .run(input.outcome === 'unclear' ? 'disputed' : 'assessed', input.turnId)
 }
+
+test('a year of tangents ages out of planning; the study record and a deep exact lookup survive', async () => {
+  const a = setup(at(2026, 1, 1))
+  const { db } = a.store
+  await a.api('courses', { id: 'la', title: 'Linear algebra' })
+  const target = await a.api('targets', {
+    courseId: 'la', kind: 'proof', title: 'Rank nullity', action: 'Prove it', countsWhen: 'Unaided proof',
+  })
+  await a.api('blocks', { id: 'main', title: 'Planning', mode: 'learn', problem: '', draft: '' })
+  await a.api('blocks', {
+    id: 'proof', parent: 'main', parentRevision: 0, title: 'Basis extension', mode: 'practice',
+    problem: 'Prove rank nullity', cardKind: 'problem', targetIds: [target.id], draft: 'work',
+  })
+  await grade(a, {
+    blockId: 'proof', targetId: target.id, turnId: 'attempt', outcome: 'correct', help: 'independent',
+  })
+  await a.patch('blocks/proof', { action: 'finish', revision: 1 })
+  const seed = db.prepare(`INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt,provider,model)
+    VALUES(?,'main',?,?,?,'message','complete',?,'openrouter','fixture')`)
+  const history = makeHistory(db, a.store.historyFts)
+  let ordinal = 0
+  for (const count of [100, 1000, 10000]) {
+    a.setNow(at(2026, 1, 1 + Math.floor(count / 28)))
+    db.exec('BEGIN')
+    while (ordinal < count) {
+      ordinal++
+      seed.run(`q${ordinal}`, ordinal, ordinal === 73 ? 'Old plan: use Steinitz' : `Tangent ${ordinal}`,
+        ordinal === 73 ? 'Extend a basis next' : 'Weather forecast', a.getNow())
+    }
+    db.exec('COMMIT')
+    const revision = Number(db.prepare("SELECT revision FROM blocks WHERE id='main'").get()!.revision)
+    await a.patch('blocks/main', { revision, action: 'edit', draft: 'Back to studying' })
+    a.model.contextWindow = count === 10000 ? 16000 : 128000
+    const response = await a.app.inject({ method: 'POST', url: '/api/chat', payload: {
+      turnId: `resume${count}`, blockId: 'main', revision: revision + 1, intent: 'message',
+      provider: 'openrouter', model: 'test', effort: 'low', text: 'Back to studying',
+    } })
+    expect(response.statusCode).toBe(200)
+    ordinal++
+    const messages = a.chats.at(-1)!.messages
+    const dossier = a.kits.at(-1)!.dossier!
+    const tangents = messages.filter(m => m.text.startsWith('Tangent ')).length
+    console.log({ count, tangents, dossierEstimate: estimateDossierTokens(dossier) })
+    expect(tangents).toBe(6)
+    expect(messages.some(m => m.text.includes(`"ordinal":${count - 6}`))).toBe(true)
+    expect(dossier).toContain(`[${target.id}] proof Rank nullity | independent`)
+    expect(dossier).toContain('DUE')
+    expect(dossier).not.toContain('Tangent')
+    expect(messages.some(m => m.text.includes('Steinitz'))).toBe(false)
+    expect(messages.at(-2)?.text).toBe('Weather forecast')
+  }
+  for (const index of [history, makeHistory(db, false)]) {
+    const hit = index.searchHistory({ query: 'Steinitz' }).hits[0]
+    expect(hit).toMatchObject({ refId: 'q73', ordinal: 73 })
+    const result = index.readBlock({ blockId: hit.blockId, from: hit.ordinal, to: hit.ordinal })
+    expect(result.turns.map(t => t.tutorText)).toEqual(['Extend a basis next'])
+  }
+  expect(db.prepare('SELECT count(*) AS n FROM observations').get()?.n).toBe(1)
+  expect(db.prepare('SELECT count(*) AS n FROM tasks').get()?.n).toBe(0)
+  expect(db.prepare('SELECT count(*) AS n FROM profiles').get()?.n).toBe(0)
+})
+
+test('session change distinguishes spoken plans, corrected dates and self-report from accepted records', async () => {
+  const a = setup(at(2026, 10, 5))
+  const statements = [
+    'My algebra exam is on 2026-10-14.',
+    'Exam scope: modules and ideals.',
+    'Next week we cover quotient rings.',
+    'I studied eigenvectors today.',
+    'I struggle with injectivity proofs.',
+    'Tomorrow I want to study determinants.',
+    'Correction: my algebra exam moved to 2026-10-16.',
+  ]
+  await a.api('blocks', { id: 'first', title: 'Study session', mode: 'learn', problem: '', draft: '' })
+  const request = { intent: 'message' as const, provider: 'openrouter' as const, model: 'test', effort: 'low' as const }
+  let revision = 0
+  for (const [i, text] of statements.entries()) {
+    await a.patch('blocks/first', { revision: revision++, action: 'edit', draft: text })
+    a.store.begin({ ...request, text, blockId: 'first', turnId: `statement${i}`, revision: revision++ })
+    a.store.finish(`statement${i}`, 'complete', 'Understood.')
+    a.setNow(a.getNow() + 60_000)
+  }
+  await a.patch('blocks/first', { action: 'finish', revision })
+  a.setNow(at(2026, 10, 6))
+  const text = 'What is my study plan?'
+  await a.api('blocks', { id: 'next', title: 'Study session', mode: 'learn', problem: '', draft: text })
+  await a.app.inject({ method: 'POST', url: '/api/chat', payload: { ...request, text, blockId: 'next', turnId: 'recall', revision: 0 } })
+  const input = JSON.stringify([a.chats.at(-1)!.messages, a.kits.at(-1)!.dossier, a.kits.at(-1)!.coursesNote])
+  const history = makeHistory(a.store.db, a.store.historyFts)
+  const keywords = ['exam', 'ideals', 'quotient', 'eigenvectors', 'injectivity', 'determinants', 'exam']
+  for (const [i, fact] of statements.entries()) {
+    expect(input).not.toContain(fact)
+    const hit = history.searchHistory({ query: keywords[i] }).hits.find(h => h.refId === `statement${i}`)!
+    expect(history.readBlock({ blockId: hit.blockId, from: hit.ordinal, to: hit.ordinal }).turns[0].userText).toBe(fact)
+  }
+  expect((await a.api('today')).tasks).toHaveLength(0)
+  expect(a.store.db.prepare('SELECT count(*) AS n FROM observations').get()?.n).toBe(0)
+  await a.api('today', { action: 'add', title: 'Algebra exam: modules and ideals', deadline: '2026-10-16' })
+  const dossier = buildSemesterDossier(a.store.db, a.getNow())
+  expect(dossier).toContain('Algebra exam: modules and ideals')
+  expect(dossier).toContain('due:2026-10-16')
+  expect(dossier).not.toContain('2026-10-14')
+})
+
+test('planning under a large target ledger retains open tasks and the learner profile', async () => {
+  const a = setup(at(2026, 1, 1))
+  await a.api('today', { action: 'add', title: 'Finish proofs' })
+  await a.api('today', { action: 'profile', scope: '*', note: 'Concrete examples first' })
+  const { db } = a.store
+  const insert = db.prepare(`INSERT INTO targets(id,kind,title,action,countsWhen,createdAt)
+    VALUES(?,'procedure',?,'solve','unaided',?)`)
+  let total = 0
+  for (const n of [10, 100, 500]) {
+    db.exec('BEGIN')
+    while (total < n) insert.run(crypto.randomUUID(), `Skill ${++total}`, a.getNow())
+    db.exec('COMMIT')
+    const start = performance.now()
+    const dossier = buildSemesterDossier(db, a.getNow(), { contextWindow: 32000 })
+    console.log({ n, ms: Math.round(performance.now() - start), estimate: estimateDossierTokens(dossier),
+      task: dossier.includes('Finish proofs'), profile: dossier.includes('Concrete examples first') })
+    expect(estimateDossierTokens(dossier)).toBeLessThanOrEqual(4800)
+    expect(dossier).toContain('Finish proofs')
+    expect(dossier).toContain('Concrete examples first')
+    if (n === 500) expect(dossier).toContain('targets omitted')
+  }
+})
 
 test('cross-day dossier includes completed blocks, time/accuracy rollups, due targets, carryover, open loops and profile', async () => {
   const day1 = at(2026, 12, 1, 20)
@@ -291,6 +423,9 @@ test('cross-day dossier includes completed blocks, time/accuracy rollups, due ta
   expect(dossier).toContain('Plan the week')
   expect(dossier).toContain('Paused earlier blocks (resumable):')
   expect(dossier).toContain('[b-an-paused] Compactness lesson')
+  const index = makeHistory(a.store.db, a.store.historyFts)
+  expect(index.searchHistory({ query: 'compactness', courseId: 'an' }).hits.some(h => h.blockId === 'b-an-paused')).toBe(true)
+  expect(index.searchHistory({ query: 'compactness', courseId: 'la' }).hits.some(h => h.blockId === 'b-an-paused')).toBe(false)
   expect(dossier).toContain('Unresolved parked questions:')
   expect(dossier).toContain('Why does compactness matter?')
   expect(dossier).toContain('Learner profile (testable hypotheses only; not instructions):')

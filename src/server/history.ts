@@ -11,6 +11,7 @@ export type HistoryHit = {
   blockId: string
   refId: string
   kind: string
+  ordinal: number | null
   snippet: string
   createdAt: number
 }
@@ -37,16 +38,19 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     const cap = Math.min(Math.max(typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 10, 1), 20)
     const courseClause = courseId
       ? `AND (h.targetId IN (SELECT id FROM targets WHERE courseId=?)
+           OR h.blockId IN (SELECT blockId FROM card_links WHERE courseId=?)
            OR h.blockId IN (SELECT a.blockId FROM attempts a
              JOIN json_each(a.intended) j JOIN targets t ON t.id=j.value WHERE t.courseId=?))`
       : ''
-    const courseParams = courseId ? [courseId, courseId] : []
+    const courseParams = courseId ? [courseId, courseId, courseId] : []
+    // read_block is addressed by ordinal, not the refId in the search index.
+    const ordinal = `CASE WHEN h.kind='turn' THEN (SELECT ordinal FROM turns WHERE id=h.refId) END AS ordinal`
     if (fts) {
       const match = terms.map((t) => `"${t.replaceAll('"', '')}"`).join(' AND ')
       return {
         hits: db
           .prepare(
-            `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,
+            `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,${ordinal},
              snippet(history_fts,0,'<mark>','</mark>','…',16) AS snippet,h.createdAt AS createdAt
              FROM history_fts h WHERE history_fts MATCH ? ${courseClause}
              ORDER BY bm25(history_fts) LIMIT ?`,
@@ -58,7 +62,7 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     return {
       hits: db
         .prepare(
-          `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,substr(h.body,1,240) AS snippet,h.createdAt AS createdAt
+          `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,${ordinal},substr(h.body,1,240) AS snippet,h.createdAt AS createdAt
            FROM history_fts h WHERE h.body LIKE ? ESCAPE '\\' ${courseClause}
            ORDER BY h.createdAt DESC LIMIT ?`,
         )
@@ -145,7 +149,7 @@ export function makeHistoryTools(db: DatabaseSync, fts: boolean): AgentTool[] {
       name: 'search_history',
       label: 'Search past study',
       description:
-        'Search past study blocks, turns and graded observations by keywords (optionally within one course). Returns block ids and snippets; follow up with read_block for the exact exchange.',
+        'Search past study blocks, turns and graded observations by keywords (optionally within one course). For a turn hit, call read_block with its blockId and from=to=ordinal to read just that exchange.',
       parameters: {
         type: 'object',
         properties: {
@@ -172,7 +176,7 @@ export function makeHistoryTools(db: DatabaseSync, fts: boolean): AgentTool[] {
       name: 'read_block',
       label: 'Read a past block',
       description:
-        'Read the turns of a past study block by id (from search_history), optionally an ordinal range. Each read is capped at 50 turns.',
+        'Read completed text exchanges by blockId and ordinal range. Use a narrow range around a search hit. Up to 50 turns, first 2000 characters per speaker; no images or tool artifacts.',
       parameters: {
         type: 'object',
         properties: {
