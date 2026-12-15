@@ -11,6 +11,7 @@ import {
 
 export const modelRoleLabels: Record<ModelRole, string> = {
   orchestrator: 'Orchestrator',
+  planner: 'Planner (Deep Briefing)',
   lesson: 'Lessons',
   practice: 'Problems & Quick Checks',
   scratch: 'Scratch',
@@ -63,6 +64,15 @@ export function resolveRoleChoice(
   const override = overrides[role]
   if (override && isChoiceAvailable(override, catalog))
     return { choice: override, usingOverride: true, fallbackFromOverride: false }
+  if (role === 'planner') {
+    const orchestrator = overrides.orchestrator
+    const inherits = !!orchestrator && isChoiceAvailable(orchestrator, catalog)
+    return {
+      choice: { ...(inherits ? orchestrator : fallback), effort: 'high' },
+      usingOverride: inherits,
+      fallbackFromOverride: !!override,
+    }
+  }
   return {
     choice: fallback,
     usingOverride: false,

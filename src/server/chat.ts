@@ -15,6 +15,7 @@ import {
   type Chat,
   type Effort,
   type PlanSessionOptions,
+  type PlanStepEvent,
   type Provider,
   type VisualSpec,
 } from '../shared/chat.ts'
@@ -25,6 +26,7 @@ import type { ToolArtifact } from '../shared/chat.ts'
 import { cardLinks } from './card-links.ts'
 import { taskLinks } from './task-links.ts'
 import { profileLinks } from './profile-links.ts'
+import { makePlanningTools, makePlanStepDescriber } from './planning-tools.ts'
 import { cardArchiveTool, offerContext, taskChangeTool } from './today.ts'
 
 type Library = ReturnType<typeof registerLibrary>
@@ -126,9 +128,44 @@ export function registerChat(
   models: ReturnType<typeof tutorModels>,
   run: typeof tutor,
   lib?: Library,
-  sessions?: { awaitCompiling: (timeoutMs?: number) => Promise<void> },
+  sessions?: {
+    awaitCompiling: (timeoutMs?: number) => Promise<void>
+    compilingIds?: () => string[]
+  },
 ) {
   const running = new Map<string, AbortController>()
+  type OpenedSse = {
+    controller: AbortController
+    send: (data: object) => void
+    disconnect: () => void
+  }
+  function openSse(
+    res: FastifyReply,
+    accepted?: { turnId: string; blockId: string; revision: number },
+  ): OpenedSse {
+    const controller = new AbortController()
+    const id = accepted?.turnId
+    if (id) running.set(id, controller)
+    res.hijack()
+    const disconnect = () => {
+      if (id) store.finish(id, 'interrupted')
+      controller.abort()
+    }
+    res.raw.once('close', disconnect)
+    const send = (data: object) => {
+      if (!res.raw.destroyed) res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
+    }
+    res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+    if (accepted) send({ accepted: true, ...accepted })
+    return { controller, send, disconnect }
+  }
+  function recordPlanStep(steps: PlanStepEvent[], step: PlanStepEvent, send: (data: object) => void) {
+    const index = steps.findIndex((item) => item.id === step.id)
+    if (index >= 0) steps[index] = step
+    else if (steps.length < 32) steps.push(step)
+    else return
+    send({ planStep: step })
+  }
   type Params = { Params: { id: string } }
   app.get<Params>('/api/turns/:id', async (req) => store.get(req.params.id))
   app.post<Params>('/api/turns/:id/stop', async (req) => {
@@ -151,43 +188,93 @@ export function registerChat(
     if (s.uploadIds?.length && !vision) return res.code(400).send()
     const start = store.begin(s)
     if (start.existing) return start.existing
-    if (s.planSession && sessions) {
-      await sessions.awaitCompiling(18000)
-      if (res.raw.destroyed) return
+    const accepted = { turnId: s.turnId, blockId: s.blockId, revision: start.revision }
+    let opened: OpenedSse | undefined
+    const planSteps: PlanStepEvent[] = []
+    const planStartedAt = Date.now()
+    const cleanupOpened = () => {
+      if (!opened) return
+      running.delete(s.turnId)
+      res.raw.off('close', opened.disconnect)
+      if (!res.raw.destroyed) res.raw.end()
     }
-    // Pages armed on this block ride this send once, unless the sender toggled
-    // them off for a text-only send (header x-manta-attachments: 0).
-    const wantsPages = s.intent === 'message' && !s.openLesson && !s.followupCard && req.headers['x-manta-attachments'] !== '0'
-    const armed = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : null
-    const uploaded = vision ? store.uploadedImages(s.turnId) : { images: [], fileIds: [] }
-    const images = [...uploaded.images, ...(armed?.images ?? [])]
-    const contextWindow = (model as { contextWindow?: number }).contextWindow
-    const now = store.clock()
-    const gradedAttempt = !!store.db
-      .prepare('SELECT 1 FROM attempt_work WHERE turnId=?')
-      .get(s.turnId)
-    const memory = isOrchestratorBlock(store.db, s.blockId) && !gradedAttempt
-      ? planningMemory(store.db, now, s.intent === 'message' && !s.followupCard && !s.openLesson ? s.text : undefined)
-      : undefined
-    const dossier = memory ? buildSemesterDossier(store.db, now, { contextWindow }) + memory.prompt : undefined
-    const chat = buildContextChat(
-      model as { contextWindow?: number; maxTokens?: number },
-      { ...start, dossier },
-      s,
-      images.length,
-    )
-    return stream(
-      res,
-      chat,
-      { turnId: s.turnId, blockId: s.blockId, revision: start.revision },
-      images.length ? images : undefined,
-      armed?.fileIds.length ? armed.fileIds : undefined,
-      armed?.fileIds.length ? true : undefined,
-      dossier,
-      memory,
-      uploaded.images.length,
-      s.planSession,
-    )
+    if (s.planSession) {
+      opened = openSse(res, accepted)
+      if (sessions) {
+        const compiling = (sessions.compilingIds?.() ?? []).length > 0
+        if (compiling) {
+          const barrier: PlanStepEvent = {
+            id: 'barrier',
+            kind: 'barrier',
+            label: 'Wrapping up previous session…',
+            status: 'running',
+            startedAt: Date.now(),
+          }
+          recordPlanStep(planSteps, barrier, opened.send)
+          await sessions.awaitCompiling(25000)
+          const stillCompiling = (sessions.compilingIds?.() ?? []).length > 0
+          recordPlanStep(
+            planSteps,
+            {
+              ...barrier,
+              status: 'done',
+              detail: stillCompiling
+                ? 'Continuing while previous session finishes'
+                : 'Previous session compiled',
+              endedAt: Date.now(),
+            },
+            opened.send,
+          )
+        } else await sessions.awaitCompiling(25000)
+      }
+      if (opened.controller.signal.aborted || res.raw.destroyed) {
+        cleanupOpened()
+        return
+      }
+    }
+    try {
+      // Pages armed on this block ride this send once, unless the sender toggled
+      // them off for a text-only send (header x-manta-attachments: 0).
+      const wantsPages = s.intent === 'message' && !s.openLesson && !s.followupCard && req.headers['x-manta-attachments'] !== '0'
+      const armed = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : null
+      const uploaded = vision ? store.uploadedImages(s.turnId) : { images: [], fileIds: [] }
+      const images = [...uploaded.images, ...(armed?.images ?? [])]
+      const contextWindow = (model as { contextWindow?: number }).contextWindow
+      const now = store.clock()
+      const gradedAttempt = !!store.db
+        .prepare('SELECT 1 FROM attempt_work WHERE turnId=?')
+        .get(s.turnId)
+      const memory = isOrchestratorBlock(store.db, s.blockId) && !gradedAttempt
+        ? planningMemory(store.db, now, s.intent === 'message' && !s.followupCard && !s.openLesson ? s.text : undefined)
+        : undefined
+      const dossier = memory ? buildSemesterDossier(store.db, now, { contextWindow }) + memory.prompt : undefined
+      const chat = buildContextChat(
+        model as { contextWindow?: number; maxTokens?: number },
+        { ...start, dossier },
+        s,
+        images.length,
+      )
+      return await stream(
+        res,
+        chat,
+        accepted,
+        images.length ? images : undefined,
+        armed?.fileIds.length ? armed.fileIds : undefined,
+        armed?.fileIds.length ? true : undefined,
+        dossier,
+        memory,
+        uploaded.images.length,
+        s.planSession,
+        opened,
+        planSteps,
+        planStartedAt,
+      )
+    } catch (error) {
+      if (!opened) throw error
+      const turn = store.finish(s.turnId, 'interrupted')
+      opened.send({ done: true, turn })
+      cleanupOpened()
+    }
   })
   for (const path of ['scratch', 'demo'])
     app.post('/api/' + path, async (req, res) => {
@@ -218,27 +305,24 @@ export function registerChat(
     memory?: ReturnType<typeof planningMemory>,
     uploadedImageCount = 0,
     planSession?: PlanSessionOptions,
+    opened?: OpenedSse,
+    planSteps: PlanStepEvent[] = [],
+    planStartedAt = Date.now(),
   ) {
-    const controller = new AbortController(),
-      id = accepted?.turnId
-    if (id) running.set(id, controller)
-    res.hijack()
-    const disconnect = () => {
-      if (id) store.finish(id, 'interrupted')
-      controller.abort()
-    }
-    res.raw.once('close', disconnect)
-    const send = (data: object) => {
-      if (!res.raw.destroyed) res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
-    }
+    const sse = opened ?? openSse(res, accepted)
+    const { controller, send, disconnect } = sse
+    const id = accepted?.turnId
     let answer = ''
     let thinking = ''
     const visuals: VisualSpec[] = []
     const artifacts: ToolArtifact[] = []
     let usage: ToolArtifact | undefined
+    const artifactLimit = 16
+    const actionCap = planSession ? artifactLimit - 4 : artifactLimit - 3
+    const onPlanStep = planSession
+      ? (step: PlanStepEvent) => recordPlanStep(planSteps, step, send)
+      : undefined
     try {
-      res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
-      if (accepted) send({ accepted: true, ...accepted })
       const assessment = id && lib ? assessmentFor(store.db, id) : undefined
       let visualPending = false
       const coldStart = () => {
@@ -280,6 +364,14 @@ export function registerChat(
           ? {
               dossier,
               planSession: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) ? planSession : undefined,
+              planningTools:
+                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) && planSession
+                  ? makePlanningTools(store.db, store.clock)
+                  : undefined,
+              planStepDescriber:
+                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) && planSession
+                  ? makePlanStepDescriber(store.db)
+                  : undefined,
               saveMemory: memory?.tool,
               adaptiveLesson: !!accepted && !!store.db.prepare(
                 "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",
@@ -300,7 +392,7 @@ export function registerChat(
                   : undefined,
               taskChange: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
                 ? taskChangeTool(store.db, (artifact) => {
-                    if (artifacts.length >= 8) return false
+                    if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
                     send({ tool: artifact })
                     return true
@@ -308,7 +400,7 @@ export function registerChat(
                 : undefined,
               cardArchive: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
                 ? cardArchiveTool(store.db, (artifact) => {
-                    if (artifacts.length >= 8) return false
+                    if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
                     send({ tool: artifact })
                     return true
@@ -332,8 +424,10 @@ export function registerChat(
                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
-                if (artifact.type === 'study-step' && artifacts.length >= 8) throw Error('Turn artifact limit')
-                if (artifacts.length < 8) {
+                if (planSession && (artifact.type === 'search' || artifact.type === 'read')) return
+                if (artifact.type === 'study-step' && artifacts.length >= actionCap)
+                  throw Error('Turn artifact limit')
+                if (artifacts.length < actionCap) {
                   artifacts.push(artifact)
                   send({ tool: artifact })
                 }
@@ -348,11 +442,19 @@ export function registerChat(
           context: (context) => send({ context }),
         } : undefined,
         uploadedImageCount,
+        onPlanStep,
       )
       if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
+      if (planSession)
+        artifacts.push({
+          type: 'plan-trace',
+          ...(planSession.minutes !== undefined ? { minutes: planSession.minutes } : {}),
+          ...(planSession.energy !== undefined ? { energy: planSession.energy } : {}),
+          durationMs: Math.max(0, Date.now() - planStartedAt),
+          steps: planSteps.slice(0, 32),
+        })
       if (memory?.saved) artifacts.push({ type: 'memory', text: memory.saved })
-      if (thinking.trim() && artifacts.length < 8)
-        artifacts.push({ type: 'thinking', text: thinking })
+      if (thinking.trim()) artifacts.push({ type: 'thinking', text: thinking })
       if (usage) artifacts.push(usage)
       const turn = id
         ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit ?? memory?.commit)

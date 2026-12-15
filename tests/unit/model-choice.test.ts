@@ -30,6 +30,7 @@ test('role overrides parse valid entries and ignore malformed ones', () => {
 test('per-role selection resolves valid overrides and falls back on unavailable ones', () => {
   expect(modelRoleLabels).toEqual({
     orchestrator: 'Orchestrator',
+    planner: 'Planner (Deep Briefing)',
     lesson: 'Lessons',
     practice: 'Problems & Quick Checks',
     scratch: 'Scratch',
@@ -60,6 +61,28 @@ test('per-role selection resolves valid overrides and falls back on unavailable 
     openrouter: { ...catalog.openrouter, models: ['other-model'] },
   })).toEqual({
     choice: base,
+    usingOverride: false,
+    fallbackFromOverride: true,
+  })
+  // Planner inherits Orchestrator at high effort unless explicitly overridden.
+  expect(resolveRoleChoice('planner', base, {}, catalog)).toEqual({
+    choice: { ...base, effort: 'high' },
+    usingOverride: false,
+    fallbackFromOverride: false,
+  })
+  const orchestrator: Choice = { provider: 'openai-codex', model: 'base-model', effort: 'low' }
+  expect(resolveRoleChoice('planner', base, { orchestrator }, catalog)).toEqual({
+    choice: { ...orchestrator, effort: 'high' },
+    usingOverride: true,
+    fallbackFromOverride: false,
+  })
+  expect(resolveRoleChoice('planner', base, { planner: lesson, orchestrator }, catalog)).toEqual({
+    choice: lesson,
+    usingOverride: true,
+    fallbackFromOverride: false,
+  })
+  expect(resolveRoleChoice('planner', base, { planner: lesson }, disconnected)).toEqual({
+    choice: { ...base, effort: 'high' },
     usingOverride: false,
     fallbackFromOverride: true,
   })

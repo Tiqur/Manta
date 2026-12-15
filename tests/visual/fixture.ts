@@ -46,6 +46,8 @@ export async function fixture() {
     _notebook,
     _ids,
     diagnostics,
+    _uploaded,
+    onPlanStep,
   ) => {
     const last = chat.messages.at(-1)?.text ?? ''
     diagnostics?.usage({
@@ -69,6 +71,36 @@ export async function fixture() {
       limit: 400000,
     })
     if (last.startsWith('Plan my session') && toolKit?.planSession) {
+      const base = Date.now() - 24000
+      const steps = [
+        { id: 'coverage', toolName: 'list_course_coverage', label: 'Checking course & section coverage', detail: '1 course · 3 targets · 1 due' },
+        { id: 'sessions', toolName: 'get_recent_sessions', label: 'Reviewing recent session digests', detail: '2 sessions' },
+        { id: 'target', toolName: 'get_target_history', label: 'Inspecting attempt history for Eigenvalues and eigenvectors', detail: '2 attempts · last fail: recognition' },
+        { id: 'pdf', toolName: 'search_files', label: 'Searching course PDFs: "eigenvalue definition"', detail: '1 hit' },
+        { id: 'offer', toolName: 'offer_task', label: 'Drafting Session Plan', detail: '2 tasks proposed' },
+        { id: 'card', toolName: 'offer_study_card', label: 'Preparing Step 1 study card', detail: 'lesson card ready' },
+      ]
+      steps.forEach((step, index) => {
+        const startedAt = base + index * 3000
+        onPlanStep?.({
+          id: step.id,
+          kind: 'tool',
+          toolName: step.toolName,
+          label: step.label,
+          status: 'running',
+          startedAt,
+        })
+        onPlanStep?.({
+          id: step.id,
+          kind: 'tool',
+          toolName: step.toolName,
+          label: step.label,
+          detail: step.detail,
+          status: 'done',
+          startedAt,
+          endedAt: startedAt + 900,
+        })
+      })
       const plan = {
         type: 'task-offer' as const,
         planTitle: '45-minute eigenvalues session',
@@ -80,7 +112,7 @@ export async function fixture() {
       toolKit.offerTask?.(plan)
       toolKit.onArtifact?.(plan)
       toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Eigenvalues: clean warmup' })
-      emit('Your eigenvalue definition is due and multiplicity friction showed up last time. Start with a short recall, then prove the diagonalizability criterion.')
+      emit('### Diagnosis\n- Eigenvalue definition is due today and only recognition was observed so far.\n- Prior work shows active time, not independent mastery.\n\n### Today\'s strategy & what we\'re deferring\nStart with a short recall of the definition, then prove the diagonalizability criterion. Defer longer matrix computations until the definition is secure.\n\n### Step 1\nBegin with a concise eigenvalue definition warmup.')
       return
     }
     if (last === 'Help me practice cancellation.') {

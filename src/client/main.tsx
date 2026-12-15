@@ -59,6 +59,8 @@ import {
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
 import { parseAddTaskCommand } from './local-command.ts'
+import { useConfirm } from './ConfirmDialog.tsx'
+import { SessionBriefingWidget } from './SessionBriefingWidget.tsx'
 
 type Block = {
   id: number
@@ -112,7 +114,7 @@ function TaskOfferCard({
           disabled={!onAddTasks || busy || added !== null}
           onClick={() => void add([task])}
         >
-          {added !== null ? 'Added to Today' : busy ? 'Adding…' : 'Add to Today'}
+          {added !== null ? 'Added to Session Plan' : busy ? 'Adding…' : 'Add to Session Plan'}
         </button>
         {error && <p role="alert">{error}</p>}
       </article>
@@ -157,7 +159,7 @@ function TaskOfferCard({
       </ul>
       <div className="taskOfferFooter">
         {added !== null ? (
-          <small>Added {added} task{added === 1 ? '' : 's'} to Today.</small>
+          <small>Added {added} task{added === 1 ? '' : 's'} to Session Plan.</small>
         ) : (
           <button
             className="primary"
@@ -298,7 +300,7 @@ function ArtifactView({
   onTaskChanged?: () => void
   onCardArchived?: () => void
 }) {
-  if (!artifact || artifact.type === 'usage') return null
+  if (!artifact || artifact.type === 'usage' || artifact.type === 'plan-trace') return null
   if (artifact.type === 'memory') return (
     <details className="reason">
       <summary>Saved to study memory</summary>
@@ -755,6 +757,7 @@ function Turns({
   orchestrator = false,
   onEdit,
   onRetry,
+  onStop,
 }: {
   messages: Message[]
   onVisualAsk?: (summary: string) => void
@@ -769,8 +772,9 @@ function Turns({
   onTaskChanged?: () => void
   onCardArchived?: () => void
   orchestrator?: boolean
-  onEdit?: (text: string, turnId?: string) => boolean
-  onRetry?: (text: string) => void
+  onEdit?: (text: string, turnId?: string) => boolean | Promise<boolean>
+  onRetry?: (text: string) => void | Promise<void>
+  onStop?: () => void
 }) {
   const [editing, setEditing] = useState<{ index: number; original: string; text: string }>()
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {})
@@ -780,7 +784,10 @@ function Turns({
         {editing?.index === i && editing.original === m.text ? (
           <form className="user userEdit" onSubmit={(event) => {
             event.preventDefault()
-            if (editing.text.trim() && onEdit?.(editing.text, m.turnId)) setEditing(undefined)
+            void (async () => {
+              if (editing.text.trim() && (await onEdit?.(editing.text, m.turnId)))
+                setEditing(undefined)
+            })()
           }}>
             <textarea autoFocus aria-label="Edit message" value={editing.text} rows={3}
               onChange={(event) => setEditing({ ...editing, text: event.target.value })}
@@ -822,9 +829,33 @@ function Turns({
       </div>
     ) : (
       <div key={i}>
-        {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
-        {m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
-        {m.artifact && (
+        {m.briefing && (
+          <SessionBriefingWidget
+            briefing={m.briefing}
+            text={m.text}
+            summary={m.summary}
+            progress={m.progress}
+            onStop={m.briefing.live ? onStop : undefined}
+          >
+            {(m.briefing.artifacts ?? []).map((artifact, j) => (
+              <ArtifactView
+                key={`${j}-${artifact.type}`}
+                artifact={artifact}
+                onOpen={onOpenCitation}
+                onOpenNotebook={onOpenNotebook}
+                onOpenAnnotations={onOpenAnnotations}
+                onStartCard={onStartCard}
+                onAddTasks={onAddTasks}
+                onSaveProfile={onSaveProfile}
+                onTaskChanged={onTaskChanged}
+                onCardArchived={onCardArchived}
+              />
+            ))}
+          </SessionBriefingWidget>
+        )}
+        {!m.briefing && m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
+        {!m.briefing && m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
+        {!m.briefing && m.artifact && (
           <ArtifactView
             artifact={m.artifact}
             onOpen={onOpenCitation}
@@ -837,7 +868,7 @@ function Turns({
             onCardArchived={onCardArchived}
           />
         )}
-        {m.summary !== undefined ? (
+        {!m.briefing && (m.summary !== undefined ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
               {m.text ? 'Thinking details' : m.progress || 'Thinking'}
@@ -853,11 +884,11 @@ function Turns({
               {m.progress || 'Thinking'}
             </span>
           )
-        )}
-        {m.text && <Prose text={m.text} />}
+        ))}
+        {!m.briefing && m.text && <Prose text={m.text} />}
         {(m.text || m.usage) && <div className="turnActions">
           {m.text && <button aria-label="Copy response" title="Copy response" onClick={() => copy(m.text)}><Copy /></button>}
-          {onRetry && m.retryText && <button aria-label="Retry" title="Retry as a new turn" onClick={() => onRetry(m.retryText!)}><RotateCcw /></button>}
+          {onRetry && m.retryText && <button aria-label="Retry" title="Retry as a new turn" onClick={() => void onRetry(m.retryText!)}><RotateCcw /></button>}
           {m.usage && <div className="turnMetrics" tabIndex={0} aria-label="Response stats">
             <span>{m.usage.seconds > 0 ? `${(m.usage.output / m.usage.seconds).toFixed(1)} tok/s` : 'Speed unavailable'}</span>
             <span>{m.usage.usd === null ? 'Cost unavailable' : `${m.usage.billed ? '' : '≈'}${formatCost(m.usage.usd)}`}</span>
@@ -1031,6 +1062,7 @@ function App() {
   const [finishedPart, setFinishedPart] = useState<string>()
   const [orchestratorPeek, setOrchestratorPeek] = useState(false)
   const [error, fail] = useState('')
+  const { confirm, dialog } = useConfirm()
   const [dismissedPagePreview, setDismissedPagePreview] = useState('')
   const [pagePopoverStart, setPagePopoverStart] = useState<{ key: string; fileId: string } | null>(
     null,
@@ -1292,24 +1324,32 @@ function App() {
     const hasWork = personal.messages.length > 0 || personal.cards.length > 0
     if (
       hasWork &&
-      !window.confirm(
-        'End the current session and start a new one? Your current session will be compiled into Memory (any paused study blocks remain resumable).',
-      )
+      !(await confirm({
+        title: 'Start a new session?',
+        message:
+          'End the current session and start a new one? Your current session will be compiled into Memory (any paused study blocks remain resumable).',
+        confirmLabel: 'End & start new',
+      }))
     )
       return
     await personal.newSession(roleLive('orchestrator') ? resolvedChoice('orchestrator') : undefined)
     refreshPlan((n) => n + 1)
   }
   const handlePlanSession = async () => {
-    if (!roleLive('orchestrator')) {
+    if (!roleLive('planner')) {
       show('Settings')
       return
     }
-    await personal.planSession(resolvedChoice('orchestrator'), {
-      minutes: planMinutes,
-      energy: planEnergy,
-    })
-    refreshPlan((n) => n + 1)
+    wait(true)
+    try {
+      await personal.planSession(resolvedChoice('planner'), {
+        minutes: planMinutes,
+        energy: planEnergy,
+      })
+      refreshPlan((n) => n + 1)
+    } finally {
+      wait(false)
+    }
   }
   const bringIntoSession = (text: string) => {
     const value = text.trim()
@@ -2439,20 +2479,39 @@ function App() {
                           key={personal.active?.id}
                           messages={personal.messages}
                           onOpenAnnotations={openAnnotations}
-                          onEdit={!busy && personal.ready ? (text, turnId) => {
+                          onEdit={!busy && personal.ready ? async (text, turnId) => {
                             if (!roleLive(activeRole())) { show('Settings'); return false }
                             if (!turnId) return false
-                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and apply this edit?')) return false
+                            if (
+                              draft.trim() &&
+                              draft !== text &&
+                              !(await confirm({
+                                title: 'Replace the current draft?',
+                                message: 'Replace the current draft and apply this edit?',
+                                confirmLabel: 'Replace draft',
+                              }))
+                            )
+                              return false
                             void send(text, false, 'message', true, turnId)
                             return true
                           } : undefined}
-                          onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? (text) => {
-                            if (!roleLive('orchestrator')) return show('Settings')
-                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and retry as a new turn?')) return
+                          onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? async (text) => {
+                            if (!roleLive('orchestrator')) { show('Settings'); return }
+                            if (
+                              draft.trim() &&
+                              draft !== text &&
+                              !(await confirm({
+                                title: 'Replace the current draft?',
+                                message: 'Replace the current draft and retry as a new turn?',
+                                confirmLabel: 'Replace & retry',
+                              }))
+                            )
+                              return
                             fail('')
                             wait(true)
                             void personal.submit(resolvedChoice('orchestrator'), text, 'message', text, undefined, undefined, undefined, true).finally(() => wait(false))
                           } : undefined}
+                          onStop={personal.stopper ? () => personal.stopper?.() : undefined}
                           orchestrator={!personal.inCard}
                           between={(index) => {
                             const atIndex = personal.cards.filter((card) => card.index === index)
@@ -3563,6 +3622,7 @@ function App() {
           }}
         />
       )}
+      {dialog}
     </div>
   )
 }

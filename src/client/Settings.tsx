@@ -413,8 +413,8 @@ export function Settings({
           <>
             <h3>Models by role</h3>
             <p className="roleHelp">
-              Each role uses the Tutor default unless overridden. Unavailable overrides fall back to
-              the Tutor default.
+              Each role uses the Tutor default unless overridden. Planner inherits Orchestrator with
+              high reasoning effort by default. Unavailable overrides fall back to the Tutor default.
             </p>
             <div className="roleSettings">
               {modelRoles.map((role) => {
@@ -492,7 +492,11 @@ export function Settings({
                         )}
                       </>
                     ) : (
-                      <span className="roleInherit">Using Tutor default</span>
+                      <span className="roleInherit">
+                        {role === 'planner'
+                          ? 'Inherits Orchestrator at high effort'
+                          : 'Using Tutor default'}
+                      </span>
                     )}
                   </div>
                 )

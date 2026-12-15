@@ -13,6 +13,7 @@ import {
   personalizeOpenRouterCatalog,
 } from '@earendil-works/pi-ai/providers/openrouter'
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core'
+import type { PlanStepDescriber } from './planning-tools.ts'
 import {
   DEFAULT_OPENROUTER_MODEL,
   isVisualSpec,
@@ -20,6 +21,7 @@ import {
   type Chat,
   type ContextSnapshot,
   type PlanSessionOptions,
+  type PlanStepEvent,
   type TurnUsage,
   type SearchHit,
   type ToolArtifact,
@@ -43,6 +45,8 @@ export type TutorToolKit = {
   coursesNote?: string
   dossier?: string
   planSession?: PlanSessionOptions
+  planningTools?: AgentTool[]
+  planStepDescriber?: PlanStepDescriber
   historyTools?: AgentTool[]
   offerStudyCard?: (offer: ToolArtifact) => void
   adaptiveLesson?: boolean
@@ -161,6 +165,7 @@ export async function tutor(
   notebookPageIds?: string[],
   diagnostics?: { usage: (usage: TurnUsage) => void; context: (context: ContextSnapshot) => void },
   uploadedImageCount = 0,
+  onPlanStep?: (step: PlanStepEvent) => void,
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -178,6 +183,9 @@ export async function tutor(
     ...(toolKit?.historyTools ?? []).map((tool) => tool.name),
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
     ...(toolKit?.offerTask ? ['offer_task'] : []),
+    ...(toolKit?.planSession && toolKit?.planningTools
+      ? toolKit.planningTools.map((tool) => tool.name)
+      : []),
     ...(toolKit?.taskChange ? [toolKit.taskChange.name] : []),
     ...(toolKit?.cardArchive ? [toolKit.cardArchive.name] : []),
     ...(toolKit?.saveMemory ? [toolKit.saveMemory.name] : []),
@@ -237,7 +245,11 @@ export async function tutor(
           ? '\nAct as a proactive study director: you own the pacing of the session. Ground every recommendation in Priority signals, the last session handoff, due M9 checks, recurring failure modes, deadlines and open Session Plan items—not generic advice. After debriefing a finished block, state the next move in one sentence and immediately offer the next study card unless the learner redirects. If the learner pastes a specific problem or explicitly redirects, yield immediately to their request without lecturing. A tangent is not a change of study plan or learner preference. Finishing a lesson or discussing a skill is not evidence of mastery.'
           : '') +
         (toolKit?.planSession && toolKit?.offerStudyCard
-          ? `\nDEEP SESSION BRIEFING MODE: The learner clicked "Plan my session"${toolKit.planSession.minutes ? ` (time budget: ${toolKit.planSession.minutes} minutes)` : ''}${toolKit.planSession.energy ? ` (energy: ${toolKit.planSession.energy})` : ''}. Analyze everything you can access—Priority signals, the last session handoff, due targets, recurring failure modes, upcoming deadlines, paused blocks and parked questions. If helpful, use get_target_history, search_history or search_files on the top 1–2 risky targets before deciding. Then deliver a crisp, opinionated 2–4 step Session Plan tailored to the time and energy budget (if tired, prefer shorter Quick Checks or focused lessons over heavy cold proofs): explain your reasoning in 2–4 concise sentences, propose the Session Plan steps via offer_task (using groupTitle to nest related steps under a clear phase/topic when helpful, plus a concrete reason per step), and IMMEDIATELY call offer_study_card for Step 1 so the learner only has to click Start.`
+          ? `\nDEEP SESSION BRIEFING MODE: The learner clicked "Plan my session"${toolKit.planSession.minutes ? ` (time budget: ${toolKit.planSession.minutes} minutes)` : ''}${toolKit.planSession.energy ? ` (energy: ${toolKit.planSession.energy})` : ''}. This is a thorough, multi-step, read-only investigation. Latency is fine: investigate deeply now, then produce a concise high-signal briefing. Follow this 4-phase protocol:
+PHASE 1 — Triage & Continuity: Inspect the Priority signals, Last session handoff, open Session Plan/carryover items, and Study Memory already in your context. If recent session history exists, call get_recent_sessions to check for recurring patterns across days.
+PHASE 2 — Deep Diagnosis (use tools in parallel): Unless this workspace has no courses, targets, or history yet, actively investigate before deciding: (a) call list_course_coverage to find untested obligations, weak sections, due counts and top failure modes; (b) call get_target_history on the top 2–4 overdue, missed, assisted, or deadline-bound targets to inspect why prior attempts failed (recall vs recognition vs proof_gap vs execution); (c) call read_block on any paused or recently struggled block to find the exact sticking point; (d) call search_files and read_pages on relevant course materials so your plan cites real definitions, notation, and pages. All investigative tools are read-only.
+PHASE 3 — Strategy & Trade-offs: Fit a realistic 2–4 step sequence inside the declared time and energy. If tired, favor 5-minute Quick Checks, targeted reviews, or guided lessons over heavy cold proofs; if fresh, prioritize cold problems/proofs on overdue or deadline-bound targets first. Explicitly decide what to defer today and why.
+PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exactly three short sections: "Diagnosis" (2–3 bullets grounded in what you inspected, citing PDFs or past blocks where relevant; never claim mastery and distinguish active time from evidence), "Today's strategy & what we're deferring" (2–3 sentences), and "Step 1" (1 sentence introducing the first block). Then call offer_task with 2–4 concrete Session Plan steps (using groupTitle for 1-level phase grouping, a concrete reason, valid targetId where appropriate, and YYYY-MM-DD deadline where appropriate) and IMMEDIATELY call offer_study_card for Step 1 so the learner only has to click Start. Ground every diagnosis in recorded M8 observations, failureModes, M9 schedules, active time (explicitly not mastery), and course materials. Never silently mutate tasks, profiles, or grades.`
           : '') +
         (toolKit?.cardArchive
           ? '\nThe dossier Study queue section lists active/paused study cards with block IDs. When the learner explicitly asks to remove or archive a queued study card, use offer_card_archive with the matching paused card block ID from Study queue; ask if ambiguous. Never say you cannot see the Study queue. Archiving needs the learner’s click on the confirmation card and preserves the transcript and evidence; it is not a Today task delete.'
@@ -457,6 +469,7 @@ export async function tutor(
         ...(toolKit?.cardArchive ? [toolKit.cardArchive] : []),
         ...(toolKit?.assessment ? [toolKit.assessment] : []),
         ...(toolKit?.historyTools ?? []),
+        ...(toolKit?.planSession && toolKit?.planningTools ? toolKit.planningTools : []),
         ...(toolKit?.saveMemory ? [toolKit.saveMemory] : []),
         ...(onVisual
           ? [
@@ -733,7 +746,56 @@ export async function tutor(
   const abort = () => agent.abort()
   signal.throwIfAborted()
   signal.addEventListener('abort', abort, { once: true })
+  const activePlanSteps = new Map<string, { step: PlanStepEvent; args: Record<string, unknown> }>()
   agent.subscribe((event) => {
+    if (onPlanStep && event.type === 'tool_execution_start') {
+      const args =
+        event.args && typeof event.args === 'object' && !Array.isArray(event.args)
+          ? (event.args as Record<string, unknown>)
+          : {}
+      const describer = toolKit?.planStepDescriber
+      const label = describer
+        ? describer.label(event.toolName, args)
+        : event.toolName.replaceAll('_', ' ')
+      const step: PlanStepEvent = {
+        id: event.toolCallId || `tool-${Date.now()}`,
+        kind: 'tool',
+        toolName: event.toolName,
+        label,
+        status: 'running',
+        startedAt: Date.now(),
+      }
+      activePlanSteps.set(event.toolCallId, { step, args })
+      onPlanStep(step)
+    }
+    if (onPlanStep && event.type === 'tool_execution_end') {
+      const saved = activePlanSteps.get(event.toolCallId)
+      const args = saved?.args ?? {}
+      const describer = toolKit?.planStepDescriber
+      const detail = describer
+        ? describer.detail(event.toolName, args, event.result, event.isError)
+        : undefined
+      const base: PlanStepEvent = saved?.step ?? {
+        id: event.toolCallId || `tool-${Date.now()}`,
+        kind: 'tool',
+        toolName: event.toolName,
+        label: event.toolName.replaceAll('_', ' '),
+        status: 'running',
+        startedAt: Date.now(),
+      }
+      const endedAt =
+        base.startedAt +
+        (typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0
+          ? event.durationMs
+          : Math.max(0, Date.now() - base.startedAt))
+      onPlanStep({
+        ...base,
+        ...(detail ? { detail } : {}),
+        status: event.isError ? 'error' : 'done',
+        endedAt: Math.max(base.startedAt, endedAt),
+      })
+      activePlanSteps.delete(event.toolCallId)
+    }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
       const u = event.message.usage
       context = u.input + u.cacheRead + u.cacheWrite

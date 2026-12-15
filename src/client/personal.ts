@@ -6,6 +6,7 @@ import type {
   ContextSnapshot,
   Message,
   PlanSessionOptions,
+  PlanStepEvent,
   SessionDigest,
   StudyBrief,
   StudyQueueItem,
@@ -100,6 +101,14 @@ export function usePersonal(
   const [elapsedSec, setElapsedSec] = useState(0)
   const [viewing, setViewing] = useState<Viewing>()
   const [compilingIds, setCompilingIds] = useState<string[]>([])
+  const [activePlanSteps, setActivePlanSteps] = useState<PlanStepEvent[]>([])
+  const [planStartedAt, setPlanStartedAt] = useState<number>()
+  const [activePlanMeta, setActivePlanMeta] = useState<{
+    minutes?: number
+    energy?: 'fresh' | 'tired'
+    model?: string
+  }>()
+  const planStepsRef = useRef<PlanStepEvent[]>([])
   const activeRef = useRef<Active | null>(null)
   const stateRef = useRef<Snapshot | undefined>(undefined)
   const draftRef = useRef(draft)
@@ -497,6 +506,25 @@ export function usePersonal(
       } else fail('Could not restore that question.')
     }
   }
+  function updatePlanStep(step: PlanStepEvent) {
+    const current = planStepsRef.current
+    const index = current.findIndex((item) => item.id === step.id)
+    const next =
+      index >= 0
+        ? current.map((item) => (item.id === step.id ? step : item))
+        : current.length < 32
+          ? [...current, step]
+          : current
+    planStepsRef.current = next
+    setActivePlanSteps(next)
+    show((rows) =>
+      rows.map((m, i) =>
+        i === rows.length - 1 && m.role === 'assistant' && m.briefing
+          ? { ...m, briefing: { ...m.briefing, steps: next } }
+          : m,
+      ),
+    )
+  }
   async function submit(
     choice: Choice,
     text: string,
@@ -534,6 +562,17 @@ export function usePersonal(
         !!planSession &&
         (compilingIds.length > 0 ||
           (stateRef.current?.sessionDigests ?? []).some((digest) => digest.state === 'ending'))
+      const startedAt = Date.now()
+      if (planSession) {
+        planStepsRef.current = []
+        setActivePlanSteps([])
+        setPlanStartedAt(startedAt)
+        setActivePlanMeta({
+          ...(planSession.minutes !== undefined ? { minutes: planSession.minutes } : {}),
+          ...(planSession.energy !== undefined ? { energy: planSession.energy } : {}),
+          model: choice.model,
+        })
+      }
       show([
         {
           role: 'user' as const,
@@ -545,6 +584,18 @@ export function usePersonal(
           role: 'assistant',
           text: '',
           summary: '',
+          ...(planSession
+            ? {
+                briefing: {
+                  live: true,
+                  ...(planSession.minutes !== undefined ? { minutes: planSession.minutes } : {}),
+                  ...(planSession.energy !== undefined ? { energy: planSession.energy } : {}),
+                  model: choice.model,
+                  startedAt,
+                  steps: [],
+                },
+              }
+            : {}),
           ...(waitingForCompile ? { progress: 'Wrapping up previous session…' } : {}),
         },
       ])
@@ -649,6 +700,22 @@ export function usePersonal(
         },
         (spec) => show((rows) => [...rows.filter((m) => !m.visualPending), { role: 'assistant', text: '', visual: spec }]),
         (artifact) => {
+          if (planSession) {
+            show((rows) =>
+              rows.map((m, i) =>
+                i === rows.length - 1 && m.role === 'assistant' && m.briefing
+                  ? {
+                      ...m,
+                      briefing: {
+                        ...m.briefing,
+                        artifacts: [...(m.briefing.artifacts ?? []), artifact],
+                      },
+                    }
+                  : m,
+              ),
+            )
+            return
+          }
           if (artifact.type !== 'study-card')
             show((rows) => [...rows, { role: 'assistant', text: '', artifact }])
         },
@@ -657,6 +724,7 @@ export function usePersonal(
           ? rows.some((m) => m.visualPending) ? rows : [...rows, { role: 'assistant', text: '', visualPending: true }]
           : rows.filter((m) => !m.visualPending)),
         (snapshot) => setContext({ blockId: b.id, snapshot }),
+        (step) => updatePlanStep(step),
       )
       if (!result) throw Error('Stream interrupted.')
       await load(true)
@@ -686,57 +754,105 @@ export function usePersonal(
       show([])
       setPreviewCut(undefined)
       stop(undefined)
+      if (planSession) {
+        planStepsRef.current = []
+        setActivePlanSteps([])
+        setPlanStartedAt(undefined)
+        setActivePlanMeta(undefined)
+      }
       if (draftRef.current !== syncedRef.current) void flush()
     }
   }
   const cards = state?.cards ?? []
   const [context, setContext] = useState<{ blockId: string; snapshot: ContextSnapshot }>()
   const toMessages = (turns: Turn[]): Message[] =>
-    turns.flatMap<Message>((t) => [
-      ...([recapPrompt, lessonOpening, legacyOpening].includes(t.userText)
-        ? []
-        : [
-            {
-              role: 'user' as const,
-              text: t.userText,
-              turnId: t.id,
-              ...(t.attachments?.length ? { attachments: t.attachments } : {}),
-            },
-          ]),
-      {
-        role: 'assistant',
-        text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
-        summary: t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text ?? (t.status === 'pending' ? '' : undefined),
-        feedback: t.feedback,
-        usage: t.artifacts?.find((artifact) => artifact.type === 'usage'),
-        retryText: t.intent === 'message' && t.status !== 'pending' && ![recapPrompt, lessonOpening, legacyOpening].includes(t.userText) && !t.feedback?.length ? t.userText : undefined,
-      },
-      ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
-      ...(t.artifacts ?? [])
-        .filter((artifact) => artifact.type !== 'thinking' && artifact.type !== 'usage')
-        .filter(
+    turns.flatMap<Message>((t) => {
+      const userMessage: Message[] =
+        [recapPrompt, lessonOpening, legacyOpening].includes(t.userText)
+          ? []
+          : [
+              {
+                role: 'user' as const,
+                text: t.userText,
+                turnId: t.id,
+                ...(t.attachments?.length ? { attachments: t.attachments } : {}),
+              },
+            ]
+      const thinkingText = t.artifacts?.find((artifact) => artifact.type === 'thinking')?.text
+      const usage = t.artifacts?.find((artifact) => artifact.type === 'usage')
+      const retryText =
+        t.intent === 'message' &&
+        t.status !== 'pending' &&
+        ![recapPrompt, lessonOpening, legacyOpening].includes(t.userText) &&
+        !t.feedback?.length
+          ? t.userText
+          : undefined
+      const showArtifact = (artifact: NonNullable<Turn['artifacts']>[number]) =>
+        artifact.type !== 'study-card' ||
+        (!cards.some((card) => card.blockId === t.blockId) &&
+          !cards.some(
+            (card) =>
+              card.parentId === t.blockId &&
+              card.kind === artifact.kind &&
+              card.afterOrdinal >= (t.ordinal ?? 0) &&
+              card.title === artifact.topic.slice(0, 200),
+          ) &&
+          !(state?.assignments ?? []).some(
+            (assignment) =>
+              assignment.parentId === t.blockId &&
+              assignment.title === artifact.topic.slice(0, 200),
+          ))
+      const planTrace = t.artifacts?.find((artifact) => artifact.type === 'plan-trace')
+      if (planTrace?.type === 'plan-trace') {
+        const briefingArtifacts = (t.artifacts ?? []).filter(
           (artifact) =>
-            artifact.type !== 'study-card' ||
-            (!cards.some((card) => card.blockId === t.blockId) &&
-              !cards.some(
-                (card) =>
-                  card.parentId === t.blockId &&
-                  card.kind === artifact.kind &&
-                  card.afterOrdinal >= (t.ordinal ?? 0) &&
-                  card.title === artifact.topic.slice(0, 200),
-              ) &&
-              !(state?.assignments ?? []).some(
-                (assignment) =>
-                  assignment.parentId === t.blockId &&
-                  assignment.title === artifact.topic.slice(0, 200),
-              )),
+            artifact.type !== 'plan-trace' &&
+            artifact.type !== 'thinking' &&
+            artifact.type !== 'usage' &&
+            showArtifact(artifact),
         )
-        .map<Message>((artifact) => ({
+        return [
+          ...userMessage,
+          {
+            role: 'assistant' as const,
+            text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
+            ...(thinkingText ? { summary: thinkingText } : {}),
+            briefing: {
+              live: false,
+              ...(planTrace.minutes !== undefined ? { minutes: planTrace.minutes } : {}),
+              ...(planTrace.energy !== undefined ? { energy: planTrace.energy } : {}),
+              durationMs: planTrace.durationMs,
+              steps: planTrace.steps,
+              artifacts: briefingArtifacts,
+            },
+            feedback: t.feedback,
+            usage,
+            retryText,
+          },
+          ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
+        ]
+      }
+      return [
+        ...userMessage,
+        {
           role: 'assistant',
-          text: '',
-          artifact,
-        })),
-    ])
+          text: t.tutorText ?? (t.status === 'pending' ? '' : `Turn ${t.status}.`),
+          summary: thinkingText ?? (t.status === 'pending' ? '' : undefined),
+          feedback: t.feedback,
+          usage,
+          retryText,
+        },
+        ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
+        ...(t.artifacts ?? [])
+          .filter((artifact) => artifact.type !== 'thinking' && artifact.type !== 'usage')
+          .filter(showArtifact)
+          .map<Message>((artifact) => ({
+            role: 'assistant',
+            text: '',
+            artifact,
+          })),
+      ]
+    })
   const lastTurn = state?.turns.at(-1)
   const completed = state?.turns.filter((turn) => turn.status === 'complete') ?? []
   const usage = completed.flatMap((turn) => turn.artifacts?.filter((artifact) => artifact.type === 'usage') ?? [])
@@ -824,6 +940,9 @@ export function usePersonal(
       )
     },
     compilingIds,
+    activePlanSteps,
+    planStartedAt,
+    activePlanMeta,
     sessionDigests: state?.sessionDigests ?? [],
     sessionChildren: state?.sessionChildren ?? [],
     viewBlock,

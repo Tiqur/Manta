@@ -4,13 +4,23 @@ export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 export type Provider = (typeof providers)[number]
 export type Effort = 'low' | 'medium' | 'high'
 export type Choice = { provider: Provider; model: string; effort: Effort }
-export const modelRoles = ['orchestrator', 'lesson', 'practice', 'scratch', 'detour'] as const
+export const modelRoles = ['orchestrator', 'planner', 'lesson', 'practice', 'scratch', 'detour'] as const
 export type ModelRole = (typeof modelRoles)[number]
 export type RoleOverrides = Partial<Record<ModelRole, Choice>>
 export type Catalog = Record<
   Provider,
   { connected: boolean; models: string[]; environment: boolean }
 >
+export type PlanStepEvent = {
+  id: string
+  kind: 'barrier' | 'tool' | 'phase'
+  toolName?: string
+  label: string
+  detail?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
 export type TurnAttachment = {
   fileId: string
   bbox?: string | null
@@ -28,6 +38,7 @@ export type Message = {
   attachments?: TurnAttachment[]
   summary?: string
   progress?: string
+  briefing?: PlanBriefing
   visual?: VisualSpec
   visualPending?: true
   artifact?: ToolArtifact
@@ -229,6 +240,23 @@ export type ToolArtifact =
   | ProfileOffer
   | { type: 'thinking'; text: string }
   | TurnUsage
+  | {
+      type: 'plan-trace'
+      minutes?: number
+      energy?: 'fresh' | 'tired'
+      durationMs: number
+      steps: PlanStepEvent[]
+    }
+export type PlanBriefing = {
+  live?: boolean
+  minutes?: number
+  energy?: 'fresh' | 'tired'
+  model?: string
+  startedAt?: number
+  durationMs?: number
+  steps: PlanStepEvent[]
+  artifacts?: ToolArtifact[]
+}
 export function isToolArtifact(value: unknown): value is ToolArtifact {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
@@ -319,6 +347,47 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
       noteOk(v.note)
     )
   }
+  if (v.type === 'plan-trace') {
+    const stepsOk =
+      Array.isArray(v.steps) &&
+      v.steps.length <= 32 &&
+      v.steps.every((step) => {
+        if (!step || typeof step !== 'object' || Array.isArray(step)) return false
+        const st = step as Record<string, unknown>
+        return (
+          typeof st.id === 'string' &&
+          !!st.id &&
+          st.id.length <= 128 &&
+          (st.kind === 'barrier' || st.kind === 'tool' || st.kind === 'phase') &&
+          (st.toolName === undefined || (typeof st.toolName === 'string' && st.toolName.length <= 80)) &&
+          typeof st.label === 'string' &&
+          !!st.label.trim() &&
+          st.label.length <= 300 &&
+          (st.detail === undefined ||
+            (typeof st.detail === 'string' && st.detail.length <= 500)) &&
+          (st.status === 'running' || st.status === 'done' || st.status === 'error') &&
+          typeof st.startedAt === 'number' &&
+          Number.isFinite(st.startedAt) &&
+          st.startedAt >= 0 &&
+          (st.endedAt === undefined ||
+            (typeof st.endedAt === 'number' &&
+              Number.isFinite(st.endedAt) &&
+              st.endedAt >= st.startedAt))
+        )
+      })
+    return (
+      (v.minutes === undefined ||
+        (typeof v.minutes === 'number' &&
+          Number.isFinite(v.minutes) &&
+          v.minutes >= 5 &&
+          v.minutes <= 240)) &&
+      (v.energy === undefined || v.energy === 'fresh' || v.energy === 'tired') &&
+      typeof v.durationMs === 'number' &&
+      Number.isFinite(v.durationMs) &&
+      v.durationMs >= 0 &&
+      stepsOk
+    )
+  }
   if (v.type === 'thinking') return str(v.text, 12000)
   if (v.type === 'usage') {
     const nonnegative = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
@@ -391,7 +460,7 @@ export function parseArtifacts(value: unknown): ToolArtifact[] | undefined {
   if (typeof value !== 'string') return undefined
   try {
     const parsed: unknown = JSON.parse(value)
-    if (!Array.isArray(parsed) || parsed.length > 9) return undefined
+    if (!Array.isArray(parsed) || parsed.length > 16) return undefined
     return parsed.every(isToolArtifact) ? (parsed as ToolArtifact[]) : undefined
   } catch {
     return undefined

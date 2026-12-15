@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ListTodo, Pencil, Trash2
 import { api } from './api.ts'
 import { formatRecordedTime } from './StudyBlocks.tsx'
 import { Prose } from './Prose.tsx'
+import { useConfirm } from './ConfirmDialog.tsx'
 import type { StudyQueueItem } from '../shared/chat.ts'
 
 type Task = {
@@ -48,6 +49,7 @@ export function Today({
   const [editDeadline, setEditDeadline] = useState('')
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
+  const { confirm, dialog } = useConfirm()
 
   useEffect(() => {
     let current = true
@@ -79,7 +81,15 @@ export function Today({
   }
 
   async function remove(task: Task) {
-    if (!window.confirm(`Remove “${task.title}” from Session Plan?`)) return
+    if (
+      !(await confirm({
+        title: 'Remove task?',
+        message: `Remove “${task.title}” from Session Plan?`,
+        confirmLabel: 'Remove',
+        danger: true,
+      }))
+    )
+      return
     wait(true)
     fail('')
     try {
@@ -93,7 +103,15 @@ export function Today({
   }
 
   async function archiveStudy(item: StudyQueueItem) {
-    if (!window.confirm(`Remove “${item.title}” from the Study queue? Its transcript and study evidence are kept.`)) return
+    if (
+      !(await confirm({
+        title: 'Remove from study queue?',
+        message: `Remove “${item.title}” from the Study queue? Its transcript and study evidence are kept.`,
+        confirmLabel: 'Remove card',
+        danger: true,
+      }))
+    )
+      return
     wait(true)
     fail('')
     try {
@@ -535,6 +553,7 @@ export function Today({
           })()}
         </section>
       )}
+      {dialog}
     </section>
   )
 }

@@ -65,7 +65,7 @@ Future agents modifying sessions, planning, or history MUST preserve these invar
 ### End-to-End Flow: Starting a New Session & Deep Planning
 
 1. **Learner clicks `+ New session`:**
-   - If the active Orchestrator session has turns or child study cards, the UI prompts: *"End current session and start a new one?"* (mentioning that any paused study blocks remain resumable).
+   - If the active Orchestrator session has turns or child study cards, the UI shows its own modal confirmation dialog (not a native browser alert): *"End the current session and start a new one?"* (mentioning that any paused study blocks remain resumable).
    - If the active session is empty (0 turns, 0 cards), it skips confirmation.
 2. **`POST /api/sessions/start` executes atomically:**
    - Flushes/idles any active timer.
@@ -84,7 +84,8 @@ Future agents modifying sessions, planning, or history MUST preserve these invar
    - Optional 1-click chips let the learner set time (`25m` / `45m` / `90m`) and energy (`Fresh` / `Tired`).
    - Client submits `POST /api/chat` with `planSession: { minutes, energy }`.
    - Server awaits `sessions.awaitCompiling(18000)` (if a prior session is still compiling), then builds the fresh dossier (which now includes the **Priority Signals** header and the newly compiled **Last Session Handoff**).
-   - Orchestrator runs in **Deep Briefing** mode: inspects priority signals, optionally calls `get_target_history` / `search_history` / `search_files` on top risky targets, proposes a 2–4 step Session Plan via `offer_task` (with `groupTitle` nesting and concise `reason`), and immediately emits the first `offer_study_card` so the learner just clicks **Start**.
+   - Orchestrator runs in **Deep Briefing** mode (resolved through the optional `planner` model role, which inherits Orchestrator at high reasoning effort): a 4-phase read-only investigation using `list_course_coverage`, `get_recent_sessions`, `get_target_history`, `search_history`, `read_block`, `search_files`, and `read_pages`, then a three-section briefing and a 2–4 step Session Plan via `offer_task`, followed by `offer_study_card` for Step 1.
+   - The dedicated **Deep Session Briefing Widget** streams barrier and tool `planStep` SSE events live, then collapses into a persisted `plan-trace` summary bar with the structured briefing and offer cards. The 8-artifact cap was raised to 16, and investigative tool traces are stored once in `plan-trace` instead of evicting offers, thinking, or usage.
 
 ---
 
@@ -125,6 +126,8 @@ v18 and v19 cover chat uploads plus the session orchestration tables (`session_d
 - **`POST /api/chat` (`planSession` extension)**
   - Accepts optional `planSession?: { minutes?: number; energy?: 'fresh' | 'tired' }`.
   - Awaits any in-flight session compile barrier before building the dossier and running the proactive briefing prompt.
+  - Streams `{ planStep: PlanStepEvent }` SSE frames for barrier and tool starts/completions, and persists a bounded `plan-trace` artifact (32 steps max) alongside the offers, thinking, and usage artifacts.
+- **`planner` model role**: `resolveRoleChoice('planner', ...)` uses an explicit override when available, otherwise inherits Orchestrator/global at `high` effort. Settings → Models exposes **Planner (Deep Briefing)**.
 - **`POST /api/today` (`groupTitle`, `edit`, `reorder` extensions)**
   - `action: 'add'` accepts optional `groupTitle?: string` (1-level nesting label).
   - `action: 'edit'` accepts `id` plus optional `title`, `groupTitle` (null/blank clears), and `deadline` (`YYYY-MM-DD` or null/blank clears). Editing never grants mastery or alters study evidence.
@@ -147,8 +150,11 @@ v18 and v19 cover chat uploads plus the session orchestration tables (`session_d
 - [x] **Compile Barrier Status Indicator (`src/client/personal.ts`, `src/client/main.tsx`):** While `POST /api/chat` waits on the previous session's narrative compile, the streaming indicator shows *"Wrapping up previous session…"* before switching to *"Thinking"*.
 - [x] **Bring into Current Session (`src/client/main.tsx`, `src/client/style.css`):** Closed read-only session digests offer one-click buttons to carry the next cue or any open thread into the active session composer without overwriting existing draft text.
 - [x] **Browser & Visual Verification (`tests/e2e/personal.spec.ts`, `tests/visual/`):** Playwright e2e and opt-in visual tests cover the briefing hero, Plan my session response, compile barrier/ending sidebar state, closed read-only digest view, Memory past-session search, grouped Session Plan, inline edit form, and mobile layout. Narrative compile uses a deterministic mocked compiler in tests (no paid provider prompts were sent).
-- [x] **Unit Tests (`tests/unit/sessions.test.ts`):** Covers deterministic compile, single-active-session closing, empty session discard, async LLM compile + barrier + timeout fallback, FTS searchability, dossier priority signals + handoff, `groupTitle` nesting, export/import round-trip + legacy defaults, inline editing validation, and task reordering.
+- [x] **Unit Tests (`tests/unit/sessions.test.ts`, `tests/unit/planner.test.ts`, `tests/unit/model-choice.test.ts`):** Covers deterministic compile, single-active-session closing, empty session discard, async LLM compile + barrier + timeout fallback, FTS searchability, dossier priority signals + handoff, `groupTitle` nesting, export/import round-trip + legacy defaults, inline editing validation, task reordering, agentic 10+ tool loop with ordered SSE/plan-trace preservation, barrier planStep events, tool isolation across surfaces, Stop safety, planner role resolution, and real Pi runtime tool lifecycle hooks.
 - [x] **Legacy Paused Sessions:** `POST /api/sessions/start` already closes all open/paused Orchestrator sessions automatically; legacy paused non-session blocks remain grouped under collapsible *Paused sessions* in the sidebar.
+- [x] **Agentic Deep Session Planner & Live Briefing Widget (`src/server/planning-tools.ts`, `src/server/{chat,runtime}.ts`, `src/client/SessionBriefingWidget.tsx`, `src/client/{personal,api,main}.tsx`):** Planner model role (inherits Orchestrator at high effort), read-only `list_course_coverage` and `get_recent_sessions` tools, human-readable tool labels/details, live `planStep` SSE streaming, raised artifact cap (16) with guaranteed `plan-trace`/offer/thinking/usage persistence, dedicated live-to-settled collapsible widget integrated with offer cards, and theme-native semantic CSS.
+- [x] **In-App Confirmation Dialogs (`src/client/ConfirmDialog.tsx`):** Replaced all `window.confirm` alerts (new session, message edit/retry draft replace, task removal, study-queue removal) with an accessible `role="alertdialog"` modal using semantic theme variables.
+- [x] **Session Plan Row Layout Fix (`src/client/style.css`, `Today.tsx`):** Task titles keep the full width on every panel width, with deadline/actions wrapped on a compact secondary row; tests cover the layout and dialogs.
 
 ### Remaining / Follow-Up Work for Future Agents
 1. **Live Provider Narrative Compile Verification:** The narrative compiler path is exercised with mocked `compileNarrative`/runs in unit, e2e, and visual suites. A live OpenRouter/Codex compile against real study data remains unverified because those are paid account prompts and were not sent automatically.

@@ -1,5 +1,5 @@
 import { DEFAULT_OPENROUTER_MODEL } from '../shared/chat.ts'
-import type { Chat, Catalog, ContextSnapshot, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
+import type { Chat, Catalog, ContextSnapshot, PlanStepEvent, Provider, Submission, ToolArtifact, Turn, VisualSpec } from '../shared/chat.ts'
 import { createDeltaSmoother, streamSmoothingEnabled } from './stream-smooth.ts'
 
 export function defaultModel(provider: Provider, models: string[]) {
@@ -39,6 +39,7 @@ export async function stream(
   headers?: Record<string, string>,
   onVisualPending?: (pending: boolean) => void,
   onContext?: (context: ContextSnapshot) => void,
+  onPlanStep?: (step: PlanStepEvent) => void,
 ): Promise<Turn | undefined> {
   const res = await fetch(
     '/api/' + ('turnId' in request ? 'chat' : request.scratch ? 'scratch' : 'demo'),
@@ -72,6 +73,7 @@ export async function stream(
         if (event.visual) onVisual?.(event.visual)
         if (typeof event.visualPending === 'boolean') onVisualPending?.(event.visualPending)
         if (event.context) onContext?.(event.context)
+        if (event.planStep) onPlanStep?.(event.planStep)
         if (event.tool) onTool?.(event.tool)
         if (event.text) smoother.push('text', event.text)
         if (event.summary) smoother.push('summary', event.summary)

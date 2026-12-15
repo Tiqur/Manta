@@ -11,7 +11,7 @@ import { registerRelay } from '../../src/server/relay.ts'
 import { registerSessions, type NarrativeCompileInput } from '../../src/server/sessions.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
-async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promise<void> } = {}) {
+async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promise<void>; holdPlan?: Promise<void>; holdPlanCall?: number } = {}) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
   app.get('/api/providers', async () => ({
@@ -23,9 +23,11 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
   }))
   const prompts: string[][] = []
   const imageCounts: number[] = []
-  const modelsSeen: { provider: string; model: string; topic: string; scratch: boolean }[] = []
+  const modelsSeen: { provider: string; model: string; effort: string; topic: string; scratch: boolean }[] = []
   const compileCalls: NarrativeCompileInput[] = []
   const planSessions: { minutes?: number; energy?: 'fresh' | 'tired' }[] = []
+  const planningToolNames: (string[] | undefined)[] = []
+  let planCallCount = 0
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
@@ -61,13 +63,17 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
     _notebook,
     _ids,
     diagnostics,
+    _uploaded,
+    onPlanStep,
   ) => {
       modelsSeen.push({
         provider: chat.provider,
         model: chat.model,
+        effort: chat.effort,
         topic: chat.topic,
         scratch: !!chat.scratch,
       })
+      if (!chat.scratch) planningToolNames.push(toolKit?.planningTools?.map((tool) => tool.name))
       if (chat.scratch) {
         emit('side answer')
         return
@@ -77,6 +83,37 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
       const last = chat.messages.at(-1)?.text ?? ''
       if (last.startsWith('Plan my session') && toolKit?.planSession) {
         planSessions.push(toolKit.planSession)
+        planCallCount++
+        const started = Date.now()
+        const describer = toolKit.planStepDescriber
+        const emitStep = (id: string, toolName: string, args: Record<string, unknown>, running: boolean, detail?: string) => {
+          const label = describer?.label(toolName, args) ?? toolName
+          onPlanStep?.({
+            id,
+            kind: 'tool',
+            toolName,
+            label,
+            ...(detail ? { detail } : {}),
+            status: running ? 'running' : 'done',
+            startedAt: started,
+            ...(running ? {} : { endedAt: Math.max(started, Date.now()) }),
+          })
+        }
+        const planSteps: [string, string, Record<string, unknown>, string][] = [
+          ['coverage', 'list_course_coverage', {}, '2 courses · 6 targets · 2 due'],
+          ['recent', 'get_recent_sessions', { limit: 5 }, '2 sessions'],
+          ['target', 'get_target_history', {}, '1 attempt · last fail: recognition'],
+          ['pdf', 'search_files', { query: 'eigenvalue' }, '1 hit'],
+        ]
+        emitStep(planSteps[0][0], planSteps[0][1], planSteps[0][2], true)
+        if (options.holdPlan && planCallCount === (options.holdPlanCall ?? 0)) {
+          await options.holdPlan
+        }
+        for (const [id, toolName, args, detail] of planSteps) {
+          if (id !== planSteps[0][0]) emitStep(id, toolName, args, true)
+          emitStep(id, toolName, args, false, detail)
+        }
+        emitStep('offer', 'offer_task', {}, true)
         const plan = {
           type: 'task-offer' as const,
           planTitle: 'Today plan',
@@ -87,8 +124,11 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
         }
         toolKit.offerTask?.(plan)
         toolKit.onArtifact?.(plan)
+        emitStep('offer', 'offer_task', {}, false, '2 tasks proposed')
+        emitStep('card', 'offer_study_card', {}, true)
         toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Eigenvalue warmup' })
-        emit('I built a two-step plan from your due eigenvalues review.')
+        emitStep('card', 'offer_study_card', {}, false, 'lesson card ready')
+        emit('### Diagnosis\n- Eigenvalue review is due and prior attempts show recognition friction.\n\n### Today\'s strategy & what we\'re deferring\nReview eigenvalues first, then prove diagonalizability; defer longer computations.\n\n### Step 1\nStart with a short eigenvalue warmup.')
         return
       }
       if (last === 'what is in this image') {
@@ -373,6 +413,7 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
     modelsSeen,
     compileCalls,
     planSessions,
+    planningToolNames,
     grade: (input: typeof grading) => {
       grading = input
     },
@@ -910,7 +951,15 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
   const holdCompile = new Promise<void>((resolve) => {
     releaseCompile = resolve
   })
-  const { app, url, compileCalls, planSessions } = await setup(undefined, { holdCompile })
+  let releasePlan!: () => void
+  const holdPlan = new Promise<void>((resolve) => {
+    releasePlan = resolve
+  })
+  const { app, url, compileCalls, planSessions, modelsSeen, planningToolNames } = await setup(undefined, {
+    holdCompile,
+    holdPlan,
+    holdPlanCall: 2,
+  })
   try {
     await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(url)
@@ -919,22 +968,34 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     await page.getByRole('group', { name: 'Session time' }).getByRole('button', { name: '25m' }).click()
     await page.getByRole('group', { name: 'Energy level' }).getByRole('button', { name: 'Tired' }).click()
     await page.getByRole('button', { name: 'Plan my session', exact: true }).click()
-    await expect(
-      page.getByText('I built a two-step plan from your due eigenvalues review.', { exact: true }),
-    ).toBeVisible()
+    const planWidget = page.getByRole('region', { name: 'Deep session briefing' })
+    await expect(planWidget).toContainText('Eigenvalue review is due')
     await expect(
       page.getByRole('article', { name: 'Suggested tasks: Today plan' }),
     ).toContainText('Review eigenvalues')
     await expect(page.getByRole('article', { name: 'Suggested lesson: Eigenvalue warmup' })).toBeVisible()
     expect(planSessions).toEqual([{ minutes: 25, energy: 'tired' }])
+    expect(modelsSeen.at(-1)).toMatchObject({ model: 'test', effort: 'high' })
+    expect(planningToolNames.at(-1)).toEqual(['list_course_coverage', 'get_recent_sessions'])
+    await expect(planWidget.locator('details.briefingTrace')).not.toHaveAttribute('open', '')
+    await expect(planWidget.locator('details.briefingTrace > summary')).toContainText(
+      /Analyzed 1 target, 1 past session & 1 PDF/,
+    )
+    await planWidget.locator('details.briefingTrace > summary').click()
+    await expect(planWidget).toContainText('Checking course & section coverage')
 
-    let dialogMessage = ''
-    page.once('dialog', async (dialog) => {
-      dialogMessage = dialog.message()
-      await dialog.accept()
-    })
+    await page.reload()
+    await expect(planWidget).toContainText('Eigenvalue review is due')
+    await expect(planWidget.locator('details.briefingTrace')).not.toHaveAttribute('open', '')
+
     await page.getByRole('button', { name: 'New session' }).click()
-    expect(dialogMessage).toContain('End the current session and start a new one?')
+    const confirmDialog = page.getByRole('alertdialog', { name: 'Start a new session?' })
+    await expect(confirmDialog).toContainText('End the current session and start a new one?')
+    await confirmDialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(confirmDialog).toBeHidden()
+    await page.getByRole('button', { name: 'New session' }).click()
+    const confirmDialog2 = page.getByRole('alertdialog', { name: 'Start a new session?' })
+    await confirmDialog2.getByRole('button', { name: 'End & start new' }).click()
     await expect(briefing).toBeVisible()
     expect(compileCalls).toHaveLength(1)
     await expect(page.locator('aside .sideHistory .sideEndingItem')).toBeVisible()
@@ -948,18 +1009,23 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
       (response) => response.url().endsWith('/api/chat') && response.request().method() === 'POST',
     )
     await planButton.click()
-    await expect(
-      page.locator('details.thinkingDetails > summary.thinking', {
-        hasText: 'Wrapping up previous session…',
-      }),
-    ).toBeVisible()
+    const liveWidget = page.getByRole('region', { name: 'Deep session briefing' })
+    await expect(liveWidget).toContainText('Planning your session…')
+    await expect(liveWidget.locator('.briefingStep.status-running')).toContainText(
+      'Wrapping up previous session…',
+    )
     await page.waitForTimeout(150)
     expect(planSessions).toHaveLength(1)
     releaseCompile()
+    await expect(liveWidget.locator('.briefingStep.status-running')).toContainText(
+      'Checking course & section coverage…',
+    )
+    expect(planSessions).toHaveLength(2)
+    releasePlan()
     await chatResponse
-    await expect(
-      page.getByText('I built a two-step plan from your due eigenvalues review.', { exact: true }),
-    ).toBeVisible()
+    await expect(liveWidget).toContainText('Eigenvalue review is due')
+    await expect(liveWidget).not.toContainText('Planning your session…')
+    await expect(liveWidget.locator('details.briefingTrace > summary')).toContainText(/Analyzed/)
     expect(planSessions).toHaveLength(2)
 
     const closedHistory = page.locator('aside .sideHistory .sideClosedItem')
@@ -1000,6 +1066,7 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     await expect(archive).toContainText('No matching sessions found.')
   } finally {
     releaseCompile()
+    releasePlan()
     app.server.closeAllConnections()
     await app.close()
   }
@@ -1096,6 +1163,60 @@ test('Orchestrator sees the study queue and archives a queued card only after co
     const block = await app.inject('/api/blocks/queued-card')
     expect(block.statusCode).toBe(200)
     expect(block.json().title).toBe('Queued lesson')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('study queue removal uses the in-app confirmation dialog', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'main-queue', title: 'Study session', mode: 'learn', problem: '', draft: '' },
+    })
+    const card = await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: {
+        id: 'remove-card',
+        title: 'Removable lesson',
+        problem: 'Prove the removable statement.',
+        mode: 'learn',
+        cardKind: 'lesson',
+        parent: 'main-queue',
+        parentRevision: 0,
+      },
+    })
+    expect(card.statusCode, card.body).toBe(200)
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: '/api/blocks/remove-card',
+          payload: { revision: 0, action: 'pause' },
+        })
+      ).statusCode,
+    ).toBe(200)
+    await page.goto(url)
+    const queue = page.getByRole('region', { name: 'Study queue' })
+    await expect(queue).toContainText('Removable lesson')
+    await queue.getByRole('button', { name: 'Remove', exact: true }).click()
+    const dialog = page.getByRole('alertdialog', { name: 'Remove from study queue?' })
+    await expect(dialog).toContainText(
+      'Remove “Removable lesson” from the Study queue? Its transcript and study evidence are kept.',
+    )
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(queue).toContainText('Removable lesson')
+    await queue.getByRole('button', { name: 'Remove', exact: true }).click()
+    await page.getByRole('alertdialog', { name: 'Remove from study queue?' }).getByRole('button', { name: 'Remove card' }).click()
+    await expect(queue).toHaveCount(0)
+    const after = (await app.inject('/api/workspace')).json()
+    expect(after.studyQueue.some((item: { blockId: string }) => item.blockId === 'remove-card')).toBe(false)
   } finally {
     app.server.closeAllConnections()
     await app.close()
@@ -1485,7 +1606,7 @@ test('model overrides apply per role and persist across reload', async ({
           catalog: {
             'openai-codex': {
               connected: true,
-              models: ['base-model', 'lesson-model', 'practice-model', 'scratch-model', 'detour-model'],
+              models: ['base-model', 'planner-model', 'lesson-model', 'practice-model', 'scratch-model', 'detour-model'],
               environment: false,
             },
             openrouter: { connected: false, models: [], environment: false },
@@ -1503,6 +1624,7 @@ test('model overrides apply per role and persist across reload', async ({
       await page.getByLabel(`${label} model`).press('Enter')
       await expect(page.getByLabel(`${label} model`)).toHaveValue(model)
     }
+    await setRole('Planner (Deep Briefing)', 'planner-model')
     await setRole('Lessons', 'lesson-model')
     await setRole('Problems & Quick Checks', 'practice-model')
     await setRole('Scratch', 'scratch-model')
@@ -1512,11 +1634,20 @@ test('model overrides apply per role and persist across reload', async ({
     await page.reload()
     await page.getByText('Settings').click()
     await page.getByRole('tab', { name: 'Models' }).click()
+    await expect(page.getByLabel('Custom model for Planner (Deep Briefing)')).toBeChecked()
+    await expect(page.getByLabel('Planner (Deep Briefing) model')).toHaveValue('planner-model')
     await expect(page.getByLabel('Custom model for Lessons')).toBeChecked()
     await expect(page.getByLabel('Lessons model')).toHaveValue('lesson-model')
     await expect(page.getByLabel('Custom model for Scratch')).toBeChecked()
     await expect(page.getByLabel('Scratch model')).toHaveValue('scratch-model')
     await page.keyboard.press('Escape')
+
+    await page.getByRole('button', { name: 'Plan my session', exact: true }).click()
+    const planWidget = page.getByRole('region', { name: 'Deep session briefing' })
+    await expect(planWidget).toContainText('Eigenvalue review is due')
+    await expect(planWidget).toHaveClass(/briefingSettled/)
+    await expect(page.getByLabel('Send')).toBeVisible()
+    expect(modelsSeen.at(-1)).toMatchObject({ model: 'planner-model' })
 
     const composer = page.getByLabel('Message tutor')
     await composer.fill('Plan my session')
@@ -1588,7 +1719,7 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await expect(card.getByRole('checkbox')).toHaveCount(10)
     await card.getByRole('checkbox', { name: 'Test task 1', exact: true }).uncheck()
     await card.getByRole('button', { name: 'Add selected (9)' }).click()
-    await expect(card).toContainText('Added 9 tasks to Today.')
+    await expect(card).toContainText('Added 9 tasks to Session Plan.')
     const today = (await app.inject('/api/today')).json()
     expect(today.tasks.map((task: { title: string }) => task.title)).toEqual(
       Array.from({ length: 9 }, (_, i) => `Test task ${i + 2}`),
@@ -1611,8 +1742,10 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await expect(checkbox).toBeChecked()
     await checkbox.click()
     await expect(checkbox).not.toBeChecked()
-    page.once('dialog', (dialog) => dialog.accept())
     await planner.getByRole('button', { name: 'Remove Test task 2', exact: true }).click()
+    const removeDialog = page.getByRole('alertdialog', { name: 'Remove task?' })
+    await expect(removeDialog).toContainText('Remove “Test task 2” from Session Plan?')
+    await removeDialog.getByRole('button', { name: 'Remove' }).click()
     await expect(checkbox).toHaveCount(0)
     await page.reload()
     await expect(planner.getByText('Test task 3', { exact: true })).toBeVisible()
