@@ -27,6 +27,7 @@ export type Message = {
   turnOrdinal?: number
   attachments?: TurnAttachment[]
   summary?: string
+  progress?: string
   visual?: VisualSpec
   visualPending?: true
   artifact?: ToolArtifact

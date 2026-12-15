@@ -530,6 +530,10 @@ export function usePersonal(
     }
     if (visible) {
       if (editOrdinal !== undefined) setPreviewCut(editOrdinal)
+      const waitingForCompile =
+        !!planSession &&
+        (compilingIds.length > 0 ||
+          (stateRef.current?.sessionDigests ?? []).some((digest) => digest.state === 'ending'))
       show([
         {
           role: 'user' as const,
@@ -537,7 +541,12 @@ export function usePersonal(
           ...(editTurnId ? { turnId: editTurnId } : {}),
           ...(previewAttachments?.length ? { attachments: previewAttachments } : {}),
         },
-        { role: 'assistant', text: '', summary: '' },
+        {
+          role: 'assistant',
+          text: '',
+          summary: '',
+          ...(waitingForCompile ? { progress: 'Wrapping up previous session…' } : {}),
+        },
       ])
       if (intent === 'message' && draft !== '') {
         skipDraftSync.current = true
@@ -619,6 +628,14 @@ export function usePersonal(
           onAccepted?.()
           if (activeRef.current) activeRef.current = { ...activeRef.current, revision }
           if (!visible) show([{ role: 'assistant', text: '', summary: '' }])
+          else
+            show((rows) =>
+              rows.map((m, i) =>
+                i === rows.length - 1 && m.role === 'assistant' && m.progress
+                  ? { ...m, progress: undefined }
+                  : m,
+              ),
+            )
           const cancel = async () => {
             try {
               await api(`turns/${turnId}/stop`, {})
@@ -785,13 +802,11 @@ export function usePersonal(
     openLesson: (choice: Choice) =>
       submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
     planSession: (choice: Choice, opts: PlanSessionOptions) => {
-      const label = [
-        'Plan my session',
-        opts.minutes ? `(${opts.minutes}m` : '',
-        opts.energy ? `${opts.minutes ? ', ' : '('}${opts.energy})` : opts.minutes ? ')' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
+      const details = [
+        opts.minutes ? `${opts.minutes}m` : '',
+        opts.energy ?? '',
+      ].filter(Boolean)
+      const label = `Plan my session${details.length ? ` (${details.join(', ')})` : ''}`
       return submit(
         choice,
         label,

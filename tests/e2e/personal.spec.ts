@@ -8,10 +8,10 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { registerRelay } from '../../src/server/relay.ts'
-import { registerSessions } from '../../src/server/sessions.ts'
-import type { tutorModels } from '../../src/server/runtime.ts'
+import { registerSessions, type NarrativeCompileInput } from '../../src/server/sessions.ts'
+import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
-async function setup(holdVisual?: Promise<void>) {
+async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promise<void> } = {}) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
   app.get('/api/providers', async () => ({
@@ -24,6 +24,8 @@ async function setup(holdVisual?: Promise<void>) {
   const prompts: string[][] = []
   const imageCounts: number[] = []
   const modelsSeen: { provider: string; model: string; topic: string; scratch: boolean }[] = []
+  const compileCalls: NarrativeCompileInput[] = []
+  const planSessions: { minutes?: number; energy?: 'fresh' | 'tired' }[] = []
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store)
@@ -38,20 +40,28 @@ async function setup(holdVisual?: Promise<void>) {
       }
     | undefined
   registerRelay(app, dir, store)
-  const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace)
-  registerChat(
-    app,
-    store,
-    {
-      getModel: () => ({
-        id: 'test',
-        input: ['text', 'image'],
-        contextWindow: 32000,
-        maxTokens: 4096,
-      }),
-      checkAuth: async () => true,
-    } as unknown as ReturnType<typeof tutorModels>,
-    async (_, chat, signal, emit, summary, onVisual, toolKit, _images, _notebook, _ids, diagnostics) => {
+  const models = {
+    getModel: () => ({
+      id: 'test',
+      input: ['text', 'image'],
+      contextWindow: 32000,
+      maxTokens: 4096,
+    }),
+    checkAuth: async () => true,
+  } as unknown as ReturnType<typeof tutorModels>
+  const runTutor: typeof tutor = async (
+    _,
+    chat,
+    signal,
+    emit,
+    summary,
+    onVisual,
+    toolKit,
+    _images,
+    _notebook,
+    _ids,
+    diagnostics,
+  ) => {
       modelsSeen.push({
         provider: chat.provider,
         model: chat.model,
@@ -65,6 +75,22 @@ async function setup(holdVisual?: Promise<void>) {
       prompts.push(chat.messages.map((m) => m.text))
       imageCounts.push(_images?.length ?? 0)
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last.startsWith('Plan my session') && toolKit?.planSession) {
+        planSessions.push(toolKit.planSession)
+        const plan = {
+          type: 'task-offer' as const,
+          planTitle: 'Today plan',
+          tasks: [
+            { title: 'Review eigenvalues', groupTitle: 'Phase 1 · Warmup', reason: 'Due review' },
+            { title: 'Prove diagonalizability', groupTitle: 'Phase 2 · Proof', reason: 'Build on the criterion' },
+          ],
+        }
+        toolKit.offerTask?.(plan)
+        toolKit.onArtifact?.(plan)
+        toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Eigenvalue warmup' })
+        emit('I built a two-step plan from your due eigenvalues review.')
+        return
+      }
       if (last === 'what is in this image') {
         emit('I see a test image.')
         return
@@ -313,10 +339,31 @@ async function setup(holdVisual?: Promise<void>) {
         emit('partial answer')
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
       } else emit('saved answer')
+  }
+  const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
+    models,
+    run: runTutor,
+    compileNarrative: async (_input, _choice, signal) => {
+      compileCalls.push(_input)
+      if (options.holdCompile) {
+        await Promise.race([
+          options.holdCompile,
+          new Promise<never>((_, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('Compile aborted')), {
+              once: true,
+            })
+          }),
+        ])
+      }
+      return {
+        title: 'Eigenvalues Review',
+        narrative: 'Worked through eigenvalues and multiplicity.',
+        openThreads: ['Geometric vs algebraic multiplicity'],
+        nextCue: 'Start with a 5-minute eigenvalues Quick Check.',
+      }
     },
-    lib,
-    sessions,
-  )
+  })
+  registerChat(app, store, models, runTutor, lib, sessions)
   return {
     app,
     store,
@@ -324,6 +371,8 @@ async function setup(holdVisual?: Promise<void>) {
     prompts,
     imageCounts,
     modelsSeen,
+    compileCalls,
+    planSessions,
     grade: (input: typeof grading) => {
       grading = input
     },
@@ -800,6 +849,157 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
   } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Session Plan supports inline editing, deadline and group changes, and reordering', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    for (const title of ['First step', 'Second step', 'Third step']) {
+      await app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: { action: 'add', title },
+      })
+    }
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    const planner = page.getByRole('region', { name: 'Session Plan' })
+    const titles = async () =>
+      planner.locator('.planItem .planTitleBtn').allTextContents()
+
+    await expect(planner.getByText('First step', { exact: true })).toBeVisible()
+    await planner.getByRole('button', { name: 'Edit First step' }).click()
+    await planner.getByLabel('Task title').fill('First step revised')
+    await planner.getByLabel('Task deadline').fill('2026-12-25')
+    await planner.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(planner.getByText('First step revised', { exact: true })).toBeVisible()
+    await expect(planner.getByText('Due 2026-12-25')).toBeVisible()
+
+    await planner.getByRole('button', { name: 'Move First step revised down' }).click()
+    await expect.poll(titles).toEqual(['Second step', 'First step revised', 'Third step'])
+    await page.reload()
+    await expect.poll(titles).toEqual(['Second step', 'First step revised', 'Third step'])
+
+    await planner.getByRole('button', { name: 'Edit First step revised' }).click()
+    await planner.getByLabel('Task group').fill('Phase 2 · Practice')
+    await planner.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(planner.getByText('Phase 2 · Practice', { exact: true })).toBeVisible()
+    await expect(planner.locator('.planGroup')).toContainText('First step revised')
+    await page.reload()
+    await expect(planner.locator('.planGroup')).toContainText('First step revised')
+    await expect(planner.locator('.planGroup')).toContainText('Due 2026-12-25')
+
+    const stored = (await app.inject('/api/today')).json().tasks
+    expect(stored.find((task: { title: string }) => task.title === 'First step revised')).toMatchObject({
+      groupTitle: 'Phase 2 · Practice',
+      deadline: '2026-12-25',
+    })
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('session orchestration: briefing plan, compile barrier, closed digest view and searchable memory', async ({
+  page,
+}) => {
+  let releaseCompile!: () => void
+  const holdCompile = new Promise<void>((resolve) => {
+    releaseCompile = resolve
+  })
+  const { app, url, compileCalls, planSessions } = await setup(undefined, { holdCompile })
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    const briefing = page.getByRole('region', { name: 'Start session briefing' })
+    await expect(briefing).toBeVisible()
+    await page.getByRole('group', { name: 'Session time' }).getByRole('button', { name: '25m' }).click()
+    await page.getByRole('group', { name: 'Energy level' }).getByRole('button', { name: 'Tired' }).click()
+    await page.getByRole('button', { name: 'Plan my session', exact: true }).click()
+    await expect(
+      page.getByText('I built a two-step plan from your due eigenvalues review.', { exact: true }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('article', { name: 'Suggested tasks: Today plan' }),
+    ).toContainText('Review eigenvalues')
+    await expect(page.getByRole('article', { name: 'Suggested lesson: Eigenvalue warmup' })).toBeVisible()
+    expect(planSessions).toEqual([{ minutes: 25, energy: 'tired' }])
+
+    let dialogMessage = ''
+    page.once('dialog', async (dialog) => {
+      dialogMessage = dialog.message()
+      await dialog.accept()
+    })
+    await page.getByRole('button', { name: 'New session' }).click()
+    expect(dialogMessage).toContain('End the current session and start a new one?')
+    await expect(briefing).toBeVisible()
+    expect(compileCalls).toHaveLength(1)
+    await expect(page.locator('aside .sideHistory .sideEndingItem')).toBeVisible()
+    await expect(page.locator('aside .sideHistory .sideEndingItem')).toContainText('ending…')
+
+    const planButton = page
+      .locator('.briefingActions')
+      .getByRole('button', { name: /^Plan my session/ })
+    await expect(planButton).toContainText('wrapping up last session')
+    const chatResponse = page.waitForResponse(
+      (response) => response.url().endsWith('/api/chat') && response.request().method() === 'POST',
+    )
+    await planButton.click()
+    await expect(
+      page.locator('details.thinkingDetails > summary.thinking', {
+        hasText: 'Wrapping up previous session…',
+      }),
+    ).toBeVisible()
+    await page.waitForTimeout(150)
+    expect(planSessions).toHaveLength(1)
+    releaseCompile()
+    await chatResponse
+    await expect(
+      page.getByText('I built a two-step plan from your due eigenvalues review.', { exact: true }),
+    ).toBeVisible()
+    expect(planSessions).toHaveLength(2)
+
+    const closedHistory = page.locator('aside .sideHistory .sideClosedItem')
+    await expect(closedHistory).toContainText('Eigenvalues Review')
+    await closedHistory.click()
+    await expect(page.locator('.viewingHeader')).toContainText('Closed session (read-only)')
+    const summary = page.getByRole('region', { name: 'Session summary' })
+    await expect(summary).toContainText('Worked through eigenvalues and multiplicity.')
+    await expect(summary).toContainText('Geometric vs algebraic multiplicity')
+    await expect(summary).toContainText('Start with a 5-minute eigenvalues Quick Check.')
+    await expect(page.getByLabel('Message tutor')).toBeDisabled()
+    await page.getByRole('button', { name: 'Back to active session' }).click()
+    await expect(page.getByLabel('Message tutor')).toBeEnabled()
+
+    await closedHistory.click()
+    await page.getByRole('button', { name: 'Bring into current session', exact: true }).click()
+    const composer = page.getByLabel('Message tutor')
+    await expect(composer).toBeEnabled()
+    await expect(composer).toHaveValue('Start with a 5-minute eigenvalues Quick Check.')
+    await closedHistory.click()
+    await page
+      .getByRole('button', {
+        name: 'Bring into current session: Geometric vs algebraic multiplicity',
+      })
+      .click()
+    await expect(composer).toHaveValue(
+      'Start with a 5-minute eigenvalues Quick Check.\n\nGeometric vs algebraic multiplicity',
+    )
+
+    await page.getByRole('button', { name: 'Memory', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Study memory' })
+    const archive = panel.getByRole('region', { name: 'Searchable past sessions' })
+    await expect(archive).toContainText('Eigenvalues Review')
+    await expect(archive).toContainText('Worked through eigenvalues and multiplicity.')
+    await panel.getByLabel('Search past sessions').fill('multiplicity')
+    await expect(archive.locator('.memoryItem')).toHaveCount(1)
+    await panel.getByLabel('Search past sessions').fill('no-such-session-token')
+    await expect(archive).toContainText('No matching sessions found.')
+  } finally {
+    releaseCompile()
     app.server.closeAllConnections()
     await app.close()
   }

@@ -840,9 +840,9 @@ function Turns({
         {m.summary !== undefined ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
-              {m.text ? 'Thinking details' : 'Thinking'}
+              {m.text ? 'Thinking details' : m.progress || 'Thinking'}
             </summary>
-            <Prose text={m.summary || 'Thinking…'} />
+            <Prose text={m.summary || m.progress || 'Thinking…'} />
           </details>
         ) : (
           !m.text &&
@@ -850,7 +850,7 @@ function Turns({
           !m.visualPending &&
           !m.artifact && (
             <span className="thinking" role="status">
-              Thinking
+              {m.progress || 'Thinking'}
             </span>
           )
         )}
@@ -1310,6 +1310,12 @@ function App() {
       energy: planEnergy,
     })
     refreshPlan((n) => n + 1)
+  }
+  const bringIntoSession = (text: string) => {
+    const value = text.trim()
+    if (!value || busy) return
+    personal.back()
+    personal.editDraft(draft.trim() ? `${draft.trim()}\n\n${value}` : value)
   }
   const activeRole = (): ModelRole => {
     if (!personal.inCard) return 'orchestrator'
@@ -2074,7 +2080,8 @@ function App() {
             <span className="workspaceTitle">
               {personal.viewing ? (
                 <>
-                  <Prose text={personal.viewing.title} /> · {personal.viewing.status}
+                  <Prose text={personal.viewing.title} /> ·{' '}
+                  {personal.viewing.sessionDigest ? 'read-only' : personal.viewing.status}
                 </>
               ) : (
                 <Prose text={personal.active?.title ?? 'Today'} />
@@ -2257,7 +2264,18 @@ function App() {
                             {personal.viewing.sessionDigest.openThreads.length > 0 && (
                               <ul>
                                 {personal.viewing.sessionDigest.openThreads.map((t, i) => (
-                                  <li key={i}>{t}</li>
+                                  <li key={i}>
+                                    <span>{t}</span>
+                                    <button
+                                      type="button"
+                                      className="closedThreadBring"
+                                      aria-label={`Bring into current session: ${t}`}
+                                      disabled={busy}
+                                      onClick={() => bringIntoSession(t)}
+                                    >
+                                      Bring in
+                                    </button>
+                                  </li>
                                 ))}
                               </ul>
                             )}
@@ -2266,6 +2284,22 @@ function App() {
                                 <strong>Next cue:</strong> {personal.viewing.sessionDigest.nextCue}
                               </p>
                             )}
+                            <div className="closedDigestActions">
+                              <button
+                                type="button"
+                                className="primary closedBring"
+                                disabled={busy}
+                                onClick={() =>
+                                  bringIntoSession(
+                                    personal.viewing!.sessionDigest!.nextCue ??
+                                      personal.viewing!.sessionDigest!.openThreads[0] ??
+                                      personal.viewing!.sessionDigest!.title,
+                                  )
+                                }
+                              >
+                                Bring into current session
+                              </button>
+                            </div>
                           </section>
                         )}
                         <Turns

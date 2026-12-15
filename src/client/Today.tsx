@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, ListTodo, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ListTodo, Pencil, Trash2, X } from 'lucide-react'
 import { api } from './api.ts'
 import { formatRecordedTime } from './StudyBlocks.tsx'
 import { Prose } from './Prose.tsx'
@@ -42,6 +42,10 @@ export function Today({
 }) {
   const [tasks, setTasks] = useState<Task[]>()
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editGroup, setEditGroup] = useState('')
+  const [editDeadline, setEditDeadline] = useState('')
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
 
@@ -102,6 +106,84 @@ export function Today({
     }
   }
 
+  function startEdit(task: Task) {
+    fail('')
+    setEditingId(task.id)
+    setEditTitle(task.title)
+    setEditGroup(task.groupTitle ?? '')
+    setEditDeadline(task.deadline ?? '')
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    fail('')
+  }
+
+  async function saveEdit(task: Task) {
+    const title = editTitle.trim()
+    if (!title) {
+      fail('Task title cannot be empty.')
+      return
+    }
+    const groupTitle = editGroup.trim() || null
+    const deadline = editDeadline || null
+    wait(true)
+    fail('')
+    try {
+      await api('today', {
+        action: 'edit',
+        id: task.id,
+        title,
+        groupTitle,
+        deadline,
+      })
+      setTasks((items) =>
+        items?.map((item) =>
+          item.id === task.id ? { ...item, title, groupTitle, deadline } : item,
+        ),
+      )
+      setEditingId(null)
+    } catch (e) {
+      fail((e as Error).message || 'Could not save task.')
+    } finally {
+      wait(false)
+    }
+  }
+
+  async function moveTask(task: Task, direction: -1 | 1) {
+    const items = tasks ?? []
+    const ungrouped = items.filter((item) => !item.groupTitle)
+    const groups = new Map<string, Task[]>()
+    for (const item of items) {
+      if (!item.groupTitle) continue
+      const list = groups.get(item.groupTitle) ?? []
+      list.push(item)
+      groups.set(item.groupTitle, list)
+    }
+    const list = task.groupTitle ? groups.get(task.groupTitle) ?? [] : ungrouped
+    const index = list.findIndex((item) => item.id === task.id)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= list.length) return
+    const reordered = [...list]
+    const [moved] = reordered.splice(index, 1)
+    reordered.splice(target, 0, moved)
+    if (task.groupTitle) groups.set(task.groupTitle, reordered)
+    const next = [
+      ...(task.groupTitle ? ungrouped : reordered),
+      ...[...groups.values()].flat(),
+    ]
+    wait(true)
+    fail('')
+    try {
+      await api('today', { action: 'reorder', ids: next.map((item) => item.id) })
+      setTasks(next)
+    } catch (e) {
+      fail((e as Error).message || 'Could not reorder tasks.')
+    } finally {
+      wait(false)
+    }
+  }
+
   async function quickCheck(task: Task) {
     wait(true)
     fail('')
@@ -127,8 +209,9 @@ export function Today({
     }
   }
 
-  function renderTask(task: Task) {
+  function renderTask(task: Task, index: number, total: number) {
     const isExpanded = !!expanded[task.id]
+    const isEditing = editingId === task.id
     const isOverdue = !!task.schedule?.due && !task.complete
     const statusClass = task.complete
       ? 'planItem-done'
@@ -161,73 +244,161 @@ export function Today({
           </label>
         )}
         <div className="taskBody">
-          <div className="planRowHeader">
-            <button
-              type="button"
-              className={`planTitleBtn${task.complete ? ' doneTask' : ''}`}
-              aria-expanded={isExpanded}
-              onClick={() =>
-                setExpanded((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
-              }
+          {isEditing ? (
+            <form
+              className="planEditForm"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void saveEdit(task)
+              }}
             >
-              <Prose text={task.title} />
-            </button>
-            {task.kind && <span className={`planKindBadge kind-${task.kind}`}>{task.kind}</span>}
-          </div>
-          {isExpanded && (
-            <div className="planItemDetails">
-              {task.reason && <p className="planReason">{task.reason}</p>}
-              <div className="planDetailMeta">
-                {task.deadline && <span>Due {task.deadline}</span>}
-                {task.schedule?.due && !task.complete && (
-                  <span className="planOverdueTag">Review due</span>
-                )}
-                {task.schedule?.lastFailureMode && (
-                  <span>Last friction: {task.schedule.lastFailureMode}</span>
-                )}
-                {!hasDetails && <span>Manual session item</span>}
-              </div>
-              {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind ?? '') && (
+              <label className="planEditField">
+                <span>Title</span>
+                <input
+                  aria-label="Task title"
+                  value={editTitle}
+                  maxLength={200}
+                  autoFocus
+                  onChange={(e) => setEditTitle(e.target.value)}
+                />
+              </label>
+              <label className="planEditField">
+                <span>Group</span>
+                <input
+                  aria-label="Task group"
+                  value={editGroup}
+                  maxLength={120}
+                  placeholder="No group"
+                  onChange={(e) => setEditGroup(e.target.value)}
+                />
+              </label>
+              <label className="planEditField">
+                <span>Deadline</span>
+                <input
+                  aria-label="Task deadline"
+                  type="date"
+                  value={editDeadline}
+                  onChange={(e) => setEditDeadline(e.target.value)}
+                />
+              </label>
+              <div className="planEditActions">
+                <button type="submit" className="planEditSave" disabled={busy}>
+                  Save
+                </button>
                 <button
                   type="button"
-                  className="planQuickCheckBtn"
+                  className="planEditCancel"
                   disabled={busy}
-                  onClick={() => void quickCheck(task)}
+                  onClick={cancelEdit}
                 >
-                  Quick Check
+                  Cancel
                 </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div className="planRowHeader">
+                <button
+                  type="button"
+                  className={`planTitleBtn${task.complete ? ' doneTask' : ''}`}
+                  aria-expanded={isExpanded}
+                  onClick={() =>
+                    setExpanded((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
+                  }
+                >
+                  <Prose text={task.title} />
+                </button>
+                {task.kind && <span className={`planKindBadge kind-${task.kind}`}>{task.kind}</span>}
+              </div>
+              {isExpanded && (
+                <div className="planItemDetails">
+                  {task.reason && <p className="planReason">{task.reason}</p>}
+                  <div className="planDetailMeta">
+                    {task.deadline && <span>Due {task.deadline}</span>}
+                    {task.schedule?.due && !task.complete && (
+                      <span className="planOverdueTag">Review due</span>
+                    )}
+                    {task.schedule?.lastFailureMode && (
+                      <span>Last friction: {task.schedule.lastFailureMode}</span>
+                    )}
+                    {task.groupTitle && <span>Group: {task.groupTitle}</span>}
+                    {!hasDetails && !task.groupTitle && <span>Manual session item</span>}
+                  </div>
+                  {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind ?? '') && (
+                    <button
+                      type="button"
+                      className="planQuickCheckBtn"
+                      disabled={busy}
+                      onClick={() => void quickCheck(task)}
+                    >
+                      Quick Check
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
+              {!isExpanded &&
+                task.targetId &&
+                !task.complete &&
+                ['definition', 'theorem'].includes(task.kind ?? '') && (
+                  <button disabled={busy} onClick={() => void quickCheck(task)}>
+                    Quick Check
+                  </button>
+                )}
+            </>
           )}
-          {!isExpanded &&
-            task.targetId &&
-            !task.complete &&
-            ['definition', 'theorem'].includes(task.kind ?? '') && (
-              <button disabled={busy} onClick={() => void quickCheck(task)}>
-                Quick Check
-              </button>
-            )}
         </div>
-        <div className="taskMeta">
-          {task.deadline && !isExpanded && <small>Due {task.deadline}</small>}
-          <button
-            type="button"
-            className="planExpandBtn"
-            aria-label={isExpanded ? `Hide details for ${task.title}` : `Show details for ${task.title}`}
-            onClick={() => setExpanded((prev) => ({ ...prev, [task.id]: !prev[task.id] }))}
-          >
-            {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </button>
-          <button
-            className="removeTask"
-            aria-label={`Remove ${task.title}`}
-            title="Remove task"
-            disabled={busy}
-            onClick={() => void remove(task)}
-          >
-            <Trash2 />
-          </button>
-        </div>
+        {!isEditing && (
+          <div className="taskMeta">
+            {task.deadline && !isExpanded && <small>Due {task.deadline}</small>}
+            <button
+              type="button"
+              className="planIconBtn planMoveBtn"
+              aria-label={`Move ${task.title} up`}
+              title="Move up"
+              disabled={busy || index === 0}
+              onClick={() => void moveTask(task, -1)}
+            >
+              <ArrowUp size={13} />
+            </button>
+            <button
+              type="button"
+              className="planIconBtn planMoveBtn"
+              aria-label={`Move ${task.title} down`}
+              title="Move down"
+              disabled={busy || index === total - 1}
+              onClick={() => void moveTask(task, 1)}
+            >
+              <ArrowDown size={13} />
+            </button>
+            <button
+              type="button"
+              className="planIconBtn planExpandBtn"
+              aria-label={isExpanded ? `Hide details for ${task.title}` : `Show details for ${task.title}`}
+              onClick={() => setExpanded((prev) => ({ ...prev, [task.id]: !prev[task.id] }))}
+            >
+              {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </button>
+            <button
+              type="button"
+              className="planIconBtn planEditBtn"
+              aria-label={`Edit ${task.title}`}
+              title="Edit task"
+              disabled={busy}
+              onClick={() => startEdit(task)}
+            >
+              <Pencil size={13} />
+            </button>
+            <button
+              className="removeTask"
+              aria-label={`Remove ${task.title}`}
+              title="Remove task"
+              disabled={busy}
+              onClick={() => void remove(task)}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        )}
       </li>
     )
   }
@@ -255,7 +426,9 @@ export function Today({
       {tasks?.length === 0 && (
         <small className="planEmpty">No steps yet. Click Plan my session to build one.</small>
       )}
-      {ungrouped.length > 0 && <ul>{ungrouped.map(renderTask)}</ul>}
+      {ungrouped.length > 0 && (
+        <ul>{ungrouped.map((task, index) => renderTask(task, index, ungrouped.length))}</ul>
+      )}
       {[...grouped.entries()].map(([groupTitle, items]) => {
         const doneCount = items.filter((i) => i.complete).length
         return (
@@ -266,7 +439,7 @@ export function Today({
                 {doneCount}/{items.length}
               </small>
             </summary>
-            <ul>{items.map(renderTask)}</ul>
+            <ul>{items.map((task, index) => renderTask(task, index, items.length))}</ul>
           </details>
         )
       })}

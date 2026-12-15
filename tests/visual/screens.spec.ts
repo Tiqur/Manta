@@ -90,10 +90,13 @@ test('desktop surfaces', async ({ page, browser }) => {
   await shot(page, 'desktop/04-sidebar-collapsed')
   await page.getByTitle('Toggle sidebar').click()
 
-  await page.getByLabel("Today's tasks").click()
+  await page.getByRole('button', { name: 'Session Plan', exact: true }).click()
   await expect(page.locator('#today-plan')).toBeVisible()
-  await shot(page, 'desktop/05-today')
-  await page.getByLabel("Today's tasks").click()
+  await shot(page, 'desktop/05-session-plan')
+  await page.locator('#today-plan').getByRole('button', { name: /^Edit / }).first().click()
+  await shot(page, 'desktop/05b-session-plan-edit')
+  await page.locator('#today-plan').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Session Plan', exact: true }).click()
 
   await page.locator('aside').getByRole('button', { name: 'Settings' }).click()
   for (const [id, label] of [
@@ -234,10 +237,10 @@ test('mobile surfaces', async ({ page }) => {
   await shot(page, 'mobile/02-chat')
   await expect(page.getByRole('button', { name: 'Ask about these values' })).toBeInViewport({ ratio: 1 })
 
-  await page.getByLabel("Today's tasks").click()
+  await page.getByRole('button', { name: 'Session Plan', exact: true }).click()
   await expect(page.locator('#today-plan')).toBeVisible()
-  await shot(page, 'mobile/03-today')
-  await page.getByLabel("Today's tasks").click()
+  await shot(page, 'mobile/03-session-plan')
+  await page.getByRole('button', { name: 'Session Plan', exact: true }).click()
 
   await page.getByTitle('Toggle sidebar').click()
   await expect(nav).toHaveClass(/mobile/)
@@ -246,6 +249,47 @@ test('mobile surfaces', async ({ page }) => {
   await nav.getByRole('button', { name: 'Settings' }).click()
   await expect(page.getByRole('tab', { name: 'Connections' })).toBeVisible()
   await shot(page, 'mobile/05-settings')
+})
+
+test('session orchestration surfaces', async ({ page }) => {
+  const orchestration = await fixture()
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(orchestration.url)
+    await shot(page, 'session/01-briefing-hero')
+    await page.getByRole('group', { name: 'Session time' }).getByRole('button', { name: '45m' }).click()
+    await page.getByRole('button', { name: 'Plan my session', exact: true }).click()
+    await expect(page.getByText(/Your eigenvalue definition is due/)).toBeVisible()
+    await expect(page.getByRole('article', { name: 'Suggested tasks: 45-minute eigenvalues session' })).toBeVisible()
+    await shot(page, 'session/02-plan-response')
+
+    page.once('dialog', async (dialog) => {
+      await dialog.accept()
+    })
+    await page.getByRole('button', { name: 'New session' }).click()
+    await expect(page.getByRole('region', { name: 'Start session briefing' })).toBeVisible()
+    const closed = page.locator('aside .sideHistory .sideClosedItem')
+    await expect(closed).toContainText('Eigenvalues Review')
+    await shot(page, 'session/03-closed-history')
+    await closed.click()
+    await expect(page.locator('.viewingHeader')).toContainText('Closed session (read-only)')
+    await expect(page.getByRole('region', { name: 'Session summary' })).toContainText(
+      'Start with a 5-minute eigenvalue definition check.',
+    )
+    await shot(page, 'session/04-closed-session')
+
+    await page.getByRole('button', { name: 'Memory', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Study memory' })
+    await expect(panel.getByRole('region', { name: 'Searchable past sessions' })).toContainText(
+      'Eigenvalues Review',
+    )
+    await panel.getByRole('region', { name: 'Searchable past sessions' }).scrollIntoViewIfNeeded()
+    await shot(page, 'session/05-memory-sessions')
+  } finally {
+    orchestration.app.server.closeAllConnections()
+    await orchestration.app.close()
+    rmSync(orchestration.dir, { recursive: true, force: true })
+  }
 })
 
 test('study loop with independent drafts and an unfinished problem', async ({ page }) => {

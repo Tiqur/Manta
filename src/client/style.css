@@ -1704,6 +1704,7 @@ input[type='checkbox']:disabled {
   .planPanel li:not(:hover, :focus-within) .removeTask { opacity: 0; }
 }
 .planPanel .removeTask { margin-left: auto; padding: 4px; color: var(--muted); }
+.planPanel .taskMeta .removeTask { margin-left: 0; }
 .removeTask svg { width: 14px; height: 14px; }
 .planPanel small,
 .planPanel .doneTask {
@@ -2786,6 +2787,33 @@ input[type='checkbox']:disabled {
   margin-bottom: 0;
   color: var(--text);
 }
+.closedDigestBanner li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 3px;
+}
+.closedThreadBring {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: none;
+  color: var(--link);
+  font: 500 10.5px var(--chrome);
+}
+.closedThreadBring:hover:not(:disabled) {
+  background: var(--hover);
+}
+.closedDigestActions {
+  margin-top: 9px;
+  display: flex;
+  justify-content: flex-start;
+}
+.closedBring {
+  font-size: 12px;
+}
 
 /* Nested Session Plan (Today.tsx) */
 .planEmpty {
@@ -2900,9 +2928,89 @@ input[type='checkbox']:disabled {
 .planQuickCheckBtn {
   margin-top: 6px;
 }
-.planExpandBtn {
+.taskMeta {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.planIconBtn {
   padding: 2px;
   opacity: 0.65;
+  color: var(--muted);
+}
+.planIconBtn:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--text);
+}
+.planIconBtn:disabled {
+  opacity: 0.25;
+}
+.planExpandBtn {
+  padding: 2px;
+}
+.planEditForm {
+  display: grid;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--card-nested);
+  border: 1px solid var(--line);
+}
+.planEditField {
+  display: grid;
+  gap: 3px;
+  font: 500 10.5px var(--chrome);
+  color: var(--muted);
+}
+.planEditField input {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--raised);
+  color: var(--text);
+  font: 13px var(--reading);
+}
+.planEditField input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.planEditActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.planEditActions button {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font: 600 12px var(--reading);
+}
+.taskBody .planEditActions button.planEditSave {
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  border-color: var(--primary-bg);
+}
+.taskBody .planEditActions button.planEditSave:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.taskBody .planEditActions button.planEditCancel {
+  background: none;
+  border: 1px solid var(--edge);
+  color: var(--sub);
+}
+@media (max-width: 720px) {
+  .planPanel li.planItem {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .planItem .taskMeta {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+  .planItem .taskMeta .removeTask {
+    margin-left: auto;
+  }
 }
 
 /* Memory page searchable past sessions */

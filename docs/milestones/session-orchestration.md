@@ -88,9 +88,9 @@ Future agents modifying sessions, planning, or history MUST preserve these invar
 
 ---
 
-## 4. Schema (v17) & API Contracts
+## 4. Schema (v20) & API Contracts
 
-### SQLite Migration (`user_version = 17`)
+### SQLite Migration (`user_version = 20`)
 
 ```sql
 CREATE TABLE IF NOT EXISTS session_digests(
@@ -107,7 +107,11 @@ CREATE TABLE IF NOT EXISTS session_digests(
 ) STRICT;
 
 ALTER TABLE tasks ADD COLUMN groupTitle TEXT;
+-- v20: Session Plan manual ordering
+ALTER TABLE tasks ADD COLUMN position INTEGER;
 ```
+
+v18 and v19 cover chat uploads plus the session orchestration tables (`session_digests`, `tasks.groupTitle`); v20 adds `tasks.position` for explicit Session Plan ordering. Legacy task rows keep `position = NULL` and retain the prior deadline/rowid order until the learner reorders them.
 
 - `history_fts` stores session digests with `kind = 'session'`, `blockId = sessionId`, `refId = sessionId`, `body = title + narrative + openThreads + nextCue + deterministic highlights`.
 
@@ -121,8 +125,10 @@ ALTER TABLE tasks ADD COLUMN groupTitle TEXT;
 - **`POST /api/chat` (`planSession` extension)**
   - Accepts optional `planSession?: { minutes?: number; energy?: 'fresh' | 'tired' }`.
   - Awaits any in-flight session compile barrier before building the dossier and running the proactive briefing prompt.
-- **`POST /api/today` (`groupTitle` extension)**
+- **`POST /api/today` (`groupTitle`, `edit`, `reorder` extensions)**
   - `action: 'add'` accepts optional `groupTitle?: string` (1-level nesting label).
+  - `action: 'edit'` accepts `id` plus optional `title`, `groupTitle` (null/blank clears), and `deadline` (`YYYY-MM-DD` or null/blank clears). Editing never grants mastery or alters study evidence.
+  - `action: 'reorder'` accepts `ids` containing every non-dismissed task id exactly once in the desired Session Plan order and persists `tasks.position`.
 
 ---
 
@@ -136,12 +142,14 @@ ALTER TABLE tasks ADD COLUMN groupTitle TEXT;
 - [x] **Session Plan UI (`src/client/Today.tsx`, `src/client/style.css`):** Renamed to **Session Plan**, 1-level `groupTitle` nesting, click-to-expand inline details (`reason`, deadline, quick check), and theme-aware semantic status colors.
 - [x] **Sidebar, Empty-Session Briefing Card & Read-Only Closed View (`src/client/main.tsx`, `src/client/personal.ts`, `src/client/style.css`):** Semantic dots (`active` glowing, `ending` pulsing, `closed` dimmed), History grouped by closed sessions with collapsible child blocks, end-session confirmation on `+ New session`, **Plan my session** hero card with time/energy chips, and read-only closed session digest banner.
 - [x] **Memory Page Searchable Sessions (`src/client/Memory.tsx`):** Searchable **Past sessions** archive showing compiled digests, open threads, and next cues.
-- [x] **Unit Tests (`tests/unit/sessions.test.ts`):** Covers deterministic compile, single-active-session closing, empty session discard, async LLM compile + barrier + timeout fallback, FTS searchability, dossier priority signals + handoff, and `groupTitle` nesting.
+- [x] **Inline Session Plan Editing & Ordering (`src/server/today.ts`, `src/client/Today.tsx`, `study-store.ts` v20):** Title/group/deadline editing inline, group clearing, deadline clearing, and move-up/move-down reordering persisted across reloads with validated `/api/today` `edit` and `reorder` actions.
+- [x] **Export/Import Coverage (`src/server/evidence.ts`, `src/server/library.ts`):** Full export/import round-trips `session_digests`, `tasks.groupTitle`, and `tasks.position`; legacy archives without these fields restore with null defaults; imported session digests are re-indexed into `history_fts`.
+- [x] **Compile Barrier Status Indicator (`src/client/personal.ts`, `src/client/main.tsx`):** While `POST /api/chat` waits on the previous session's narrative compile, the streaming indicator shows *"Wrapping up previous session…"* before switching to *"Thinking"*.
+- [x] **Bring into Current Session (`src/client/main.tsx`, `src/client/style.css`):** Closed read-only session digests offer one-click buttons to carry the next cue or any open thread into the active session composer without overwriting existing draft text.
+- [x] **Browser & Visual Verification (`tests/e2e/personal.spec.ts`, `tests/visual/`):** Playwright e2e and opt-in visual tests cover the briefing hero, Plan my session response, compile barrier/ending sidebar state, closed read-only digest view, Memory past-session search, grouped Session Plan, inline edit form, and mobile layout. Narrative compile uses a deterministic mocked compiler in tests (no paid provider prompts were sent).
+- [x] **Unit Tests (`tests/unit/sessions.test.ts`):** Covers deterministic compile, single-active-session closing, empty session discard, async LLM compile + barrier + timeout fallback, FTS searchability, dossier priority signals + handoff, `groupTitle` nesting, export/import round-trip + legacy defaults, inline editing validation, and task reordering.
+- [x] **Legacy Paused Sessions:** `POST /api/sessions/start` already closes all open/paused Orchestrator sessions automatically; legacy paused non-session blocks remain grouped under collapsible *Paused sessions* in the sidebar.
 
 ### Remaining / Follow-Up Work for Future Agents
-1. **Live E2E & Visual Verification:** Run Playwright e2e (`./scripts/study run test:e2e`) and opt-in visual tests (`./scripts/study run test:visual`) against a real browser, and test the live LLM narrative compiler against OpenRouter/Codex with real study data.
-2. **Inline Editing of Session Plan Items:** Currently users can add, toggle, remove, and expand details on Session Plan items; adding inline title/group/deadline editing and drag-or-button reordering inside `Today.tsx` is a clean next slice.
-3. **Export/Import Coverage for `session_digests` & `tasks.groupTitle`:** Ensure `study-store.ts` full-DB export/import round-trips `session_digests` and `tasks.groupTitle` cleanly alongside existing tables.
-4. **Live Status SSE/Polling Polish for `ending` Sessions:** Add a lightweight status text in the streaming indicator when `POST /api/chat` is waiting on the compile barrier (*"Wrapping up previous session…"* before *"Thinking…"*).
-5. **"Bring into current session" Action on Closed Sessions:** Add a 1-click button on read-only closed session views to carry a topic or open thread directly into the active session composer.
-6. **Migration Utility for Existing 38 Paused Sessions:** Optionally add a one-click *"Clean up older paused sessions"* action (or auto-close on first `POST /api/sessions/start`, which already closes all open/paused Orchestrator sessions!) so legacy DBs tidy up automatically on next session start.
+1. **Live Provider Narrative Compile Verification:** The narrative compiler path is exercised with mocked `compileNarrative`/runs in unit, e2e, and visual suites. A live OpenRouter/Codex compile against real study data remains unverified because those are paid account prompts and were not sent automatically.
+2. **Optional Paused-Session Cleanup Action:** If legacy paused blocks still clutter old databases, add an explicit one-click cleanup control; automatic closure already happens on the next `POST /api/sessions/start`.

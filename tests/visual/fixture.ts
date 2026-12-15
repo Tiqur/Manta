@@ -7,6 +7,7 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { registerRelay } from '../../src/server/relay.ts'
+import { registerSessions } from '../../src/server/sessions.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
 /**
@@ -67,6 +68,21 @@ export async function fixture() {
       images: 0,
       limit: 400000,
     })
+    if (last.startsWith('Plan my session') && toolKit?.planSession) {
+      const plan = {
+        type: 'task-offer' as const,
+        planTitle: '45-minute eigenvalues session',
+        tasks: [
+          { title: 'Warmup: state the eigenvalue definition', groupTitle: 'Phase 1 · Warmup', reason: 'Due review today' },
+          { title: 'Prove the diagonalizability criterion', groupTitle: 'Phase 2 · Proof', reason: 'Builds on the definition' },
+        ],
+      }
+      toolKit.offerTask?.(plan)
+      toolKit.onArtifact?.(plan)
+      toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Eigenvalues: clean warmup' })
+      emit('Your eigenvalue definition is due and multiplicity friction showed up last time. Start with a short recall, then prove the diagonalizability criterion.')
+      return
+    }
     if (last === 'Help me practice cancellation.') {
       toolKit?.onArtifact?.({
         type: 'study-card', kind: 'lesson', topic: 'Removable limits',
@@ -131,7 +147,17 @@ export async function fixture() {
       'Let’s keep the step small. Write one sentence for the claim you are proving, then check which hypothesis each line uses.',
     )
   }
-  registerChat(app, store, models, runTutor, lib)
+  const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
+    models,
+    run: runTutor,
+    compileNarrative: async (input) => ({
+      title: 'Eigenvalues Review',
+      narrative: `Reviewed ${input.summary.turnCount} exchange${input.summary.turnCount === 1 ? '' : 's'} and ended with a concrete warmup.`,
+      openThreads: ['Geometric vs algebraic multiplicity still needs a fresh example.'],
+      nextCue: 'Start with a 5-minute eigenvalue definition check.',
+    }),
+  })
+  registerChat(app, store, models, runTutor, lib, sessions)
 
   const url = await app.listen({ host: '127.0.0.1', port: 0 })
   await seed(app)
@@ -216,11 +242,14 @@ async function seed(app: FastifyInstance) {
     action: 'add',
     targetId: first.id,
     reason: 'Due today',
+    groupTitle: 'Phase 1 · Warmup',
+    deadline: '2026-12-16',
   })
   await inject(app, 'POST', '/api/today', {
     action: 'add',
     targetId: second.id,
     reason: 'Earlier practice',
+    groupTitle: 'Phase 1 · Warmup',
   })
   await inject(app, 'POST', '/api/today', {
     action: 'add',

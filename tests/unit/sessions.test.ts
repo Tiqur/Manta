@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
+import { registerLibrary } from '../../src/server/library.ts'
 import { registerSessions, parseNarrativeJson } from '../../src/server/sessions.ts'
 import { buildSemesterDossier } from '../../src/server/dossier.ts'
 import { makeHistory } from '../../src/server/history.ts'
@@ -16,6 +17,7 @@ function setup(
   let now = Date.UTC(2026, 11, 14, 20, 0, 0)
   const app = Fastify()
   const store = registerStudy(app, dir, () => now)
+  registerLibrary(app, dir, store)
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
     compileNarrative,
   })
@@ -249,6 +251,186 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
         openThreads: ['0/0 forms'],
         nextCue: 'Try conjugates',
       })
+    } finally {
+      await ctx.cleanup()
+    }
+  })
+
+  it('exports and imports session digests and tasks.groupTitle with legacy defaults and validation', async () => {
+    const a = setup()
+    const b = setup()
+    const c = setup()
+    const d = setup()
+    try {
+      await a.app.inject({
+        method: 'POST',
+        url: '/api/blocks',
+        payload: { id: 'exp-sess', title: 'Study session', mode: 'learn', problem: '', draft: '' },
+      })
+      a.store.db
+        .prepare(
+          "INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt) VALUES('exp-turn','exp-sess',1,'Worked eigenvalues','Nice work.','message','complete',?)",
+        )
+        .run(a.store.clock())
+      await a.app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: {
+          action: 'add',
+          title: 'Review eigen-definitions',
+          groupTitle: 'Phase 1 · Eigenvalues',
+          deadline: '2026-12-20',
+        },
+      })
+      const exportedTask = (await a.app.inject('/api/today')).json().tasks[0]
+      const reorder = await a.app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: { action: 'reorder', ids: [exportedTask.id] },
+      })
+      expect(reorder.statusCode).toBe(200)
+      const started = await a.app.inject({
+        method: 'POST',
+        url: '/api/sessions/start',
+        payload: { id: 'exp-next' },
+      })
+      expect(started.statusCode).toBe(200)
+      expect(started.json().workspace.sessionDigests[0].sessionId).toBe('exp-sess')
+
+      const archive = (await a.app.inject('/api/export')).json()
+      expect(archive.evidence.session_digests).toHaveLength(1)
+      expect(archive.evidence.tasks[0].groupTitle).toBe('Phase 1 · Eigenvalues')
+      expect(archive.evidence.tasks[0].position).toBe(0)
+
+      const imported = await b.app.inject({ method: 'POST', url: '/api/import', payload: archive })
+      expect(imported.statusCode, imported.body).toBe(200)
+      const digests = (await b.app.inject('/api/sessions/digests')).json().digests
+      expect(digests).toHaveLength(1)
+      expect(digests[0]).toMatchObject({
+        sessionId: 'exp-sess',
+        state: 'ready',
+        title: 'Worked eigenvalues',
+      })
+      expect(digests[0].summary.turnCount).toBe(1)
+      const history = makeHistory(b.store.db, b.store.historyFts)
+      expect(
+        history.searchHistory({ query: 'eigenvalues' }).hits.some(
+          (hit) => hit.kind === 'session' && hit.blockId === 'exp-sess',
+        ),
+      ).toBe(true)
+      const tasks = (await b.app.inject('/api/today')).json().tasks
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0]).toMatchObject({
+        title: 'Review eigen-definitions',
+        groupTitle: 'Phase 1 · Eigenvalues',
+        deadline: '2026-12-20',
+        position: 0,
+      })
+      const again = await b.app.inject({ method: 'POST', url: '/api/import', payload: archive })
+      expect(again.statusCode).toBe(200)
+      expect((await b.app.inject('/api/sessions/digests')).json().digests).toHaveLength(1)
+
+      const legacy = structuredClone(archive)
+      delete legacy.evidence.session_digests
+      for (const task of legacy.evidence.tasks) {
+        delete task.groupTitle
+        delete task.position
+      }
+      const legacyImport = await c.app.inject({ method: 'POST', url: '/api/import', payload: legacy })
+      expect(legacyImport.statusCode, legacyImport.body).toBe(200)
+      expect((await c.app.inject('/api/sessions/digests')).json().digests).toEqual([])
+      expect((await c.app.inject('/api/today')).json().tasks[0]).toMatchObject({
+        title: 'Review eigen-definitions',
+        groupTitle: null,
+      })
+
+      const tampered = structuredClone(archive)
+      tampered.evidence.session_digests[0].state = 'broken'
+      const rejected = await d.app.inject({ method: 'POST', url: '/api/import', payload: tampered })
+      expect(rejected.statusCode).toBe(400)
+      expect(d.store.db.prepare('SELECT count(*) AS n FROM session_digests').get()).toEqual({ n: 0 })
+    } finally {
+      await a.cleanup()
+      await b.cleanup()
+      await c.cleanup()
+      await d.cleanup()
+    }
+  })
+
+  it('edits Session Plan titles, groups and deadlines inline and persists task ordering', async () => {
+    const ctx = setup()
+    try {
+      const add = async (title: string) =>
+        ctx.app.inject({
+          method: 'POST',
+          url: '/api/today',
+          payload: { action: 'add', title },
+        })
+      await add('First step')
+      await add('Second step')
+      await add('Third step')
+      const initial = (await ctx.app.inject('/api/today')).json().tasks as {
+        id: string
+        title: string
+        groupTitle?: string | null
+        deadline: string | null
+      }[]
+      const [first, second, third] = initial
+      expect(initial.map((t) => t.title)).toEqual(['First step', 'Second step', 'Third step'])
+
+      const edited = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: {
+          action: 'edit',
+          id: first.id,
+          title: 'First step revised',
+          groupTitle: 'Phase 2 · Practice',
+          deadline: '2026-12-24',
+        },
+      })
+      expect(edited.statusCode).toBe(200)
+      let tasks = (await ctx.app.inject('/api/today')).json().tasks
+      expect(tasks.find((t: { id: string }) => t.id === first.id)).toMatchObject({
+        title: 'First step revised',
+        groupTitle: 'Phase 2 · Practice',
+        deadline: '2026-12-24',
+      })
+
+      const cleared = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: { action: 'edit', id: second.id, groupTitle: '', deadline: null },
+      })
+      expect(cleared.statusCode).toBe(200)
+      tasks = (await ctx.app.inject('/api/today')).json().tasks
+      expect(tasks.find((t: { id: string }) => t.id === second.id)).toMatchObject({
+        groupTitle: null,
+        deadline: null,
+      })
+
+      for (const bad of [
+        { action: 'edit', id: first.id, title: '   ' },
+        { action: 'edit', id: first.id, deadline: '2026-02-31' },
+        { action: 'edit', id: 'missing', title: 'Nope' },
+        { action: 'reorder', ids: [first.id, second.id] },
+        { action: 'reorder', ids: [first.id, first.id, third.id] },
+      ]) {
+        const res = await ctx.app.inject({ method: 'POST', url: '/api/today', payload: bad })
+        expect(res.statusCode).toBe(400)
+      }
+
+      const reordered = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/today',
+        payload: { action: 'reorder', ids: [third.id, first.id, second.id] },
+      })
+      expect(reordered.statusCode).toBe(200)
+      expect(
+        ((await ctx.app.inject('/api/today')).json().tasks as { title: string }[]).map(
+          (t) => t.title,
+        ),
+      ).toEqual(['Third step', 'First step revised', 'Second step'])
     } finally {
       await ctx.cleanup()
     }

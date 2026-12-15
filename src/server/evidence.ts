@@ -20,6 +20,19 @@ JOIN attempts a ON a.id=o.attemptId JOIN assessments s ON s.id=o.assessmentId WH
 // may restore rows in an order that double-counts; a clean rebuild is simplest.
 export function rebuildHistory(db: DatabaseSync) {
   db.exec('DELETE FROM history_fts;' + HISTORY_BACKFILL_SQL)
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_digests'")
+      .get()
+  )
+    return
+  db.prepare(
+    `INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
+     SELECT trim(title || ' ' || coalesce(narrative,'') || ' ' || coalesce(openThreads,'') || ' ' ||
+       coalesce(nextCue,'') || ' ' || summaryJson),
+       sessionId,sessionId,'session',NULL,createdAt
+     FROM session_digests`,
+  ).run()
 }
 
 export const EVIDENCE_SQL = `CREATE TABLE IF NOT EXISTS targets (
@@ -112,6 +125,7 @@ const tables = [
   'assignment_parts',
   'turn_edits',
   'chat_uploads',
+  'session_digests',
 ] as const
 // Added in v9/v14: older archives legitimately lack these.
 const optionalTables: readonly string[] = [
@@ -127,6 +141,7 @@ const optionalTables: readonly string[] = [
   'assignment_parts',
   'turn_edits',
   'chat_uploads',
+  'session_digests',
 ]
 export function exportEvidence(db: DatabaseSync) {
   return Object.fromEntries(
@@ -163,6 +178,16 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
                     .get(key, Number(row.ordinal))
                 : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
+        if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
+        if (table === 'tasks' && row.position === undefined) row.position = null
+        if (
+          table === 'tasks' &&
+          row.groupTitle !== null &&
+          (typeof row.groupTitle !== 'string' ||
+            !row.groupTitle.trim() ||
+            row.groupTitle.length > 120)
+        )
+          invalid('Invalid task group')
         if (table === 'settings' && key === 'studyMemory') {
           if (!validMemory(JSON.parse(String(row.value))) || db.prepare("SELECT 1 FROM turns WHERE status='pending'").get())
             invalid('Invalid study memory or turn in progress')
