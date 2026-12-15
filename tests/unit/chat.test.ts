@@ -75,6 +75,47 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test('editing a message replaces the turn in place, removes later turns and archives originals', async () => {
+  const seen: string[][] = []
+  const a = setup(async (_, chat, _signal, emit) => {
+    seen.push(chat.messages.map((m) => m.text))
+    emit(`reply:${chat.messages.at(-1)!.text}`)
+  })
+  const send = (turnId: string, revision: number, text: string, extra: object = {}) =>
+    a.post('chat', { ...request, turnId, revision, text, ...extra })
+  const draft = (revision: number, value: string) =>
+    a.app.inject({ method: 'PATCH', url: '/api/blocks/b', payload: { action: 'edit', revision, draft: value } })
+  try {
+    await a.post('blocks', { ...initial, draft: 'first' })
+    expect((await send('t1', 0, 'first')).statusCode).toBe(200)
+    expect((await draft(1, 'second')).statusCode).toBe(200)
+    expect((await send('t2', 2, 'second')).statusCode).toBe(200)
+    expect((await draft(3, 'first edited')).statusCode).toBe(200)
+    const edited = await send('t1', 4, 'first edited', { editTurnId: 't1' })
+    expect(edited.statusCode, edited.body).toBe(200)
+    const workspace = await a.workspace()
+    expect(workspace.turns).toHaveLength(1)
+    expect(workspace.turns[0]).toMatchObject({
+      id: 't1', ordinal: 1, userText: 'first edited', tutorText: 'reply:first edited', status: 'complete',
+    })
+    expect(seen.at(-1)).toEqual(['Problem', 'first edited'])
+    const archived = a.store.db.prepare('SELECT turnId,ordinal,original FROM turn_edits ORDER BY rowid').all() as {
+      turnId: string; ordinal: number; original: string
+    }[]
+    expect(archived.map((row) => [row.turnId, row.ordinal])).toEqual([['t1', 1], ['t2', 2]])
+    expect(JSON.parse(archived[0].original)).toMatchObject({ userText: 'first', tutorText: 'reply:first' })
+    expect(JSON.parse(archived[1].original)).toMatchObject({ userText: 'second', tutorText: 'reply:second' })
+    expect(a.store.db.prepare("SELECT body FROM history_fts WHERE kind='turn'").all())
+      .toEqual([{ body: 'first edited reply:first edited' }])
+    const calls = seen.length
+    const replayed = await a.post('chat', { ...request, turnId: 't1', revision: 4, text: 'first edited', editTurnId: 't1' })
+    expect(replayed.json().id).toBe('t1')
+    expect(seen).toHaveLength(calls)
+    const archive = (await a.app.inject('/api/export')).json()
+    expect(archive.evidence.turn_edits).toHaveLength(2)
+  } finally { await a.app.close() }
+})
+
 test('Orchestrator saves bounded summaries once, corrections survive new sessions, edits are protected', async () => {
   const exam = 'My algebra exam is on May 20.'
   const change = 'My algebra exam moved to May 23.'

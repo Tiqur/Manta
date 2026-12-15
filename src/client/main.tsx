@@ -741,7 +741,7 @@ function Turns({
   onSaveProfile?: (offer: ProfileOffer) => Promise<void>
   onTaskChanged?: () => void
   orchestrator?: boolean
-  onEdit?: (text: string) => boolean
+  onEdit?: (text: string, turnId?: string) => boolean
   onRetry?: (text: string) => void
 }) {
   const [editing, setEditing] = useState<{ index: number; original: string; text: string }>()
@@ -752,7 +752,7 @@ function Turns({
         {editing?.index === i && editing.original === m.text ? (
           <form className="user userEdit" onSubmit={(event) => {
             event.preventDefault()
-            if (editing.text.trim() && onEdit?.(editing.text)) setEditing(undefined)
+            if (editing.text.trim() && onEdit?.(editing.text, m.turnId)) setEditing(undefined)
           }}>
             <textarea autoFocus aria-label="Edit message" value={editing.text} rows={3}
               onChange={(event) => setEditing({ ...editing, text: event.target.value })}
@@ -785,7 +785,7 @@ function Turns({
             <div className="user">{m.text}</div>
             <div className="turnActions userTurnActions">
               <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
-              {onEdit && <button aria-label="Edit message" title="Edit message" onClick={() => setEditing({ index: i, original: m.text, text: m.text })}><Pencil /></button>}
+              {onEdit && m.turnId && <button aria-label="Edit message" title="Edit message" onClick={() => setEditing({ index: i, original: m.text, text: m.text })}><Pencil /></button>}
             </div>
           </>
         )}
@@ -1339,7 +1339,7 @@ function App() {
       set((b) => ({ ...b, turns: [...b.turns, message] }))
     }
   }
-  async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message', withoutPages = false) {
+  async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message', withoutPages = false, editTurnId?: string) {
     if (busy || addingTask || !input.trim() || !personal.ready) return
     const addTask =
       !demo &&
@@ -1401,6 +1401,7 @@ function App() {
               ),
             )
           },
+          editTurnId,
         )
         if (intent === 'message') setTarget('')
         loadReceipts()
@@ -2053,10 +2054,11 @@ function App() {
                           key={personal.active?.id}
                           messages={personal.messages}
                           onOpenAnnotations={openAnnotations}
-                          onEdit={!busy && personal.ready ? (text) => {
+                          onEdit={!busy && personal.ready ? (text, turnId) => {
                             if (!roleLive(activeRole())) { show('Settings'); return false }
-                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and resend this edit?')) return false
-                            void send(text, false, 'message', true)
+                            if (!turnId) return false
+                            if (draft.trim() && draft !== text && !window.confirm('Replace the current draft and apply this edit?')) return false
+                            void send(text, false, 'message', true, turnId)
                             return true
                           } : undefined}
                           onRetry={!busy && personal.ready && !personal.inCard && personal.active?.mode === 'learn' && !target ? (text) => {

@@ -68,6 +68,7 @@ export function usePersonal(
 ) {
   const [state, set] = useState<Snapshot>()
   const [preview, show] = useState<Message[]>([])
+  const [previewCut, setPreviewCut] = useState<number>()
   const [stopper, stop] = useState<() => void>()
   const [uncertain, check] = useState<string>()
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
@@ -454,25 +455,31 @@ export function usePersonal(
     withoutPages = false,
     previewAttachments?: TurnAttachment[],
     onAccepted?: () => void,
+    editTurnId?: string,
   ) {
     const automatic = followupCard || openLesson
-    const turnId = crypto.randomUUID(),
+    const turnId = editTurnId ?? crypto.randomUUID(),
       controller = new AbortController()
     let dispatched = false
     let accepted = false
     let cancelled = false
     let clearedComposer = false
     const visible = !automatic
+    const editOrdinal = editTurnId
+      ? stateRef.current?.turns.find((turn) => turn.id === editTurnId)?.ordinal
+      : undefined
     const restoreComposer = () => {
       if (!clearedComposer || draftRef.current !== draftText) return
       clearedComposer = false
       editDraft(draftText)
     }
     if (visible) {
+      if (editOrdinal !== undefined) setPreviewCut(editOrdinal)
       show([
         {
           role: 'user' as const,
           text,
+          ...(editTurnId ? { turnId: editTurnId } : {}),
           ...(previewAttachments?.length ? { attachments: previewAttachments } : {}),
         },
         { role: 'assistant', text: '', summary: '' },
@@ -513,6 +520,7 @@ export function usePersonal(
         evidence,
         ...(followupCard ? { followupCard } : {}),
         ...(openLesson ? { openLesson } : {}),
+        ...(editTurnId ? { editTurnId } : {}),
       }
       dispatched = true
       const result = await stream(
@@ -592,6 +600,7 @@ export function usePersonal(
       if (!accepted) restoreComposer()
       submittingRef.current = false
       show([])
+      setPreviewCut(undefined)
       stop(undefined)
       if (draftRef.current !== syncedRef.current) void flush()
     }
@@ -606,6 +615,7 @@ export function usePersonal(
             {
               role: 'user' as const,
               text: t.userText,
+              turnId: t.id,
               ...(t.attachments?.length ? { attachments: t.attachments } : {}),
             },
           ]),
@@ -664,7 +674,14 @@ export function usePersonal(
     active: state?.active,
     blocks: state?.blocks ?? [],
     parked: state?.parked ?? [],
-    messages: [...toMessages(state?.turns ?? []), ...preview],
+    messages: [
+      ...toMessages(
+        previewCut === undefined
+          ? (state?.turns ?? [])
+          : (state?.turns ?? []).filter((t) => (t.ordinal ?? Infinity) < previewCut),
+      ),
+      ...preview,
+    ],
     currentStep: state?.turns.flatMap(t => t.artifacts ?? []).filter(a => a.type === 'study-step').at(-1),
     cards: cards
       .filter((c) => c.parentId === activeId)

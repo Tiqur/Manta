@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS target_links(
 CREATE INDEX IF NOT EXISTS target_links_from ON target_links(fromId);
 CREATE INDEX IF NOT EXISTS target_links_to ON target_links(toId);
 PRAGMA user_version=9;`
+const TURN_EDITS_SQL = `CREATE TABLE IF NOT EXISTS turn_edits(
+  id TEXT PRIMARY KEY, turnId TEXT NOT NULL, blockId TEXT NOT NULL, ordinal INTEGER NOT NULL,
+  original TEXT NOT NULL, archivedAt INTEGER NOT NULL
+) STRICT;`
+
 const HISTORY_TRIGGERS_SQL = `
 DROP TRIGGER IF EXISTS history_turn_insert;
 DROP TRIGGER IF EXISTS history_turn_update;
@@ -133,7 +138,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11 || version === 12 || version === 13 || version === 14 || version === 15
+      version === 11 || version === 12 || version === 13 || version === 14 || version === 15 || version === 16
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -167,6 +172,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.exec(TODAY_SQL)
       if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='dismissed'").get())
         db.exec('ALTER TABLE tasks ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0')
+      if (version < 16) db.exec(`${TURN_EDITS_SQL} PRAGMA user_version=16`)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -194,6 +200,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     makeHistoryFts(db)
     db.exec(TODAY_SQL)
     makeFts(db)
+    db.exec(`${TURN_EDITS_SQL} PRAGMA user_version=16`)
   })
   function makeHistoryFts(handle: typeof db) {
     try {
@@ -682,20 +689,31 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   }
   function replay(s: Submission) {
     const existing = find(s.turnId)
+    if (!existing) return undefined
+    if (s.editTurnId !== undefined) {
+      if (
+        s.editTurnId !== s.turnId ||
+        existing.blockId !== s.blockId ||
+        existing.intent !== s.intent
+      )
+        fail(409, 'Different submission')
+      // First edit request still has the old text; once edited, matching text is a replay.
+      return existing.userText === s.text ? turnOut(existing as never) : undefined
+    }
     if (
-      existing &&
-      (existing.blockId !== s.blockId ||
-        existing.userText !== s.text ||
-        existing.intent !== s.intent)
+      existing.blockId !== s.blockId ||
+      existing.userText !== s.text ||
+      existing.intent !== s.intent
     )
       fail(409, 'Different submission')
-    return existing ? turnOut(existing as never) : undefined
+    return turnOut(existing as never)
   }
   function begin(s: Submission) {
     return atomic(() => {
       const existing = replay(s)
       if (existing) return { existing }
       const b = writable(id(s.blockId), s.revision)
+      const editTarget = s.editTurnId !== undefined ? find(s.editTurnId) : undefined
       const card = s.followupCard
         ? (db
             .prepare(
@@ -714,15 +732,72 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (b.mode !== 'learn' && b.mode !== 'practice') fail(400, 'Unknown mode')
       idle()
       const now = clock()
-      db.prepare(
-        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
-      SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
-      ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
+      if (s.editTurnId !== undefined) {
+        if (
+          !editTarget ||
+          editTarget.blockId !== s.blockId ||
+          editTarget.intent !== 'message' ||
+          editTarget.status === 'pending'
+        )
+          fail(409, 'Cannot edit that message')
+        const editOrdinal = Number(editTarget.ordinal)
+        if (
+          b.mode !== 'learn' ||
+          db.prepare(
+            'SELECT 1 FROM attempt_work w JOIN turns t ON t.id=w.turnId WHERE t.blockId=? LIMIT 1',
+          ).get(s.blockId)
+        )
+          fail(409, 'Cannot edit assessed or practice work')
+        if (
+          db
+            .prepare('SELECT 1 FROM study_cards WHERE parentId=? AND afterOrdinal>? LIMIT 1')
+            .get(s.blockId, editOrdinal) ||
+          db
+            .prepare(
+              `SELECT 1 FROM relay_receipts r JOIN turns t ON t.id=r.turnId
+               WHERE t.blockId=? AND t.ordinal>? AND r.turnId IS NOT NULL LIMIT 1`,
+            )
+            .get(s.blockId, editOrdinal)
+        )
+          fail(409, 'Cannot edit this message because later work depends on it')
+        const affected = db
+          .prepare('SELECT * FROM turns WHERE blockId=? AND ordinal>=? ORDER BY ordinal')
+          .all(s.blockId, editOrdinal) as Record<string, unknown>[]
+        const archive = db.prepare('INSERT INTO turn_edits VALUES(?,?,?,?,?,?)')
+        for (const row of affected)
+          archive.run(
+            randomUUID(),
+            String(row.id),
+            String(row.blockId),
+            Number(row.ordinal),
+            JSON.stringify(row),
+            now,
+          )
+        const ids = affected.map((row) => String(row.id))
+        if (ids.length)
+          db.prepare(
+            `DELETE FROM history_fts WHERE kind='turn' AND refId IN (${ids.map(() => '?').join(',')})`,
+          ).run(...ids)
+        db.prepare('DELETE FROM turns WHERE blockId=? AND ordinal>?').run(
+          s.blockId,
+          editOrdinal,
+        )
+        db.prepare(
+          `UPDATE turns SET userText=?,intent=?,status='pending',tutorText=NULL,visuals=NULL,
+           artifacts=NULL,createdAt=?,provider=?,model=? WHERE id=?`,
+        ).run(text(s.text), s.intent, now, s.provider, s.model, editTarget.id)
+      } else {
+        db.prepare(
+          `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
+        SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
+        ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
+      }
       const task = db
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
         .get(s.blockId)
       // A follow-up recaps finished work; it is never a graded attempt.
-      if (s.intent === 'message' && !automatic) captureWork(db, s.turnId, s.evidence)
+      if (s.intent === 'message' && !automatic && s.editTurnId === undefined)
+        captureWork(db, s.turnId, s.evidence)
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
         s.intent === 'message' && !automatic ? '' : b.draft,

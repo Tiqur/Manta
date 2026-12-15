@@ -22,6 +22,8 @@ export type Message = {
   feedback?: Feedback[]
   role: 'user' | 'assistant'
   text: string
+  turnId?: string
+  turnOrdinal?: number
   attachments?: TurnAttachment[]
   summary?: string
   visual?: VisualSpec
@@ -412,6 +414,8 @@ export type Submission = Choice & {
   /** A finished study block this Orchestrator message follows up on. */
   followupCard?: string
   openLesson?: true
+  /** Replaces this existing turn in place and regenerates its reply. */
+  editTurnId?: string
   blockId: string
   turnId: string
   revision: number
@@ -446,10 +450,13 @@ export type Turn = {
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
-  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1)
+  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1)
   return (
     !!v &&
     Object.keys(v).length === 8 + extras &&
+    (v.editTurnId === undefined ||
+      (typeof v.editTurnId === 'string' && v.editTurnId === v.turnId && v.intent === 'message' &&
+        v.followupCard === undefined && v.openLesson === undefined && v.evidence === undefined)) &&
     (v.openLesson === undefined || (v.openLesson === true && v.intent === 'message' && v.text === lessonOpening && v.followupCard === undefined && v.evidence === undefined)) &&
     (v.followupCard === undefined ||
       (v.intent === 'message' && typeof v.followupCard === 'string' && v.evidence === undefined)) &&

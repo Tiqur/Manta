@@ -110,6 +110,7 @@ const tables = [
   'card_links',
   'assignments',
   'assignment_parts',
+  'turn_edits',
 ] as const
 // Added in v9/v14: older archives legitimately lack these.
 const optionalTables: readonly string[] = [
@@ -123,6 +124,7 @@ const optionalTables: readonly string[] = [
   'card_links',
   'assignments',
   'assignment_parts',
+  'turn_edits',
 ]
 export function exportEvidence(db: DatabaseSync) {
   return Object.fromEntries(
