@@ -949,4 +949,113 @@ describe('agentic session planner', () => {
       await ctx.cleanup()
     }
   })
+
+  it('Stop during the compile barrier ends the planning turn promptly without running the tutor', async () => {
+    let releaseCompile!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseCompile = resolve
+    })
+    const ctx = setup({
+      compileNarrative: async () => {
+        await gate
+        return {
+          title: 'Previous Session',
+          narrative: 'Previous session narrative.',
+          openThreads: [],
+          nextCue: 'Continue.',
+        }
+      },
+    })
+    try {
+      await ctx.api('blocks', {
+        id: 'barrier-old',
+        title: 'Study session',
+        mode: 'learn',
+        problem: '',
+        draft: '',
+      })
+      ctx.store.db
+        .prepare(
+          "INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt) VALUES('barrier-old-turn','barrier-old',1,'Help','Answer.','message','complete',?)",
+        )
+        .run(ctx.now)
+      const started = await ctx.api('sessions/start', {
+        id: 'barrier-new',
+        provider: 'openrouter',
+        model: 'planner-test',
+        effort: 'low',
+      })
+      expect(started.compilingIds).toEqual(['barrier-old'])
+      const revision = (
+        ctx.store.db.prepare('SELECT revision FROM blocks WHERE id=?').get('barrier-new') as {
+          revision: number
+        }
+      ).revision
+      let ran = false
+      ctx.setRun(async () => {
+        ran = true
+        throw Error('tutor must not run after Stop during the barrier')
+      })
+      const pendingResponse = ctx.request(
+        'POST',
+        'chat',
+        planSubmission('barrier-new', 'barrier-turn', revision),
+      )
+      for (let i = 0; i < 100; i++) {
+        const probe = await ctx.request('GET', 'turns/barrier-turn')
+        if (probe.statusCode === 200 && probe.json().status === 'pending') break
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect((await ctx.api('turns/barrier-turn')).status).toBe('pending')
+      const stopStartedAt = Date.now()
+      const stopped = await ctx.api('turns/barrier-turn/stop', {})
+      expect(stopped.status).toBe('stopped')
+      const response = await pendingResponse
+      expect(Date.now() - stopStartedAt).toBeLessThan(5000)
+      expect(response.statusCode).toBe(200)
+      expect(ran).toBe(false)
+      expect((await ctx.api('turns/barrier-turn')).status).toBe('stopped')
+    } finally {
+      releaseCompile()
+      await ctx.cleanup()
+    }
+  })
+
+  it('list_course_coverage rolls multi-section targets under Mixed sections like the dossier', async () => {
+    const ctx = setup()
+    try {
+      const { first } = await seedInvestigationData(ctx)
+      ctx.store.db
+        .prepare(
+          "INSERT INTO section_targets(targetId,section,courseId,createdAt) VALUES(?,'Diagonalization','la',?)",
+        )
+        .run(first.id, ctx.now)
+      const tool = makePlanningTools(ctx.store.db, ctx.store.clock).find(
+        (candidate) => candidate.name === 'list_course_coverage',
+      )!
+      const res = (await tool.execute('coverage-1', { courseId: 'la' })) as {
+        content: { text: string }[]
+      }
+      const parsed = JSON.parse(res.content[0].text) as {
+        courses: {
+          courseId: string
+          totalTargets: number
+          sections: { section: string; totalTargets: number }[]
+          priorityTargets: { targetId: string; section: string }[]
+        }[]
+      }
+      const course = parsed.courses.find((candidate) => candidate.courseId === 'la')!
+      const mixed = course.sections.find((section) => section.section === 'Mixed sections')
+      expect(mixed?.totalTargets).toBe(1)
+      expect(
+        course.priorityTargets.find((target) => target.targetId === first.id)?.section,
+      ).toBe('Mixed sections')
+      expect(course.sections.find((section) => section.section === 'Eigenvalues')?.totalTargets).toBe(1)
+      expect(course.sections.reduce((sum, section) => sum + section.totalTargets, 0)).toBe(
+        course.totalTargets,
+      )
+    } finally {
+      await ctx.cleanup()
+    }
+  })
 })

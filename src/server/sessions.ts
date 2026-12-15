@@ -477,13 +477,30 @@ export function registerSessions(
     compiling.set(sessionId, job)
   }
 
-  async function awaitCompiling(timeoutMs = 18000): Promise<void> {
-    if (!compiling.size) return
+  async function awaitCompiling(timeoutMs = 18000, signal?: AbortSignal): Promise<void> {
+    if (!compiling.size || signal?.aborted) return
     const pending = Promise.allSettled([...compiling.values()])
-    await Promise.race([
-      pending,
-      new Promise<void>((resolve) => setTimeout(resolve, Math.max(50, timeoutMs))),
-    ])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
+    try {
+      await Promise.race([
+        pending,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, Math.max(50, timeoutMs))
+        }),
+        ...(signal
+          ? [
+              new Promise<void>((resolve) => {
+                onAbort = resolve
+                signal.addEventListener('abort', onAbort, { once: true })
+              }),
+            ]
+          : []),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+    }
   }
 
   app.post('/api/sessions/start', async (req) => {

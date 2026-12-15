@@ -199,6 +199,65 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
     }
   })
 
+  it('awaitCompiling resolves promptly on abort instead of waiting out the timeout', async () => {
+    let releaseCompile!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseCompile = resolve
+    })
+    const ctx = setup(async () => {
+      await gate
+      return {
+        title: 'Gated Summary',
+        narrative: 'Gated narrative.',
+        openThreads: [],
+        nextCue: 'Next.',
+      }
+    })
+
+    try {
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/api/blocks',
+        payload: { id: 'sess-gated', title: 'Study session', mode: 'learn', problem: '', draft: '' },
+      })
+      ctx.store.db
+        .prepare(
+          "INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt) VALUES('tg-1','sess-gated',1,'Help','Answer.','message','complete',?)",
+        )
+        .run(ctx.store.clock())
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/sessions/start',
+        payload: {
+          id: 'sess-next',
+          provider: 'openrouter',
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          effort: 'low',
+        },
+      })
+      expect(res.json().compilingIds).toEqual(['sess-gated'])
+
+      const controller = new AbortController()
+      const startedAt = Date.now()
+      const barrier = ctx.sessions.awaitCompiling(25000, controller.signal)
+      setTimeout(() => controller.abort(), 50)
+      await barrier
+      expect(Date.now() - startedAt).toBeLessThan(5000)
+      expect(ctx.sessions.compilingIds()).toEqual(['sess-gated'])
+
+      // Already-aborted signals return immediately too
+      const aborted = new AbortController()
+      aborted.abort()
+      await ctx.sessions.awaitCompiling(25000, aborted.signal)
+
+      releaseCompile()
+      await ctx.sessions.awaitCompiling(5000)
+      expect(ctx.sessions.compilingIds()).toEqual([])
+    } finally {
+      await ctx.cleanup()
+    }
+  })
+
   it('supports 1-level groupTitle nesting in Session Plan and validates planSession submissions', async () => {
     const ctx = setup()
     try {

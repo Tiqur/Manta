@@ -27,18 +27,31 @@ function joinNatural(parts: string[]) {
   return `${parts.slice(0, -1).join(', ')} & ${parts.at(-1)}`
 }
 
-function traceSummary(briefing: PlanBriefing) {
+export function traceSummary(briefing: PlanBriefing) {
   const steps = briefing.steps
   const count = (name: string) => steps.filter((step) => step.toolName === name).length
   const targets = count('get_target_history')
-  const sessions = count('get_recent_sessions')
+  // One get_recent_sessions call can return many digests; its step detail
+  // carries the real returned count ("5 sessions"). Sum those when present
+  // instead of reporting invocations as sessions.
+  const sessionSteps = steps.filter((step) => step.toolName === 'get_recent_sessions')
+  const returnedSessions = sessionSteps.reduce((sum, step) => {
+    const match = step.detail?.match(/^(\d+)\s+sessions?\b/)
+    return match ? sum + Number(match[1]) : sum
+  }, 0)
+  const parsedSessions = sessionSteps.some((step) => /^\d+\s+sessions?\b/.test(step.detail ?? ''))
+  const sessionsLabel = parsedSessions
+    ? `${returnedSessions} past session${returnedSessions === 1 ? '' : 's'}`
+    : sessionSteps.length
+      ? 'session history checked'
+      : ''
   const files = steps.filter(
     (step) => step.toolName === 'search_files' || step.toolName === 'read_pages',
   ).length
   const parts = [
     targets ? `${targets} target${targets === 1 ? '' : 's'}` : '',
-    sessions ? `${sessions} past session${sessions === 1 ? '' : 's'}` : '',
-    files ? `${files} PDF${files === 1 ? '' : 's'}` : '',
+    sessionsLabel,
+    files ? `${files} file lookup${files === 1 ? '' : 's'}` : '',
   ].filter(Boolean)
   const lead = parts.length
     ? `Analyzed ${joinNatural(parts)}`

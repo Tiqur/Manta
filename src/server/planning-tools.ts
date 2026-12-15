@@ -120,11 +120,21 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       )
       .all() as TargetRow[]
   ).filter((t) => t.courseId && courseIds.has(t.courseId))
-  const sections = new Map<string, string>()
+  // Mirror dossier.ts rollupSection: a target spanning sections rolls up
+  // under 'Mixed sections' so coverage totals reconcile with the dossier.
+  const sectionsByTarget = new Map<string, string[]>()
   for (const row of db
-    .prepare('SELECT targetId, MIN(section) AS section FROM section_targets GROUP BY targetId')
-    .all() as SectionRow[])
-    sections.set(row.targetId, row.section)
+    .prepare('SELECT targetId,section FROM section_targets ORDER BY targetId,section')
+    .all() as SectionRow[]) {
+    const list = sectionsByTarget.get(row.targetId) ?? []
+    list.push(row.section)
+    sectionsByTarget.set(row.targetId, list)
+  }
+  const sections = new Map<string, string>()
+  for (const [targetId, list] of sectionsByTarget) {
+    if (list.length > 1) sections.set(targetId, 'Mixed sections')
+    else if (list.length === 1) sections.set(targetId, clip(list[0], 60))
+  }
   const failureRows = db
     .prepare(
       `SELECT o.targetId AS targetId,o.failureMode AS failureMode,count(*) AS count

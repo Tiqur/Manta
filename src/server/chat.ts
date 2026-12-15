@@ -129,7 +129,7 @@ export function registerChat(
   run: typeof tutor,
   lib?: Library,
   sessions?: {
-    awaitCompiling: (timeoutMs?: number) => Promise<void>
+    awaitCompiling: (timeoutMs?: number, signal?: AbortSignal) => Promise<void>
     compilingIds?: () => string[]
   },
 ) {
@@ -211,9 +211,10 @@ export function registerChat(
             startedAt: Date.now(),
           }
           recordPlanStep(planSteps, barrier, opened.send)
-          await sessions.awaitCompiling(25000)
+          await sessions.awaitCompiling(25000, opened.controller.signal)
           const stillCompiling = (sessions.compilingIds?.() ?? []).length > 0
-          recordPlanStep(
+          if (!opened.controller.signal.aborted)
+            recordPlanStep(
             planSteps,
             {
               ...barrier,
@@ -225,7 +226,7 @@ export function registerChat(
             },
             opened.send,
           )
-        } else await sessions.awaitCompiling(25000)
+        } else await sessions.awaitCompiling(25000, opened.controller.signal)
       }
       if (opened.controller.signal.aborted || res.raw.destroyed) {
         cleanupOpened()
