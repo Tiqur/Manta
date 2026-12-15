@@ -313,6 +313,9 @@ nav button.selected {
   color: var(--text);
   background: var(--selected);
 }
+nav h4 { display: flex; align-items: center; justify-content: space-between; }
+nav h4 button { width: auto; padding: 4px; min-height: 0; }
+nav button small { color: var(--muted); }
 nav section:first-of-type {
   border-top: 1px solid var(--line);
   margin-top: 12px;
@@ -613,24 +616,44 @@ details.thinkingDetails[open] > summary {
   }
 }
 footer {
-  padding: 8px 0 20px;
+  position: relative;
+  padding: 4px 0 14px;
+}
+.jumpLatest {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  background: var(--raised);
+  z-index: 2;
 }
 .bar {
-  font: 12px var(--chrome);
+  font: 13px var(--reading);
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  justify-content: flex-start;
   color: var(--muted);
   padding: 0 4px;
   margin-bottom: 3px;
 }
 .bar button {
-  font-size: 12px;
+  font: 500 13px var(--reading);
+  padding: 4px 6px;
 }
+.bar small { margin-left: auto; }
+.bar .studyComposerRole { margin: 0; }
+.assessment { max-width: 35vw; font: 14px var(--reading); }
+.assessment:not(.selectedTarget) { width: 82px; }
+.selectedTarget { color: var(--accent); }
 .bar button svg {
   width: 13px;
 }
 .composer {
   border: 1px solid var(--edge);
   background: var(--raised);
-  padding: 15px 13px 10px;
+  padding: 10px 11px 8px;
   border-radius: 14px;
 }
 .composer:focus-within {
@@ -695,10 +718,12 @@ textarea::placeholder {
 }
 .receiptTray {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
 }
+.receiptTray .receiptThumbBox { width: 42px; height: 54px; }
+.receiptTrayHeader { flex: none; }
 .receiptTrayHeader {
   display: flex;
   align-items: center;
@@ -733,8 +758,9 @@ textarea::placeholder {
 }
 .receiptList {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 6px;
+  gap: 8px;
 }
 .receiptThumb {
   position: relative;
@@ -1106,6 +1132,7 @@ dialog::backdrop {
 .settingsTabs button:hover:not(:disabled) {
   color: var(--text);
 }
+.settingsTabs button[aria-pressed='true'],
 .settingsTabs button[aria-selected='true'] {
   color: var(--text);
   background: var(--selected);
@@ -1391,9 +1418,9 @@ input[type='checkbox']:disabled {
 }
 .scratch {
   border-radius: 18px;
-  inset-block: auto 20px;
+  inset-block: auto min(128px, 20dvh);
   right: 18px;
-  height: min(540px, 90dvh);
+  height: min(540px, 76dvh);
   width: min(400px, 94vw);
   display: flex;
   flex-direction: column;
@@ -1466,17 +1493,31 @@ input[type='checkbox']:disabled {
   }
 }
 @media (max-width: 520px) {
+  .studyFocus main .column { padding-block: 8px; }
+  .studyFocus .orchestratorContext + .activeStudyCard { margin-top: 0; padding-top: 4px; }
+  .studyFocus .orchestratorPeekToggle { padding-block: 5px; }
+  .settingsTabs { flex-wrap: wrap; }
+  .settingsTabs button { padding: 7px 5px; }
+  .bar { gap: 2px; }
+  .bar button { padding: 5px; }
+  .bar .elapsed { display: none; }
+  .bar .orchestratorComposerRole { font-size: 12px; }
+  .bar .composerUsage { padding: 0; }
+  .composer textarea { min-height: 26px; margin-bottom: 2px; }
+  .receiptTray .receiptThumbBox { width: 36px; height: 44px; }
   .geometry {
+    flex-direction: column;
     padding: 10px;
     gap: 6px;
   }
-  .controls p {
-    font-size: 12px;
-  }
+  .geometry svg { max-width: 100%; max-height: 160px; }
+  .controls p { font-size: 14px; }
+  .controls .row { flex-wrap: wrap; gap: 6px; }
   .controls input {
     margin: 5px 0;
   }
   .controls {
+    width: 100%;
     min-width: 0;
   }
   .actions button {
@@ -1586,10 +1627,10 @@ input[type='checkbox']:disabled {
 }
 .planPanel li {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
   gap: 4px 10px;
-  padding-block: 10px;
+  padding-block: 7px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
   font: 14px/1.35 var(--reading);
@@ -1608,8 +1649,11 @@ input[type='checkbox']:disabled {
   margin: 0;
 }
 .taskBody { display: grid; gap: 4px; }
-.taskBody button { justify-self: start; }
-.taskMeta { display: flex; align-items: center; justify-content: space-between; grid-column: 2; min-height: 24px; }
+.taskBody button { justify-self: start; color: var(--accent); padding: 3px 0; font: 600 13px var(--reading); }
+.taskMeta { display: flex; align-items: center; gap: 4px; }
+@media (hover: hover) {
+  .planPanel li:not(:hover, :focus-within) .removeTask { opacity: 0; }
+}
 .planPanel .removeTask { margin-left: auto; padding: 4px; color: var(--muted); }
 .removeTask svg { width: 14px; height: 14px; }
 .planPanel small,
@@ -2125,16 +2169,26 @@ input[type='checkbox']:disabled {
 }
 .turnMetrics dd { margin: 0; }
 .composerUsage {
-  display: flex;
-  justify-content: flex-end;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.8rem;
-  padding: 0 4px 3px;
+  position: relative;
   color: var(--muted);
   font: 11px var(--chrome);
 }
-.composerUsage button { font: inherit; padding: 0; }
+.composerUsage button { font: inherit; padding: 4px; }
+.usageDetail {
+  display: none;
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  padding: 8px;
+  border-radius: 8px;
+  width: max-content;
+  max-width: 80vw;
+  color: var(--text);
+  z-index: 3;
+}
+.composerUsage:is(:hover, :focus-within) .usageDetail { display: block; }
 .contextToggle { display: inline-flex; align-items: center; gap: 0.35rem; }
 .contextToggle svg { width: 0.9rem; }
 @media (max-width: 600px) { .contextToggle span { display: none; } }
@@ -2182,20 +2236,22 @@ input[type='checkbox']:disabled {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-.activeStudyCard > .actions {
-  margin-top: auto;
-  padding-top: 16px;
+.actions:empty { display: none; }
+.stepRecord {
+  border-left: 2px solid var(--study-border);
+  padding-left: 12px;
+  color: var(--sub);
+  margin-block: 10px;
 }
-.activeStudyCard > .studyRole {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--main);
-  padding-block: 10px;
-  margin-top: -10px;
-  margin-bottom: 8px;
-  box-shadow: 0 6px 8px -5px var(--main);
-}
+.stepRecord small { color: var(--muted); }
+.stepRecord .prose { font-size: 15px; margin: 0; }
+.stepRecord p, .studyCardTitle p, .pinnedStudyPrompt .prose { margin: 0; }
+.studyCardTitle { font-weight: 600; margin: 3px 0; }
+.stepMarker { color: var(--muted); font: 13px var(--reading); }
+.parked:has(strong) { width: 100%; }
+.parked small { color: var(--muted); }
+.parked .prose, .parked .prose p { font: 16px/1.4 var(--reading); margin: 0; }
+.parked strong { margin-left: auto; color: var(--accent); flex: none; }
 .pinnedStudyPrompt {
   max-height: min(25dvh, 12rem);
   overflow: auto;
@@ -2208,14 +2264,14 @@ input[type='checkbox']:disabled {
   overflow-wrap: anywhere;
 }
 .studyBriefDropdown {
-  margin-top: 9px;
-  border-top: 1px solid var(--line);
-  padding-top: 6px;
+  margin-top: 4px;
+  text-transform: none;
+  letter-spacing: normal;
 }
 .studyBriefDropdown > summary {
   cursor: pointer;
   color: var(--muted);
-  font: 500 11px/1.5 var(--chrome);
+  font: 500 13px/1.4 var(--reading);
   letter-spacing: 0.02em;
 }
 .studyBriefDropdown[open] > summary {
@@ -2226,7 +2282,7 @@ input[type='checkbox']:disabled {
   padding-right: 4px;
   font: 13px/1.55 var(--reading);
   color: var(--sub);
-  max-height: min(26dvh, 190px);
+  max-height: min(16dvh, 150px);
   overflow: auto;
 }
 .studyBriefDropdown .prose > :first-child { margin-top: 0; }
@@ -2361,28 +2417,37 @@ input[type='checkbox']:disabled {
   border: 1px solid var(--study-border);
   border-left: 3px solid var(--study-rail);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 7px 12px;
+  flex: none;
+  text-transform: none;
+  letter-spacing: normal;
   margin-top: 0;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
   box-shadow: 0 6px 8px -5px var(--main);
 }
 .activeStudyCard > .studyRole .blockHeaderTop {
   align-items: center;
 }
 .activeStudyCard > .studyRole .blockHeaderKind {
+  font: 600 14px var(--reading);
   color: var(--study-text);
 }
 .activeStudyCard > .studyRole .stickyStudyTask {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  margin-top: 6px;
-  font: 600 clamp(18px, 3vw, 24px) / 1.2 var(--reading);
+  margin-top: 0;
+  font: 600 18px/1.2 var(--reading);
   overflow-wrap: anywhere;
 }
 .activeStudyCard > .studyRole .pinnedStudyPrompt {
-  margin-top: 8px;
+  display: block;
+  overflow: auto;
+  margin-top: 4px;
+  font: 400 17px/1.4 var(--reading);
 }
+.pinnedStudyPrompt .prose { font: inherit; }
+.studyHeaderActions .finishEarly { border: 1px solid var(--study-border); color: var(--study-text); }
 .studyHeaderActions {
   display: flex;
   align-items: center;
@@ -2391,7 +2456,8 @@ input[type='checkbox']:disabled {
   margin-left: 6px;
 }
 .studyHeaderActions button {
-  padding: 6px 9px;
+  padding: 4px 8px;
+  font: 500 14px var(--reading);
 }
 .studyHeaderActions .finish {
   margin-left: 0;
@@ -2493,8 +2559,9 @@ input[type='checkbox']:disabled {
 }
 @media (max-width: 520px) {
   .activeStudyCard > .studyRole {
-    padding: 10px;
+    padding: 6px 9px;
   }
+  .activeStudyCard > .studyRole .pinnedStudyPrompt { font-size: 16px; }
   .studyHeaderActions button {
     padding: 5px 6px;
     font-size: 11px;

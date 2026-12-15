@@ -273,7 +273,7 @@ function ArtifactView({
 }) {
   if (!artifact || artifact.type === 'usage') return null
   if (artifact.type === 'study-step')
-    return <section className="studyCard" aria-label="Tutor step">
+    return <section className="stepRecord" aria-label="Tutor step">
       <small>{artifact.kind === 'wrap' ? 'Ready to finish' : artifact.kind === 'check' ? 'Check' : 'Practice'}</small>
       <Prose text={artifact.text} />
     </section>
@@ -706,6 +706,7 @@ function PageAnnotationPopover({
 }
 function Turns({
   messages,
+  pinnedStep,
   onVisualAsk,
   onOpenCitation,
   onOpenNotebook,
@@ -721,6 +722,7 @@ function Turns({
   onRetry,
 }: {
   messages: Message[]
+  pinnedStep?: Message['artifact']
   onVisualAsk?: (summary: string) => void
   onOpenCitation?: (fileId: string, page: number) => void
   onOpenNotebook?: (pageId: string) => void
@@ -785,7 +787,9 @@ function Turns({
       <div key={i}>
         {m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
         {m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
-        {m.artifact && (
+        {m.artifact && (m.artifact === pinnedStep && pinnedStep.type === 'study-step' && pinnedStep.kind !== 'wrap' ? (
+          <small className="stepMarker" aria-label="Tutor step">↑ {pinnedStep.kind === 'check' ? 'Check' : 'Practice'} pinned above</small>
+        ) : (
           <ArtifactView
             artifact={m.artifact}
             onOpen={onOpenCitation}
@@ -796,7 +800,7 @@ function Turns({
             onSaveProfile={onSaveProfile}
             onTaskChanged={onTaskChanged}
           />
-        )}
+        ))}
         {m.summary ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -1126,58 +1130,40 @@ function App() {
   const timeline = useRef<HTMLElement>(null)
   const studyRole = useRef<HTMLDivElement>(null)
   const sideEnd = useRef<HTMLDivElement>(null)
-  const pinned = useRef(false)
+  const pinned = useRef(true)
+  const [showLatest, setShowLatest] = useState(false)
+  function jumpToLatest() {
+    const pane = timeline.current
+    pinned.current = true
+    setShowLatest(false)
+    if (pane) pane.scrollTop = pane.scrollHeight
+  }
   const previousCard = useRef<string | undefined>(undefined)
-  const moving = useRef(false)
   const focusedId = personal.viewing ? undefined : personal.activeCard?.blockId
   useEffect(() => setOrchestratorPeek(false), [focusedId])
   useLayoutEffect(() => {
     const pane = timeline.current
     const previous = previousCard.current
     previousCard.current = focusedId
-    if (!pane || previous === focusedId || personal.viewing) return
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    moving.current = true
-    pinned.current = false
-    if (focusedId) {
-      setOpenCard(undefined)
-      const block = pane.querySelector<HTMLElement>('.activeStudyCard')
-      if (block)
-        pane.scrollTo({
-          top:
-            pane.scrollTop +
-            block.getBoundingClientRect().top -
-            pane.getBoundingClientRect().top -
-            16,
-          behavior: reduced ? 'instant' : 'smooth',
-        })
-    } else if (previous) {
+    if (!pane || personal.viewing) return
+    if (focusedId) setOpenCard(undefined)
+    jumpToLatest()
+    if (!focusedId && previous) {
       const row = pane.querySelector<HTMLElement>(`[data-study-id="${CSS.escape(previous)}"]`)
-      if (row && !reduced)
-        row.animate(
-          [
-            {
-              minHeight: `${Math.max(row.offsetHeight, pane.clientHeight - 100)}px`,
-              alignItems: 'flex-start',
-            },
-            { minHeight: `${row.offsetHeight}px`, alignItems: 'flex-start' },
-          ],
-          { duration: 340, easing: 'cubic-bezier(.22,.75,.25,1)' },
-        )
-      pane.scrollTop = pane.scrollHeight
+      if (row?.dataset.status === 'paused') row.scrollIntoView({ block: 'nearest' })
     }
-    const timer = window.setTimeout(
-      () => {
-        moving.current = false
-        pinned.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 44
-      },
-      reduced ? 0 : 600,
-    )
-    return () => {
-      clearTimeout(timer)
-      moving.current = false
-    }
-  }, [focusedId])
+  }, [focusedId, personal.active?.id, !!personal.viewing])
+  // Follow layout changes too (math, streamed text, images and the composer).
+  useLayoutEffect(() => {
+    const pane = timeline.current
+    if (!pane?.firstElementChild) return
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) pane.scrollTop = pane.scrollHeight
+    })
+    observer.observe(pane)
+    observer.observe(pane.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     const header = studyRole.current
     const card = header?.closest<HTMLElement>('.activeStudyCard')
@@ -1281,8 +1267,8 @@ function App() {
     const t = setInterval(() => set((b) => ({ ...b, elapsed: b.elapsed + 1 })), 1000)
     return () => clearInterval(t)
   }, [l])
-  useEffect(() => {
-    if (!moving.current && pinned.current && timeline.current)
+  useLayoutEffect(() => {
+    if (pinned.current && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [current.turns, personal.messages])
   useEffect(() => {
@@ -1568,7 +1554,7 @@ function App() {
               ? 'Ask a side question…'
               : personal.inCard && !personal.viewing
                 ? 'Answer or ask your tutor…'
-                : 'Ask a question or try a first step…'
+                : 'Ask a question, paste a problem, or plan today…'
           }
         />
         <div className="row between">
@@ -1581,12 +1567,13 @@ function App() {
                 {!demo && targets.length > 0 && (
                   <select
                     aria-label="Assess this submission"
-                    style={{ maxWidth: '35vw' }}
+                    className={target ? 'assessment selectedTarget' : 'assessment'}
+                    title={targets.find((t) => t.id === target)?.title ?? 'Assess this submission'}
                     value={target}
                     disabled={busy}
                     onChange={(e) => setTarget(e.target.value)}
                   >
-                    <option value="">No assessment</option>
+                    <option value="">Assess…</option>
                     {targets.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.title}
@@ -1682,7 +1669,7 @@ function App() {
         </div>
         <nav>
           <button
-            className={current.id === -1 ? 'selected' : ''}
+            className={current.id === -1 && (demo || !personal.active) ? 'selected' : ''}
             disabled={busy}
             onClick={() => (demo ? navigate(-1) : personal.back())}
           >
@@ -1691,15 +1678,20 @@ function App() {
           </button>
           {!demo && (
             <>
-              <button disabled={busy} onClick={() => void personal.newSession()}>
-                <Plus />
-                New session
-              </button>
               <button disabled={busy} onClick={() => show('Courses')}>
                 <Library />
                 Courses
               </button>
-              {personal.blocks.map((b) => (
+              {(['Study', 'History'] as const).map((group) => {
+                const entries = personal.blocks.filter(b => (b.status === 'finished') === (group === 'History'))
+                if (!entries.length) return null
+                return <section key={group}>
+                  <h4>{group}
+                    {group === 'Study' && !personal.inCard && (
+                      <button aria-label="New session" title="New session" disabled={busy} onClick={() => void personal.newSession()}><Plus /></button>
+                    )}
+                  </h4>
+                  {entries.map((b) => (
                 <button
                   key={b.id}
                   disabled={busy}
@@ -1713,9 +1705,12 @@ function App() {
                   }
                 >
                   <i className="dot d0" />
-                  <span className="sideBlockTitle"><Prose text={b.title} /></span> · {b.status}
+                  <span className="sideBlockTitle"><Prose text={b.title} /></span>
+                  {b.status !== 'finished' && <small>{b.status}</small>}
                 </button>
-              ))}
+                  ))}
+                </section>
+              })}
             </>
           )}
           {demo &&
@@ -1854,6 +1849,17 @@ function App() {
               onScroll={(e) => {
                 const t = e.currentTarget
                 pinned.current = t.scrollHeight - t.scrollTop - t.clientHeight < 44
+                setShowLatest(!pinned.current)
+              }}
+              onClickCapture={(e) => {
+                if (e.target instanceof Element && e.target.closest('summary, .orchestratorPeekToggle') && !e.target.closest('.studyRole')) {
+                  pinned.current = false
+                  const pane = e.currentTarget
+                  requestAnimationFrame(() => {
+                    pinned.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 44
+                    setShowLatest(!pinned.current)
+                  })
+                }
               }}
             >
               <div className="column">
@@ -1950,7 +1956,7 @@ function App() {
                         {personal.activeCard ? (
                           <BlockHeader
                             headerRef={studyRole}
-                            role={`Study block · ${
+                            role={`${
                               personal.activeCard.kind === 'check'
                                 ? 'Quick Check'
                                 : personal.activeCard.kind === 'lesson'
@@ -1984,7 +1990,7 @@ function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  className="finish"
+                                  className={personal.currentStep?.kind === 'wrap' ? 'finish' : 'finishEarly'}
                                   disabled={busy || !personal.ready}
                                   onClick={() => void finishStudy()}
                                 >
@@ -1993,7 +1999,7 @@ function App() {
                               </>
                             }
                           />
-                        ) : (
+                        ) : (personal.messages.length > 0 || personal.active?.problem) && (
                           <BlockHeader
                             role="Orchestrator"
                             title={personal.active?.title}
@@ -2024,6 +2030,7 @@ function App() {
                         <Turns
                           key={personal.active?.id}
                           messages={personal.messages}
+                          pinnedStep={personal.activeCard && personal.active?.problem ? personal.currentStep : undefined}
                           onOpenAnnotations={openAnnotations}
                           onEdit={!busy && personal.ready ? (text) => {
                             if (!roleLive(activeRole())) { show('Settings'); return false }
@@ -2077,6 +2084,7 @@ function App() {
                                       <article
                                         className="studyCard"
                                         data-study-id={card.blockId}
+                                        data-status={card.status}
                                         key={card.blockId}
                                         aria-label={`${card.kind}: ${card.title}`}
                                       >
@@ -2118,11 +2126,12 @@ function App() {
                                             ? 'Collapse'
                                             : card.status === 'finished'
                                               ? 'Open work'
-                                              : 'Open'}
+                                              : 'View transcript'}
                                         </button>
                                         {card.status === 'paused' && (
                                           <button
                                             disabled={busy}
+                                            className="primary"
                                             onClick={() => void personal.switchTo(card.blockId)}
                                           >
                                             Resume
@@ -2133,10 +2142,9 @@ function App() {
                                         <details
                                           className="studyCard"
                                           aria-label={`Study recap: ${card.title}`}
-                                          open={openCard?.id === card.blockId}
                                         >
                                           <summary>
-                                            Study recap <span>Recorded activity</span>
+                                            Study recap <span>View evidence</span>
                                           </summary>
                                           {openCard?.id === card.blockId ? (
                                             openCard.brief ? (
@@ -2231,42 +2239,6 @@ function App() {
                               {busy ? 'Waiting for debrief…' : `Continue to part ${nextPart.ordinal + 1}`}
                             </button>
                           )}
-                          {personal.inCard && (
-                            <>
-                              {(personal.active?.problem?.trim() ||
-                                personal.messages.length > 0 ||
-                                draft.trim()) && (
-                                <button
-                                  disabled={busy || !personal.ready}
-                                  onClick={() =>
-                                    void send('Give me one small hint.', false, 'hint')
-                                  }
-                                >
-                                  <Lightbulb />
-                                  Hint
-                                </button>
-                              )}
-                              {!demo &&
-                                (personal.active?.problem?.trim() ||
-                                  personal.messages.length > 0 ||
-                                  draft.trim()) && (
-                                  <button
-                                    disabled={busy || !!detour || !personal.active || demo}
-                                    title={
-                                      detour
-                                        ? 'A detour is already running (no nesting)'
-                                        : 'Park the current step for a 5-minute prerequisite detour'
-                                    }
-                                    onClick={() => {
-                                      setDetourTopicInput('')
-                                      setDetourArming(true)
-                                    }}
-                                  >
-                                    Detour
-                                  </button>
-                                )}
-                            </>
-                          )}
                           {retry && (
                             <button
                               disabled={
@@ -2332,15 +2304,17 @@ function App() {
               </div>
             </main>
             <footer>
+              {showLatest && <button className="jumpLatest" onClick={jumpToLatest}>↓ Jump to latest</button>}
               <div className="column">
+                {(demo || personal.active?.problem || personal.messages.length > 0 || draft.trim() || error || personal.saveStatus === 'conflict') && (
                 <div className="row between bar">
                   <span>
                     {!demo &&
                       !personal.viewing &&
                       (personal.inCard ? (
-                        <strong className="studyComposerRole">● Tutor · Study block</strong>
+                        <strong className="studyComposerRole">● Tutor</strong>
                       ) : (
-                        <strong className="orchestratorComposerRole">Orchestrator · </strong>
+                        <strong className="orchestratorComposerRole">Orchestrator</strong>
                       ))}
                     {demo
                       ? l === general
@@ -2349,11 +2323,22 @@ function App() {
                       : personal.active?.problem?.trim() ||
                           personal.messages.length > 0 ||
                           draft.trim()
-                        ? `Session elapsed ${format(personal.elapsedSec)}${personal.active?.assistanceUsed ? ' · assistance used' : ''}`
+                        ? <>{!personal.inCard && <span className="elapsed"> · Session elapsed {format(personal.elapsedSec)}</span>}{!!personal.active?.assistanceUsed && ' · assistance used'}</>
                         : personal.active?.assistanceUsed
                           ? 'Assistance used'
                           : 'Today'}
                   </span>
+                  {!demo && personal.inCard && !personal.viewing && (
+                    <>
+                      <button disabled={busy || !personal.ready} title="Ask for one small hint without sending your draft" onClick={() => void send('Give me one small hint.', false, 'hint')}>
+                        <Lightbulb /> Hint
+                      </button>
+                      <button disabled={busy || !!detour || !personal.active} title="Park this step for a five-minute prerequisite detour" onClick={() => {
+                        setDetourTopicInput('')
+                        setDetourArming(true)
+                      }}>Detour</button>
+                    </>
+                  )}
                   {demo ? (
                     <button
                       onClick={() => {
@@ -2390,15 +2375,15 @@ function App() {
                       )}
                     </>
                   )}
-                </div>
                 {!demo && !personal.viewing && latestUsage && (
                   <div className="composerUsage" aria-label="Current chat usage">
-                    <span title="Tracked cost for completed replies in the active block">Block total {usageTotal.usd === null ? 'unavailable' : `${usageTotal.estimated ? '≈' : ''}${formatCost(usageTotal.usd)}${usageTotal.partial ? '+' : ''}`}</span>
-                    <button type="button" onClick={() => show('Context window')} title="Show the last model call's context">
-                      Context {latestUsage.context.toLocaleString()} / {latestUsage.limit.toLocaleString()}
+                    <button type="button" onClick={() => show('Context window')} aria-label="View usage and context">
+                      {Math.ceil(latestUsage.context / latestUsage.limit * 100)}%
                     </button>
+                    <span className="usageDetail">Block total {usageTotal.usd === null ? 'unavailable' : `${usageTotal.estimated ? '≈' : ''}${formatCost(usageTotal.usd)}${usageTotal.partial ? '+' : ''}`} · Context {latestUsage.context.toLocaleString()} / {latestUsage.limit.toLocaleString()}</span>
                   </div>
                 )}
+                </div>)}
                 {error && <p role="alert">{error}</p>}
                 {!demo && !personal.loaded && (
                   <button onClick={() => location.reload()}>Try again</button>
@@ -2633,10 +2618,9 @@ function App() {
               <Minus />
             </button>
           </div>
-          <small>Temporary · {l.title}</small>
+          <small>Temporary · Context frozen at opening</small>
           <small style={{ display: 'block', color: 'var(--muted)' }}>
-            Context is frozen from when you opened this. Answers here count as assistance on this
-            attempt.
+            Answers here count as assistance on this attempt.
           </small>
           <div className="scratchbody">
             <Turns messages={side} />
@@ -2931,7 +2915,7 @@ function App() {
                 <>
                   <p role="status">
                     {!relayStatus?.enabled
-                      ? 'Relay receiver is not configured on this server. Start Manta with MANTA_RELAY=1 plus MANTA_RELAY_URL and MANTA_RELAY_TOKEN, then restart.'
+                      ? 'Relay receiver is not configured on this server.'
                       : relayStatus.phase === 'polling'
                         ? 'Connected — listening for notebook pages.'
                         : relayStatus.phase === 'checking'
@@ -2942,6 +2926,7 @@ function App() {
                               ? 'Connection error.'
                               : 'Disconnected.'}
                   </p>
+                  {!relayStatus?.enabled && <details><summary>Set up notebook relay</summary><p>Set MANTA_RELAY=1, MANTA_RELAY_URL, MANTA_RELAY_TOKEN and MANTA_RELAY_ROOM on the server, then restart Manta.</p></details>}
                   {relayStatus?.enabled && (
                     <p className="mono">
                       Room {relayStatus.room} · receiver {relayStatus.receiverId}
@@ -3105,7 +3090,11 @@ function App() {
                         }}
                       >
                         <RotateCcw />
-                        {p.question}
+                        <span>
+                          <small>{personal.blocks.find(b => b.id === p.blockId)?.title ?? 'Parked question'}</small>
+                          <Prose text={p.question} />
+                        </span>
+                        <strong>Resume</strong>
                       </button>
                     ))}
                   </>

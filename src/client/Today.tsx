@@ -149,14 +149,13 @@ export function Today({
           ))}
         </ul>
       )}
-      <section className="studyQueue" aria-label="Study queue">
+      {studyQueue.length > 0 && <section className="studyQueue" aria-label="Study queue">
         <h2>Study queue</h2>
         {(() => {
           const pending = studyQueue.filter((item) => item.status !== 'finished')
           const completed = studyQueue.filter((item) => item.status === 'finished')
           return (
             <>
-              {pending.length === 0 && <small>No study blocks to do.</small>}
               {pending.length > 0 && (
                 <ul>
                   {pending.map((item, index) => {
@@ -171,7 +170,7 @@ export function Today({
                         <span aria-hidden="true">{item.status === 'active' ? '●' : '○'}</span>
                         <div className="taskBody">
                           <small>
-                            {status} · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}
+                            {status}{item.elapsedMs > 0 && ` · ${formatRecordedTime(item.elapsedMs, true)}`}
                           </small>
                           <div className={`queueTitle${item.status === 'active' ? ' queueActiveTitle' : ''}`}>
                             <Prose text={item.title} />
@@ -202,7 +201,7 @@ export function Today({
                       <li key={item.blockId} className="queueItem queueFinished">
                         <span aria-hidden="true">✓</span>
                         <div className="taskBody">
-                          <small>Finished · {formatRecordedTime(item.elapsedMs, item.elapsedMs > 0)}</small>
+                          <small>Finished{item.elapsedMs > 0 && ` · ${formatRecordedTime(item.elapsedMs, true)}`}</small>
                           <div className="queueTitle"><Prose text={item.title} /></div>
                         </div>
                         <button
@@ -221,7 +220,7 @@ export function Today({
             </>
           )
         })()}
-      </section>
+      </section>}
     </section>
   )
 }

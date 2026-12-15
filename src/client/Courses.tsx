@@ -150,6 +150,7 @@ export function CoursesPanel({
   const [courses, setCourses] = useState<Course[]>([])
   const [selected, setSelected] = useState('')
   const [files, setFiles] = useState<FileMeta[]>([])
+  const [coverage, setCoverage] = useState(false)
   const [title, setTitle] = useState('')
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -184,6 +185,7 @@ export function CoursesPanel({
       })) as Course
       setTitle('')
       await loadCourses(course.id)
+      setCoverage(false)
     } catch {
       fail('Could not add that course.')
     }
@@ -233,12 +235,29 @@ export function CoursesPanel({
           aria-current={c.id === selected ? 'page' : undefined}
           onClick={() => setSelected(c.id)}
         >
-          <span>{c.fileCount} files</span>
+          <span>{c.fileCount} {c.fileCount === 1 ? 'file' : 'files'}</span>
           {c.title}
         </button>
       ))}
       {selected && (
         <>
+          <div className="settingsTabs" role="group" aria-label="Course view">
+            <button aria-pressed={!coverage} onClick={() => setCoverage(false)}>Materials</button>
+            <button aria-pressed={coverage} onClick={() => setCoverage(true)}>Coverage</button>
+          </div>
+          {coverage ? <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} /> : <>
+          <form className="row" onSubmit={(e) => {
+            e.preventDefault()
+            void search()
+          }}>
+            <input aria-label="Search course files" placeholder="Search this course…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <button disabled={!query.trim()}>Search</button>
+          </form>
+          {hits.map((h, i) => (
+            <button key={i} className="parked" onClick={() => openViewer(h.fileId, h.page)}>
+              {h.name} p.{h.page} — {h.snippet.replaceAll(/<\/?mark>/g, '')}
+            </button>
+          ))}
           <div className="row">
             <label className="file">
               Add material
@@ -296,27 +315,7 @@ export function CoursesPanel({
               </button>
             </div>
           ))}
-          <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} />
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void search()
-            }}
-          >
-            <input
-              aria-label="Search course files"
-              placeholder="Search this course…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <button disabled={!query.trim()}>Search</button>
-          </form>
-          {hits.map((h, i) => (
-            <button key={i} className="parked" onClick={() => openViewer(h.fileId, h.page)}>
-              {h.name} p.{h.page} — {h.snippet.replaceAll(/<\/?mark>/g, '')}
-            </button>
-          ))}
+          </>}
         </>
       )}
     </>
@@ -497,12 +496,14 @@ export function DocumentViewer({
     }
   }, [fileId])
   if (!meta) return <p>Loading…</p>
-  if (meta.kind === 'pdf') return <PdfPages fileId={fileId} initialPage={initialPage} fail={fail} />
+  const heading = <h3>{meta.name}</h3>
+  if (meta.kind === 'pdf') return <>{heading}<PdfPages fileId={fileId} initialPage={initialPage} fail={fail} /></>
   if (meta.kind === 'image')
-    return imgUrl ? <PageImage url={imgUrl} alt={meta.name} /> : <p>Loading…</p>
+    return imgUrl ? <>{heading}<PageImage url={imgUrl} alt={meta.name} /></> : <p>Loading…</p>
   const numbers = meta.pageNumbers ?? []
   return (
     <>
+      {heading}
       <div className="row between">
         <button
           disabled={page <= (numbers[0] ?? 1)}
@@ -526,7 +527,7 @@ export function DocumentViewer({
           Next
         </button>
       </div>
-      <pre style={{ whiteSpace: 'pre-wrap' }}>{text || '(no extractable text)'}</pre>
+      <div className="prose" style={{ whiteSpace: 'pre-wrap' }}>{text || '(no extractable text)'}</div>
     </>
   )
 }

@@ -183,6 +183,10 @@ test('desktop surfaces', async ({ page, browser }) => {
   await expect(page.getByRole('button', { name: /Linear Algebra/ })).toBeVisible()
   await expect(page.getByText('Coverage')).toBeVisible()
   await shot(page, 'desktop/11-courses')
+  await page.getByRole('button', { name: 'Coverage', exact: true }).click()
+  await expect(page.locator('.drawer')).toContainText('3 total targets')
+  await shot(page, 'desktop/11-coverage')
+  await page.getByRole('button', { name: 'Materials' }).click()
 
   await page.getByRole('button', { name: /linear-algebra-notes\.txt/ }).click()
   await expect(page.locator('.drawer')).toContainText('eigenvalue')
@@ -216,6 +220,9 @@ test('mobile surfaces', async ({ page }) => {
   await expect(page.getByLabel('Message tutor')).toBeEnabled()
   // The desktop run leaves the lesson open; capture it, then resume the main stream.
   await shot(page, 'mobile/01-study-block')
+  const header = await page.locator('.studyRole').boundingBox()
+  const footer = await page.locator('footer').boundingBox()
+  expect(footer!.y - header!.y - header!.height).toBeGreaterThan(844 / 2)
 
   const nav = page.locator('aside')
   await page.getByTitle('Toggle sidebar').click()
@@ -225,6 +232,7 @@ test('mobile surfaces', async ({ page }) => {
   await expect(nav).not.toHaveClass(/mobile/)
   await expect(page.getByLabel('Message tutor')).toBeEnabled()
   await shot(page, 'mobile/02-chat')
+  await expect(page.getByRole('button', { name: 'Ask about these values' })).toBeInViewport({ ratio: 1 })
 
   await page.getByLabel("Today's tasks").click()
   await expect(page.locator('#today-plan')).toBeVisible()
@@ -270,11 +278,13 @@ test('study loop with independent drafts and an unfinished problem', async ({ pa
     await expect(composer).toHaveValue(draft)
     await page.setViewportSize({ width: 390, height: 780 })
     await shot(page, 'loop/05-resumed-phone')
+    await expect(page.getByText('Correct. Now apply that factorization to the limit.')).toBeInViewport()
     await page.setViewportSize({ width: 1280, height: 720 })
     await action('Finish').click()
     await expect(action('Start problem')).toBeEnabled()
     await expect(composer).toHaveValue('What should I review tomorrow?')
     await shot(page, 'loop/06-debrief')
+    await expect(action('Start problem')).toBeInViewport({ ratio: 1 })
     await action('Start problem').click()
     await expect(pin).toContainText('Evaluate')
     await shot(page, 'loop/07-cold-problem')

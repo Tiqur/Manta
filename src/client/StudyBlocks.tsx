@@ -42,15 +42,15 @@ export function BlockHeader({
         {actions && <div className="studyHeaderActions">{actions}</div>}
       </div>
       {meta && <span className="blockHeaderMeta">{meta}</span>}
-      {title && (
+      {title && title !== promptTitle && (
         <div className="stickyStudyTask" title={title}>
           <Prose text={title} />
         </div>
       )}
-      {prompt && <div className="pinnedStudyPrompt" tabIndex={0} role="region" aria-label="Current problem" title={promptTitle}>{prompt}</div>}
+      {prompt && <div className={title === promptTitle ? 'pinnedStudyPrompt stickyStudyTask' : 'pinnedStudyPrompt'} tabIndex={0} role="region" aria-label="Current problem" title={promptTitle}>{prompt}</div>}
       {brief && (
         <details className="studyBriefDropdown">
-          <summary>Brief · objective &amp; stopping check</summary>
+          <summary>Brief</summary>
           <Prose text={brief} />
         </details>
       )}
