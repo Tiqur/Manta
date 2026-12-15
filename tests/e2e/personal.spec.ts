@@ -62,7 +62,7 @@ async function setup(holdVisual?: Promise<void>) {
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
       if (last === 'Algebra exam on May 20 covers ideals.') {
-        await toolKit!.saveMemory!.execute('remember', { quote: last })
+        await toolKit!.saveMemory!.execute('remember', { text: last })
         emit('Exam noted.')
         return
       }

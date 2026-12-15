@@ -117,7 +117,7 @@ function MemoryPanel() {
       <div className="memoryItem" key={index}>
         <div>{note.text}</div>
         <div className="row between">
-          <small>{note.manual ? 'You' : 'From chat'} · {note.day}</small>
+          <small>{note.manual ? 'You' : 'Summary from chat'} · Saved {note.day}</small>
           <div className="row">
             <button disabled={busy || editing !== undefined} onClick={() => { setDraft(note.text); setEditing(index) }}>Edit</button>
             <button disabled={busy || editing !== undefined} onClick={() => void update({ index, text: null })}>Remove</button>
