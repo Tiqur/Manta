@@ -61,6 +61,15 @@ async function setup(holdVisual?: Promise<void>) {
       }
       prompts.push(chat.messages.map((m) => m.text))
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'Algebra exam on May 20 covers ideals.') {
+        await toolKit!.saveMemory!.execute('remember', { quote: last })
+        emit('Exam noted.')
+        return
+      }
+      if (last === 'What date is my exam?') {
+        emit(toolKit?.dossier?.includes('Exam moved to May 23') ? 'May 23.' : 'Unknown.')
+        return
+      }
       if (last.startsWith('inspect this response')) {
         diagnostics?.context({ system: 'Fixture instructions', messages: chat.messages, tools: [], images: 0, limit: 32000 })
         diagnostics?.usage({ type: 'usage', input: 300, output: 80, context: 300, limit: 32000, seconds: 2, usd: 0.002, billed: false })
@@ -1327,6 +1336,48 @@ test('narrow screens show Today as a popup without shifting the chat', async ({ 
     app.server.closeAllConnections()
     await app.close()
   }
+})
+
+test('study memory: automatic receipt, edit, new prompt, manual note and removal', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('Algebra exam on May 20 covers ideals.')
+    await composer.press('Enter')
+    await page.getByText('Saved to study memory').click()
+    const open = async () => {
+      await page.getByRole('button', { name: 'Memory', exact: true }).click()
+      await expect(page).toHaveURL(/#memory$/)
+    }
+    await open()
+    const panel = page.getByRole('dialog', { name: 'Study memory' })
+    await expect(panel.getByText('Saved exchanges')).toBeVisible()
+    await expect(panel.getByText('Algebra exam on May 20 covers ideals.')).toBeVisible()
+    await panel.getByRole('button', { name: 'Edit' }).click()
+    await panel.getByLabel('Study note').fill('Exam moved to May 23')
+    await panel.getByText('Save note').click()
+    await expect(panel.getByText('Exam moved to May 23')).toBeVisible()
+    await page.reload()
+    await expect(panel.getByText('Exam moved to May 23')).toBeVisible()
+    await panel.getByText('Back to chat').click()
+    await composer.fill('What date is my exam?')
+    await composer.press('Enter')
+    await expect(page.getByText('May 23.', { exact: true })).toBeVisible()
+    await open()
+    await panel.getByText('Add note').click()
+    await panel.getByLabel('Study note').fill('Next week: quotient rings')
+    await panel.getByText('Save note').click()
+    await expect(panel.getByText('Next week: quotient rings')).toBeVisible()
+    await panel.getByText('Remove').first().click()
+    await expect(panel.getByText('Exam moved to May 23')).toHaveCount(0)
+    await panel.getByRole('checkbox').click()
+    await expect(panel.getByRole('checkbox')).not.toBeChecked()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await panel.getByText('Back to chat').click()
+    for (const label of ['Memory', 'Context window', "Today's tasks"])
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 })
+  } finally { await app.close() }
 })
 
 test('settings tabs switch sections and themes apply across reloads', async ({ page }) => {

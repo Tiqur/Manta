@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { outcomes, targetKinds } from '../shared/evidence.ts'
 import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.ts'
 import { makeHistory } from './history.ts'
+import { validMemory } from '../shared/memory.ts'
 
 export const HISTORY_BACKFILL_SQL = `
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
@@ -158,6 +159,10 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
                     .get(key, Number(row.ordinal))
                 : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
+        if (table === 'settings' && key === 'studyMemory') {
+          if (!validMemory(JSON.parse(String(row.value))) || db.prepare("SELECT 1 FROM turns WHERE status='pending'").get())
+            invalid('Invalid study memory or turn in progress')
+        }
         if (existing) {
           if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
           continue

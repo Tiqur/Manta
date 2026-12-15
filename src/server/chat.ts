@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
 import { makeHistoryTools } from './history.ts'
+import { planningMemory } from './memory.ts'
 import { learnerNote } from './today.ts'
 import {
   buildSemesterDossier,
@@ -155,12 +156,12 @@ export function registerChat(
     const contextWindow = (model as { contextWindow?: number }).contextWindow
     const now = store.clock()
     const gradedAttempt = !!store.db
-      .prepare('SELECT 1 FROM attempt_work WHERE turnId=? AND revision=0')
+      .prepare('SELECT 1 FROM attempt_work WHERE turnId=?')
       .get(s.turnId)
-    const dossier =
-      isOrchestratorBlock(store.db, s.blockId) && !gradedAttempt
-        ? buildSemesterDossier(store.db, now, { contextWindow })
-        : undefined
+    const memory = isOrchestratorBlock(store.db, s.blockId) && !gradedAttempt
+      ? planningMemory(store.db, now, s.intent === 'message' && !s.followupCard && !s.openLesson ? s.text : undefined)
+      : undefined
+    const dossier = memory ? buildSemesterDossier(store.db, now, { contextWindow }) + memory.prompt : undefined
     const chat = buildContextChat(
       model as { contextWindow?: number; maxTokens?: number },
       { ...start, dossier },
@@ -175,6 +176,7 @@ export function registerChat(
       armed?.fileIds.length ? armed.fileIds : undefined,
       images.length ? true : undefined,
       dossier,
+      memory,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -203,6 +205,7 @@ export function registerChat(
     notebookPageIds?: string[],
     notebookImages?: boolean,
     dossier?: string,
+    memory?: ReturnType<typeof planningMemory>,
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -264,6 +267,7 @@ export function registerChat(
         id && lib
           ? {
               dossier,
+              saveMemory: memory?.tool,
               adaptiveLesson: !!accepted && !!store.db.prepare(
                 "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",
               ).get(accepted.blockId),
@@ -324,11 +328,12 @@ export function registerChat(
         } : undefined,
       )
       if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
+      if (memory?.saved) artifacts.push({ type: 'memory', text: memory.saved })
       if (thinking.trim() && artifacts.length < 8)
         artifacts.push({ type: 'thinking', text: thinking })
       if (usage) artifacts.push(usage)
       const turn = id
-        ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit)
+        ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit ?? memory?.commit)
         : undefined
       send({ done: true, turn })
     } catch {

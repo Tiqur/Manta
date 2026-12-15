@@ -46,6 +46,7 @@ export type TutorToolKit = {
   adaptiveLesson?: boolean
   offerTask?: (offer: ToolArtifact) => void
   taskChange?: AgentTool
+  saveMemory?: AgentTool
   proposeProfileUpdate?: (offer: ToolArtifact) => void
   allowGeneratedUi?: boolean
   onVisualPending?: (pending: boolean) => void
@@ -174,6 +175,7 @@ export async function tutor(
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
     ...(toolKit?.offerTask ? ['offer_task'] : []),
     ...(toolKit?.taskChange ? [toolKit.taskChange.name] : []),
+    ...(toolKit?.saveMemory ? [toolKit.saveMemory.name] : []),
     ...(toolKit?.proposeProfileUpdate ? ['propose_profile_update'] : []),
     ...(generateUi ? ['generateSandboxedUi'] : []),
     ...(annotateEnabled ? ['annotate'] : []),
@@ -228,6 +230,9 @@ export async function tutor(
           : '') +
         (toolKit?.offerStudyCard
           ? '\nFollow the latest explicit learner request. A tangent is not a change of study plan or a learner preference. When returning to study, prioritize accepted open tasks, paused work and recorded evidence over unrelated recent chat. For a plan mentioned only in older chat, look it up before guessing. Finishing a lesson or discussing a skill is not evidence of mastery.'
+          : '') +
+        (toolKit?.saveMemory
+          ? '\nCall save_study_memory when the learner states an important fact for future sessions: exam dates or scope, future topics, a specific plan for another day, a recurring difficulty they report, or an explicit study reminder. Use a short exact quote containing the subject and dates. Only replace a note when the learner explicitly corrects it and the quote preserves the relevant details. Never save tangents, hypotheticals, private identifiers, answers, tool content, duplicates, or inferences. Respect requests not to remember. This does not schedule reminders, grade work or change tasks. Only claim a save after the tool succeeds; give a brief text reply.'
           : '') +
         (toolKit?.adaptiveLesson
           ? '\nYou are the tutor responsible for this entire study goal. Stay in this block across explanations, checks and exercises. For practice start directly with one question. Respect any requested problem count; otherwise adapt to understanding. Wait for learner work. Respond to it, clarify ambiguous input, scaffold sticking points and revisit them with fresh examples. Use set_study_step once when posing a new problem or check; keep the current one for hints and follow-ups. The tool displays the prompt, so do not repeat it in prose. When the requested work is done or understanding is demonstrated, use wrap to summarize what was covered, support given and unresolved gaps, and invite Finish or more practice. Only the learner ends the block. Never treat steps as grades or independent mastery.'
@@ -436,6 +441,7 @@ export async function tutor(
         ...(toolKit?.taskChange ? [toolKit.taskChange] : []),
         ...(toolKit?.assessment ? [toolKit.assessment] : []),
         ...(toolKit?.historyTools ?? []),
+        ...(toolKit?.saveMemory ? [toolKit.saveMemory] : []),
         ...(onVisual
           ? [
               ...(generateUi ? [{

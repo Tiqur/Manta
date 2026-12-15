@@ -171,6 +171,7 @@ export type ProfileOffer = {
   note: string
 }
 export type ToolArtifact =
+  | { type: 'memory'; text: string }
   | { type: 'study-step'; kind: 'check' | 'problem' | 'wrap'; text: string }
   | { type: 'search'; query: string; hits: SearchHit[] }
   | {
@@ -194,6 +195,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
   const id = (x: unknown) => str(x, 128)
   const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
+  if (v.type === 'memory') return str(v.text, 300)
   if (v.type === 'study-step')
     return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&
       typeof v.text === 'string' && !!v.text.trim() && v.text.length <= 4000

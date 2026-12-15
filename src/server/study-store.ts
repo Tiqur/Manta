@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
+import { registerMemory } from './memory.ts'
 import { cardLinks } from './card-links.ts'
 import { buildAssignments, buildStudyBrief } from './assignments.ts'
 import {
@@ -229,6 +230,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     .includes('fts5')
   registerEvidence(app, db, clock, atomic)
   registerToday(app, db, clock)
+  registerMemory(app, db, clock)
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',
   )

@@ -75,6 +75,79 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test('Orchestrator saves source quotes once, corrections survive new sessions, edits are protected', async () => {
+  const exam = 'My algebra exam is on May 20.'
+  const change = 'My algebra exam moved to May 23.'
+  const calls: { prompt: string; writable: boolean; errors: boolean[] }[] = []
+  const a = setup(async (_, chat, _signal, emit, _summary, _visual, kit) => {
+    const text = chat.messages.at(-1)!.text
+    const errors: boolean[] = []
+    calls.push({ prompt: kit?.dossier ?? '', writable: !!kit?.saveMemory, errors })
+    if (kit?.saveMemory) {
+      for (const args of [{ quote: 'invented date' }, { quote: text, ...(text === exam ? {} : { replace: 0 }) }]) {
+        const result = await kit.saveMemory.execute('save', args)
+        errors.push(!!(result as { isError?: boolean }).isError)
+      }
+    }
+    emit('ok')
+  })
+  const memory = async () => (await a.app.inject('/api/study-memory')).json()
+  async function send(id: string, text: string, data: object = {}) {
+    expect((await a.post('blocks', { ...initial, id, draft: text, ...data })).statusCode).toBe(200)
+    const body = { ...request, blockId: id, turnId: 't-' + id, text }
+    await a.post('chat', body)
+    return (await a.post('chat', body)).json()
+  }
+  try {
+    const result = await send('first', exam)
+    expect(result.artifacts).toContainEqual({ type: 'memory', text: exam })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].errors).toEqual([true, false])
+    const original = await memory()
+    await send('second', change)
+    expect(calls[1].prompt).toContain(exam)
+    expect((await memory()).entries).toMatchObject([{ text: change, manual: false }])
+    expect((await a.post('study-memory', { revision: original.revision, index: 0, text: null })).statusCode).toBe(409)
+    const manual = (await a.post('study-memory', { revision: (await memory()).revision, index: 0, text: 'Manual scope' })).json()
+    await send('third', 'Overwrite the manual note')
+    expect(calls[2].errors).toEqual([true, true])
+    expect(await memory()).toEqual(manual)
+    await a.post('study-memory', { revision: manual.revision, automatic: false })
+    await send('fourth', 'Continue')
+    expect(calls[3].prompt).toContain('Manual scope')
+    expect(calls[3].writable).toBe(false)
+    await send('lesson', 'lesson text', { cardKind: 'lesson', parent: 'fourth', parentRevision: 1 })
+    expect(calls[4]).toMatchObject({ prompt: '', writable: false })
+    const archive = (await a.app.inject('/api/export')).json()
+    const restored = setup(async () => {})
+    try {
+      expect((await restored.post('import', archive)).statusCode).toBe(200)
+      expect((await restored.app.inject('/api/study-memory')).json()).toEqual(await memory())
+    } finally { await restored.app.close() }
+  } finally { await a.app.close() }
+})
+
+test.each(['stop', 'interrupt'])('study memory: %s and concurrent writes cannot commit a staged note', async mode => {
+  const statuses: number[] = []
+  const a = setup(async (_, _chat, _signal, emit, _summary, _visual, kit) => {
+    await kit!.saveMemory!.execute('save', { quote: 'exam tomorrow' })
+    statuses.push((await a.post('study-memory', { revision: '', text: 'manual' })).statusCode)
+    const archive = (await a.app.inject('/api/export')).json()
+    archive.evidence.settings.push({ key: 'studyMemory', value: JSON.stringify({ revision: 'manual', automatic: false, entries: [] }) })
+    statuses.push((await a.post('import', archive)).statusCode)
+    if (mode === 'interrupt') throw Error('provider down')
+    a.store.finish('one', 'stopped')
+    emit('ok')
+  })
+  try {
+    await a.post('blocks', { ...initial, draft: 'exam tomorrow' })
+    await a.post('chat', { ...request, text: 'exam tomorrow' })
+    expect(statuses[0]).toBe(409)
+    expect(statuses[1]).toBeGreaterThanOrEqual(400)
+    expect((await a.app.inject('/api/study-memory')).json()).toEqual({ revision: '', automatic: true, entries: [] })
+  } finally { await a.app.close() }
+})
+
 test.each([true, false])('linked problem credits only the exact Today target: %s', async (match) => {
   let targetId = ''
   const a = setup(async (_, _chat, _signal, emit, _summary, _visual, kit) => {

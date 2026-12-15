@@ -1,5 +1,7 @@
 # What to work on
 
+**Study memory decision (owner request, independent of queue):** Use a single bounded editable list in SQLite `settings`, carried by study export. Show it under Settings → Memory with an auto-save switch. Include it as data only on ordinary personal `/api/chat` Orchestrator turns (including read-only debrief); never on graded work, study cards, Scratch, demo or relay. A visible `save_study_memory` tool may copy an exact quote from the current learner's ordinary typed message, dated at source, or replace an earlier automatic entry on a correction. No attachment, tool result or assistant text as source. Never overwrite manual edits. Commit once inside the turn completion transaction; reject conflicting manual edits by revision and during pending turns. Removing a note only removes it from active memory; the original transcript stays. No credit or task changes. See `src/server/{chat,study-store,runtime}.ts`, `src/client/Settings.tsx`, `docs/memory.md`.
+
 **Active queue override:** M11e.4 is implemented offline; next is its independent 52+ review, then the queued work below. Remaining earlier M11 work stays skipped; completed implementation stays shipped.
 
 - ~~M11e.2 final independent review and live dossier benchmarks~~ (skipped for now)

@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ArrowRight,
   Bookmark,
+  Brain,
   BookOpen,
   Check,
   ChevronDown,
@@ -33,6 +34,7 @@ import '@fontsource-variable/jetbrains-mono'
 import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
+import { MemoryPage } from './Memory.tsx'
 import { Today } from './Today.tsx'
 import { Geometry, Visual, VisualSkeleton } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
@@ -272,6 +274,13 @@ function ArtifactView({
   onTaskChanged?: () => void
 }) {
   if (!artifact || artifact.type === 'usage') return null
+  if (artifact.type === 'memory') return (
+    <details className="reason">
+      <summary>Saved to study memory</summary>
+      <p>{artifact.text}</p>
+      <a href="#memory">Open Memory</a>
+    </details>
+  )
   if (artifact.type === 'study-step')
     return <section className="stepRecord" aria-label="Tutor step">
       <small>{artifact.kind === 'wrap' ? 'Ready to finish' : artifact.kind === 'check' ? 'Check' : 'Practice'}</small>
@@ -955,6 +964,12 @@ function App() {
   )
   const nextPart = finishedSet?.parts.find((part) => part.status === 'paused')
   const { usageTotal, latestUsage } = personal
+  const [memoryOpen, setMemoryOpen] = useState(location.hash === '#memory')
+  useEffect(() => {
+    const changed = () => setMemoryOpen(location.hash === '#memory')
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  }, [])
   const [targets, setTargets] = useState<{ id: string; title: string }[]>([])
   const [target, setTarget] = useState('')
   const [planRevision, refreshPlan] = useState(0)
@@ -1277,7 +1292,7 @@ function App() {
   }, [photo])
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (settings.current?.open) return
+      if (settings.current?.open || location.hash === '#memory') return
       if (e.key === 'Escape') {
         show(null)
         setMobile(false)
@@ -1792,7 +1807,10 @@ function App() {
             </span>
           )}
           {!demo && (
-            <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="workspaceActions">
+              <button type="button" className="contextToggle" aria-label="Memory" title="Memory" onClick={() => { location.hash = 'memory' }}>
+                <Brain /> <span>Memory</span>
+              </button>
               <button type="button" className="contextToggle" aria-label="Context window" title="Context window" onClick={() => show('Context window')}>
                 <BookOpen /> <span>Context</span>
               </button>
@@ -2813,6 +2831,10 @@ function App() {
           />
         </div>
       )}
+      {!demo && memoryOpen && <MemoryPage onBack={() => {
+        window.history.replaceState(null, '', location.pathname + location.search)
+        setMemoryOpen(false)
+      }} />}
       {panel === 'Settings' ? (
         <dialog
           ref={settings}
