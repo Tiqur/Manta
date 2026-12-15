@@ -29,6 +29,7 @@ Completed personal tutor replies show output speed and reported or estimated cos
 ./scripts/study run build     # strict TypeScript + Vite
 ./scripts/study test          # Vitest
 ./scripts/study run test:e2e  # Playwright, isolated server on 4398; build first
+./scripts/study run test:visual  # opt-in: only when asked; writes screenshots/ (git-ignored)
 ```
 
 For Playwright set `MANTA_BROWSER` to a Chromium-family executable, or use Brave in `~/.nix-profile/bin` or Playwright's installed Chromium. See [testing](docs/testing.md), [the roadmap](docs/milestones/README.md) and [agent handoff](AGENTS.md).

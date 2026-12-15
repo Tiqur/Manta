@@ -12,6 +12,7 @@ supernote-gpt-config.json
 coverage/
 playwright-report/
 test-results/
+screenshots/
 *.tsbuildinfo
 .direnv/
 result

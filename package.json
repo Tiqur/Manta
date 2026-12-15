@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env src/server/index.ts",
     "dev": "npm run build && npm start",
     "test": "vitest run --root . tests/unit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:visual": "npm run build && playwright test --config playwright.visual.config.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",

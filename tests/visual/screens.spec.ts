@@ -1,0 +1,235 @@
+import { expect, test, type Browser, type Page } from '@playwright/test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fixture } from './fixture.ts'
+import { resetShots, shot, writeGallery } from './support.ts'
+
+/**
+ * Opt-in visual review. Not part of `test:e2e`: run it only when the owner asks
+ * for the visual test. Writes screenshots/ (git-ignored) plus screenshots/index.html.
+ */
+test.describe.configure({ mode: 'serial' })
+
+let app: Awaited<ReturnType<typeof fixture>>
+
+test.beforeAll(async () => {
+  resetShots()
+  app = await fixture()
+})
+
+test.afterAll(async () => {
+  writeGallery()
+  app.app.server.closeAllConnections()
+  await app.app.close()
+  rmSync(app.dir, { recursive: true, force: true })
+})
+
+/** Sends through the real composer, waiting until the turn loop is idle again. */
+async function send(page: Page, text: string) {
+  const composer = page.getByLabel('Message tutor')
+  await composer.fill(text)
+  await expect(page.getByLabel('Send')).toBeEnabled()
+  await composer.press('Enter')
+}
+
+/** Closes a side drawer and waits for the shade to go, so the next click cannot land on it. */
+async function closeDrawer(page: Page) {
+  await page.locator('.drawer').getByLabel('Close').click()
+  await expect(page.locator('.drawer')).toHaveCount(0)
+}
+
+async function notebookPage(browser: Browser) {
+  const page = await browser.newPage({ viewport: { width: 520, height: 660 } })
+  await page.setContent(`<!doctype html><style>
+    @page { margin: 0 }
+    body { margin: 0 }
+    .page { width: 520px; height: 660px; box-sizing: border-box; padding: 36px 40px;
+      background: repeating-linear-gradient(#fbfaf4 0 31px, #d9d6c8 31px 32px);
+      color: #1f2f56; font: italic 22px/32px Georgia, 'Times New Roman', serif }
+    h1 { margin: 0 0 8px; font: 600 20px/32px Georgia, serif; letter-spacing: .02em }
+    p { margin: 0 }
+    .mark { color: #8c2f2f }
+  </style>
+  <div class="page">
+    <h1>Algebra II · p.3</h1>
+    <p>Every eigenvector v of A satisfies Av = λv.</p>
+    <p>The eigenspace E_λ = ker(A − λI).</p>
+    <p>A is diagonalizable ⇔ each E_λ has dim equal to</p>
+    <p>the algebraic multiplicity of λ.</p>
+    <p class="mark">Check: does the converse need the field to be closed?</p>
+  </div>`)
+  const png = await page.screenshot({ type: 'png' })
+  await page.close()
+  return png
+}
+
+test('desktop surfaces', async ({ page, browser }) => {
+  const { url, store, dir } = app
+  await page.goto(url)
+  const composer = page.getByLabel('Message tutor')
+  await expect(composer).toBeEnabled()
+
+  await shot(page, 'desktop/01-empty-chat')
+
+  await send(page, 'Where should I start with limits?')
+  await expect(page.getByText(/factor the numerator/)).toBeVisible()
+
+  await page.getByTitle('Scratch chat (Ctrl+J)').click()
+  await page.getByLabel('Scratch message').fill('Is compactness used in the finite-subcover step only?')
+  await page.getByLabel('Scratch message').press('Enter')
+  await expect(page.locator('.scratch')).toContainText('finite-subcover step')
+  await shot(page, 'desktop/02-scratch')
+  await page.getByText('Discard').click()
+
+  await send(page, 'now show me an eigenvector visual')
+  await expect(page.getByRole('slider').first()).toBeVisible()
+  await expect(page.getByText(/stays parallel/)).toBeVisible()
+  await shot(page, 'desktop/03-chat')
+
+  await page.getByTitle('Toggle sidebar').click()
+  await shot(page, 'desktop/04-sidebar-collapsed')
+  await page.getByTitle('Toggle sidebar').click()
+
+  await page.getByLabel("Today's tasks").click()
+  await expect(page.locator('#today-plan')).toBeVisible()
+  await shot(page, 'desktop/05-today')
+  await page.getByLabel("Today's tasks").click()
+
+  await page.locator('aside').getByRole('button', { name: 'Settings' }).click()
+  for (const [id, label] of [
+    ['connections', 'Connections'],
+    ['tutor', 'Tutor'],
+    ['models', 'Models'],
+    ['appearance', 'Appearance'],
+    ['data', 'Data'],
+  ]) {
+    await page.getByRole('tab', { name: label }).click()
+    await expect(page.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true')
+    await shot(page, `desktop/06-settings-${id}`)
+  }
+  await page.getByLabel('Close settings').click()
+
+  // A real study card paused the main session and keeps the problem pinned.
+  const workspace = (await (
+    await fetch(`${url}/api/workspace`, { headers: { 'x-manta': '1' } })
+  ).json()) as { active: { id: string; revision: number } }
+  const created = await fetch(`${url}/api/blocks`, {
+    method: 'POST',
+    headers: { 'x-manta': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      id: 'lesson-compactness',
+      title: 'Compactness',
+      problem: 'Show that $[0,1]$ is compact from the open-cover definition.',
+      cardBrief:
+        'Objective: practice the open-cover definition end to end.\n\nStopping check: write a finite subcover with its covering sets named.',
+      mode: 'learn',
+      cardKind: 'lesson',
+      parent: workspace.active.id,
+      parentRevision: workspace.active.revision,
+    }),
+  })
+  expect(created.status).toBe(200)
+  await page.reload()
+  const card = page.locator('.blockHeader').filter({ hasText: 'Compactness' })
+  await expect(card).toContainText('Compactness')
+  await expect(card).toContainText('open-cover definition')
+
+  await send(page, 'Try an open cover of [0,1] I could inspect.')
+  await expect(page.getByText(/name the finitely many sets/)).toBeVisible()
+  await expect(page.getByText(/Write the finite subcover explicitly/)).toBeVisible()
+  await shot(page, 'desktop/07-study-block')
+
+  // Snapshots live only in this tab and are cleared by reload, so inspect first.
+  await page.getByLabel('Context window').click()
+  await expect(page.locator('.drawer')).toContainText('Window limit')
+  await shot(page, 'desktop/08-context')
+  await closeDrawer(page)
+
+  // Staged Supernote page: the composer tray and relay drawer both get content.
+  mkdirSync(join(dir, 'files'), { recursive: true })
+  writeFileSync(join(dir, 'files', 'notebook-page'), await notebookPage(browser))
+  store.db.prepare("INSERT OR IGNORE INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+  store.db
+    .prepare(
+      "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('notebook-page','nb','Algebra II page 3','image','material','ready','h','notebook-page',1)",
+    )
+    .run()
+  store.db.prepare("INSERT INTO pages(fileId,number,text) VALUES('notebook-page',1,'')").run()
+  const now = Date.now()
+  store.db
+    .prepare(
+      `INSERT INTO relay_receipts(room,deliveryId,payloadType,fileId,state,targetBlockId,noteName,pageKey,pageNum,queuedMs,attempt,createdAt,updatedAt)
+       VALUES('room','delivery-1','attach','notebook-page','staged','lesson-compactness','Algebra II','key-1',3,0,?,?,?)`,
+    )
+    .run(now - 4 * 60_000, now, now)
+  await page.reload()
+  await expect(page.getByLabel('Staged notebook pages')).toBeVisible()
+  await shot(page, 'desktop/09-pages-tray')
+
+  await page.getByTitle('Notebook relay — status and controls').click()
+  await expect(page.locator('.drawer')).toBeVisible()
+  await expect(page.locator('.drawer')).toContainText('Received pages')
+  await shot(page, 'desktop/10-relay')
+  await closeDrawer(page)
+
+  const navCourses = page.locator('aside').getByRole('button', { name: 'Courses' })
+  await navCourses.click()
+  await expect(page.getByRole('button', { name: /Linear Algebra/ })).toBeVisible()
+  await expect(page.getByText('Coverage')).toBeVisible()
+  await shot(page, 'desktop/11-courses')
+
+  await page.getByRole('button', { name: /linear-algebra-notes\.txt/ }).click()
+  await expect(page.locator('.drawer')).toContainText('eigenvalue')
+  await shot(page, 'desktop/12-document')
+  await closeDrawer(page)
+
+  await page.getByTitle('Notebook preview').click()
+  await page.locator('.drawer input[type=file]').first().setInputFiles(join(dir, 'files', 'notebook-page'))
+  await expect(page.getByAltText('Notebook page')).toBeVisible()
+  await shot(page, 'desktop/13-notebook')
+  await closeDrawer(page)
+
+  await composer.fill('Why does compactness need finite subcovers?')
+  await page.getByText('Park question').click()
+  await page.locator('aside').getByRole('button', { name: /Parked/ }).click()
+  await expect(page.locator('.drawer')).toContainText('finite subcovers')
+  await shot(page, 'desktop/14-parked')
+  await closeDrawer(page)
+
+  for (const theme of ['manta', 'dracula', 'nord', 'gruvbox']) {
+    await page.evaluate((id) => localStorage.setItem('manta-theme', id), theme)
+    await page.reload()
+    await expect(page.locator('.blockHeader.studyRole')).toContainText('Compactness')
+    await shot(page, `desktop/15-theme-${theme}`)
+  }
+})
+
+test('mobile surfaces', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(app.url)
+  await expect(page.getByLabel('Message tutor')).toBeEnabled()
+  // The desktop run leaves the lesson open; capture it, then resume the main stream.
+  await shot(page, 'mobile/01-study-block')
+
+  const nav = page.locator('aside')
+  await page.getByTitle('Toggle sidebar').click()
+  await expect(nav).toHaveClass(/mobile/)
+  await nav.getByRole('button', { name: /Study session/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(nav).not.toHaveClass(/mobile/)
+  await expect(page.getByLabel('Message tutor')).toBeEnabled()
+  await shot(page, 'mobile/02-chat')
+
+  await page.getByLabel("Today's tasks").click()
+  await expect(page.locator('#today-plan')).toBeVisible()
+  await shot(page, 'mobile/03-today')
+  await page.getByLabel("Today's tasks").click()
+
+  await page.getByTitle('Toggle sidebar').click()
+  await expect(nav).toHaveClass(/mobile/)
+  await shot(page, 'mobile/04-navigation')
+
+  await nav.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('tab', { name: 'Connections' })).toBeVisible()
+  await shot(page, 'mobile/05-settings')
+})

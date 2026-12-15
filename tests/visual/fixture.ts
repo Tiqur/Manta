@@ -1,0 +1,214 @@
+import Fastify, { type FastifyInstance } from 'fastify'
+import serveStatic from '@fastify/static'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { registerStudy } from '../../src/server/study-store.ts'
+import { registerChat } from '../../src/server/chat.ts'
+import { registerLibrary } from '../../src/server/library.ts'
+import { registerRelay } from '../../src/server/relay.ts'
+import type { tutor, tutorModels } from '../../src/server/runtime.ts'
+
+/**
+ * A throwaway Manta server for screenshot capture: real store, library and chat
+ * routes, a scripted tutor, and demo content. Never points at the owner's data.
+ */
+export async function fixture() {
+  const app = Fastify({ bodyLimit: 1_000_000 })
+  app.register(serveStatic, { root: resolve('dist') })
+  app.get('/api/providers', async () => ({
+    catalog: {
+      'openai-codex': { connected: true, models: ['gpt-5.5'] },
+      openrouter: { connected: false, models: [] },
+    },
+    login: 'idle',
+  }))
+  const dir = mkdtempSync(join(tmpdir(), 'manta-shots-'))
+  const store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
+  registerRelay(app, dir, store)
+  const models = {
+    getModel: () => ({ id: 'gpt-5.5', input: ['text', 'image'], contextWindow: 400000, maxTokens: 8192 }),
+    checkAuth: async () => true,
+    getModels: () => [{ id: 'gpt-5.5' }],
+  } as unknown as ReturnType<typeof tutorModels>
+
+  const runTutor: typeof tutor = async (
+    _models,
+    chat,
+    _signal,
+    emit,
+    summary,
+    onVisual,
+    toolKit,
+    _images,
+    _notebook,
+    _ids,
+    diagnostics,
+  ) => {
+    const last = chat.messages.at(-1)?.text ?? ''
+    diagnostics?.usage({
+      type: 'usage',
+      input: 4200 + chat.messages.length * 180,
+      output: 260,
+      context: 4200 + chat.messages.length * 180,
+      limit: 400000,
+      seconds: 4,
+      usd: 0.004,
+      billed: false,
+    })
+    diagnostics?.context({
+      system: 'You are Manta, a math tutor. Keep one study stream and never invent mastery.',
+      messages: chat.messages.map((m) => ({ role: m.role, text: m.text.slice(0, 2000) })),
+      tools: [
+        { name: 'set_study_step', description: 'Pin the next study step in the block.', parameters: {} },
+        { name: 'search_files', description: 'Search the learner’s course library.', parameters: {} },
+      ],
+      images: 0,
+      limit: 400000,
+    })
+    summary('Keep the next step to one line; ask for the finite subcover by name.')
+    if (chat.scratch) {
+      emit('A side note: the finite-subcover step is the only place the compactness hypothesis is used.')
+      return
+    }
+    if (/eigen/i.test(last)) {
+      emit('Rotate $v$ and watch $Av$. ')
+      onVisual?.({
+        version: 1,
+        kind: 'eigen',
+        matrix: [2, 1, 1, 2],
+        angleDeg: 18,
+        question: 'Find a direction where the arrows line up.',
+      })
+      emit('A direction where $Av$ stays parallel to $v$ is special.')
+      return
+    }
+    if (/open cover|compact/i.test(last)) {
+      toolKit?.onArtifact?.({
+        type: 'study-step',
+        kind: 'check',
+        text: 'Write the finite subcover explicitly for the cover $\\mathcal{U}$ you chose.',
+      })
+      emit(
+        'Good. Now name the finitely many sets. A common gap is writing “some finite subcover” without listing them — list the sets and the points they cover.',
+      )
+      return
+    }
+    if (/limits?|where/i.test(last)) {
+      emit(
+        'Start from the definition. For $f(x)=\\dfrac{x^2-4}{x-2}$, factor the numerator before evaluating at $x=2$:\n\n$$\\frac{(x-2)(x+2)}{x-2}=x+2,\\qquad x\\ne 2.$$\n\nWhat value does the simplified expression approach as $x\\to 2$?',
+      )
+      return
+    }
+    emit(
+      'Let’s keep the step small. Write one sentence for the claim you are proving, then check which hypothesis each line uses.',
+    )
+  }
+  registerChat(app, store, models, runTutor, lib)
+
+  const url = await app.listen({ host: '127.0.0.1', port: 0 })
+  await seed(app)
+  return { app, url, store, dir }
+}
+
+async function inject(
+  app: FastifyInstance,
+  method: 'GET' | 'POST',
+  url: string,
+  payload?: unknown,
+  contentType?: string,
+) {
+  const res = await app.inject({
+    method,
+    url,
+    headers: {
+      'x-manta': '1',
+      ...(payload === undefined
+        ? {}
+        : { 'content-type': contentType ?? 'application/json' }),
+    },
+    ...(payload === undefined ? {} : { payload: payload as never }),
+  })
+  if (res.statusCode >= 300) throw Error(`${method} ${url} -> ${res.statusCode} ${res.body}`)
+  return res.body ? (res.json() as unknown) : undefined
+}
+
+/** Deterministic demo content so every surface has something real to show. */
+async function seed(app: FastifyInstance) {
+  const course = (await inject(app, 'POST', '/api/courses', {
+    title: 'Linear Algebra',
+  })) as { id: string }
+
+  const notes = [
+    'Linear algebra notes — eigenvalues and diagonalization',
+    '',
+    'A vector v is an eigenvector of A when Av = λv for some scalar λ; that λ is the eigenvalue.',
+    'A matrix is diagonalizable when it has a basis of eigenvectors, equivalently when each eigenspace has full geometric multiplicity.',
+    'Cayley–Hamilton: the characteristic polynomial of A annihilates A.',
+  ].join('\n')
+  await inject(
+    app,
+    'POST',
+    `/api/courses/${course.id}/files?name=linear-algebra-notes.txt&role=material`,
+    Buffer.from(notes),
+    'application/octet-stream',
+  )
+
+  const targets = [
+    {
+      kind: 'definition',
+      title: 'Eigenvalues and eigenvectors',
+      action: 'State the definition of an eigenvalue and an eigenvector.',
+      countsWhen: 'A correct definition, written without notes.',
+      section: 'Eigenvalues',
+    },
+    {
+      kind: 'theorem',
+      title: 'Diagonalizability criterion',
+      action: 'State the criterion for a matrix to be diagonalizable.',
+      countsWhen: 'The criterion with the geometric-multiplicity hypothesis.',
+      section: 'Eigenvalues',
+    },
+    {
+      kind: 'proof',
+      title: 'Cayley–Hamilton for 2×2 matrices',
+      action: 'Prove Cayley–Hamilton for a 2×2 matrix.',
+      countsWhen: 'A complete proof by direct computation.',
+      section: 'Cayley–Hamilton',
+    },
+  ].map(
+    async (target) =>
+      (await inject(app, 'POST', '/api/targets', {
+        ...target,
+        courseId: course.id,
+      })) as { id: string },
+  )
+  const [first, second, third] = await Promise.all(targets)
+
+  await inject(app, 'POST', '/api/today', {
+    action: 'add',
+    targetId: first.id,
+    reason: 'Due today',
+  })
+  await inject(app, 'POST', '/api/today', {
+    action: 'add',
+    targetId: second.id,
+    reason: 'Earlier practice',
+  })
+  await inject(app, 'POST', '/api/today', {
+    action: 'add',
+    title: 'Finish the Cayley–Hamilton proof',
+    reason: 'Manual',
+  })
+  await inject(app, 'POST', '/api/today', {
+    action: 'add',
+    title: 'Review section 4.3 notes',
+    reason: 'Suggested by tutor',
+  })
+  await inject(app, 'POST', '/api/today', {
+    action: 'profile',
+    scope: '*',
+    note: 'Prefers worked examples first, then an independent proof attempt.',
+  })
+}
