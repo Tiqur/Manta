@@ -1,3 +1,4 @@
+export const CHAT_UPLOADS_COURSE = 'chat-uploads'
 export const providers = ['openai-codex', 'openrouter'] as const
 export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 export type Provider = (typeof providers)[number]
@@ -188,6 +189,7 @@ export type ToolArtifact =
   | CardOffer
   | TaskOffer
   | { type: 'task-change'; id: string; title: string; operation: 'done' | 'reopen' | 'delete' }
+  | { type: 'card-archive'; blockId: string; title: string }
   | ProfileOffer
   | { type: 'thinking'; text: string }
   | TurnUsage
@@ -240,6 +242,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   }
   if (v.type === 'task-change') return !!v.id && id(v.id) && str(v.title, 200) &&
     (v.operation === 'done' || v.operation === 'reopen' || v.operation === 'delete')
+  if (v.type === 'card-archive') return !!v.blockId && id(v.blockId) && !!v.title && str(v.title, 200)
   if (v.type === 'task-offer') {
     const title = (x: unknown, max: number) =>
       typeof x === 'string' && !!x.trim() && x.length <= max
@@ -416,6 +419,8 @@ export type Submission = Choice & {
   openLesson?: true
   /** Replaces this existing turn in place and regenerates its reply. */
   editTurnId?: string
+  /** Pending image uploads claimed by this message, in display order. */
+  uploadIds?: string[]
   blockId: string
   turnId: string
   revision: number
@@ -450,10 +455,15 @@ export type Turn = {
 }
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
-  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1)
+  const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1) + (v.uploadIds === undefined ? 0 : 1)
   return (
     !!v &&
     Object.keys(v).length === 8 + extras &&
+    (v.uploadIds === undefined ||
+      (Array.isArray(v.uploadIds) && v.uploadIds.length >= 1 && v.uploadIds.length <= 4 &&
+        v.uploadIds.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) &&
+        new Set(v.uploadIds).size === v.uploadIds.length &&
+        v.intent === 'message' && v.followupCard === undefined && v.openLesson === undefined)) &&
     (v.editTurnId === undefined ||
       (typeof v.editTurnId === 'string' && v.editTurnId === v.turnId && v.intent === 'message' &&
         v.followupCard === undefined && v.openLesson === undefined && v.evidence === undefined)) &&
@@ -475,7 +485,7 @@ export function isSubmission(value: unknown): value is Submission {
     Number.isSafeInteger(v.revision) &&
     (v.intent === 'hint' || v.intent === 'message') &&
     typeof v.text === 'string' &&
-    !!v.text.trim() &&
+    (!!v.text.trim() || (v.uploadIds !== undefined && v.uploadIds.length > 0)) &&
     typeof v.blockId === 'string' &&
     typeof v.turnId === 'string'
   )

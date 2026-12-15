@@ -24,7 +24,7 @@ import type { ToolArtifact } from '../shared/chat.ts'
 import { cardLinks } from './card-links.ts'
 import { taskLinks } from './task-links.ts'
 import { profileLinks } from './profile-links.ts'
-import { offerContext, taskChangeTool } from './today.ts'
+import { cardArchiveTool, offerContext, taskChangeTool } from './today.ts'
 
 type Library = ReturnType<typeof registerLibrary>
 
@@ -95,7 +95,7 @@ export function buildContextChat(
         { role: 'user' as const, text: String(t.userText) },
         { role: 'assistant' as const, text: String(t.tutorText) },
       ]),
-      { role: 'user', text: submission.text },
+      { role: 'user', text: submission.text.trim() ? submission.text : imageCount ? 'Attached image(s).' : submission.text },
     ],
   }
 }
@@ -143,16 +143,18 @@ export function registerChat(
     if (!model) return res.code(400).send()
     if (!(await models.checkAuth(s.provider))) return res.code(401).send()
     if (res.raw.destroyed) return
+    const vision =
+      Array.isArray((model as { input?: unknown }).input) &&
+      (model as { input: string[] }).input.includes('image')
+    if (s.uploadIds?.length && !vision) return res.code(400).send()
     const start = store.begin(s)
     if (start.existing) return start.existing
     // Pages armed on this block ride this send once, unless the sender toggled
     // them off for a text-only send (header x-manta-attachments: 0).
     const wantsPages = s.intent === 'message' && !s.openLesson && !s.followupCard && req.headers['x-manta-attachments'] !== '0'
-    const vision =
-      Array.isArray((model as { input?: unknown }).input) &&
-      (model as { input: string[] }).input.includes('image')
     const armed = wantsPages && vision ? store.armedImages(s.blockId, s.turnId) : null
-    const images = armed?.images ?? []
+    const uploaded = vision ? store.uploadedImages(s.turnId) : { images: [], fileIds: [] }
+    const images = [...uploaded.images, ...(armed?.images ?? [])]
     const contextWindow = (model as { contextWindow?: number }).contextWindow
     const now = store.clock()
     const gradedAttempt = !!store.db
@@ -174,9 +176,10 @@ export function registerChat(
       { turnId: s.turnId, blockId: s.blockId, revision: start.revision },
       images.length ? images : undefined,
       armed?.fileIds.length ? armed.fileIds : undefined,
-      images.length ? true : undefined,
+      armed?.fileIds.length ? true : undefined,
       dossier,
       memory,
+      uploaded.images.length,
     )
   })
   for (const path of ['scratch', 'demo'])
@@ -206,6 +209,7 @@ export function registerChat(
     notebookImages?: boolean,
     dossier?: string,
     memory?: ReturnType<typeof planningMemory>,
+    uploadedImageCount = 0,
   ) {
     const controller = new AbortController(),
       id = accepted?.turnId
@@ -293,6 +297,14 @@ export function registerChat(
                     return true
                   })
                 : undefined,
+              cardArchive: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                ? cardArchiveTool(store.db, (artifact) => {
+                    if (artifacts.length >= 8) return false
+                    artifacts.push(artifact)
+                    send({ tool: artifact })
+                    return true
+                  })
+                : undefined,
               proposeProfileUpdate:
                 accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
                   ? (offer) => profileLinks(store.db, offer)
@@ -326,6 +338,7 @@ export function registerChat(
           usage: (value) => { usage = value },
           context: (context) => send({ context }),
         } : undefined,
+        uploadedImageCount,
       )
       if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
       if (memory?.saved) artifacts.push({ type: 'memory', text: memory.saved })

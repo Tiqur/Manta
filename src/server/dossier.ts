@@ -240,7 +240,9 @@ export function buildSemesterDossier(
   const hasBlockCourse = hasColumn(db, 'blocks', 'courseId')
   const hasDismissed = hasColumn(db, 'tasks', 'dismissed')
 
-  const courses = db.prepare('SELECT id,title FROM courses ORDER BY title,id').all() as CourseRow[]
+  const courses = db
+    .prepare("SELECT id,title FROM courses WHERE id != 'chat-uploads' ORDER BY title,id")
+    .all() as CourseRow[]
   const courseById = new Map(courses.map((c) => [c.id, c]))
   const targets = db
     .prepare(
@@ -273,7 +275,7 @@ export function buildSemesterDossier(
   const taskOrder = new Map(tasks.map((t, i) => [t.id, i]))
   const dismissed = (task: TaskRow) => hasDismissed && Number(task.dismissed) === 1
 
-  const studyPredicate = `NOT (b.mode='learn'
+  const studyPredicate = `b.archivedAt IS NULL AND NOT (b.mode='learn'
     AND NOT EXISTS (SELECT 1 FROM study_cards sc WHERE sc.blockId=b.id)
     AND NOT EXISTS (SELECT 1 FROM attempts aa WHERE aa.blockId=b.id))`
   const blockRows = db
@@ -289,6 +291,36 @@ export function buildSemesterDossier(
        ORDER BY b.updatedAt DESC,b.rowid DESC`,
     )
     .all() as BlockRow[]
+
+  const queueRows = db
+    .prepare(
+      `SELECT b.id AS blockId,b.title,b.status,b.elapsedMs,sc.kind,l.courseId AS courseId,
+              ap.assignmentId AS assignmentId
+       FROM study_cards sc JOIN blocks b ON b.id=sc.blockId
+       LEFT JOIN card_links l ON l.blockId=b.id
+       LEFT JOIN assignment_parts ap ON ap.blockId=b.id
+       WHERE b.archivedAt IS NULL AND b.status IN ('active','paused')
+       ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END,b.updatedAt DESC,sc.rowid DESC`,
+    )
+    .all() as {
+      blockId: string
+      title: string
+      status: string
+      elapsedMs: number
+      kind: string
+      courseId: string | null
+      assignmentId: string | null
+    }[]
+  const completedQueueCount = Number(
+    (
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM study_cards sc JOIN blocks b ON b.id=sc.blockId
+           WHERE b.archivedAt IS NULL AND b.status='finished'`,
+        )
+        .get() as { n: number }
+    ).n,
+  )
 
   const focusRows = db
     .prepare(
@@ -554,6 +586,7 @@ export function buildSemesterDossier(
     droppedArchived: new Set<string | null>(),
     omittedTargets: new Set<string>(),
     recentLimit: recentBlocks.length,
+    queueLimit: Math.min(queueRows.length, 12),
     weekLimit: weeksOrdered.length,
     sectionLimit: sectionsOrdered.length,
     parkedLimit: parked.length,
@@ -681,6 +714,18 @@ export function buildSemesterDossier(
         lines.push(`- (${weeksOrdered.length - config.weekLimit} older weeks omitted)`)
     }
 
+    lines.push('', '## Study queue (active/paused study cards)')
+    if (!queueRows.length) lines.push('- (empty)')
+    for (const [index, card] of queueRows.slice(0, config.queueLimit).entries()) {
+      const status = card.status === 'active' ? 'in_progress' : index === 0 ? 'up_next' : 'queued'
+      lines.push(
+        `- [${card.blockId}] ${clip(card.title, 120)} | kind:${card.kind} | ${status} | active_time_min:${minutes(card.elapsedMs)} | course:${card.courseId ?? 'none'}${card.assignmentId ? ' | assignment_part' : ''}`,
+      )
+    }
+    if (config.queueLimit < queueRows.length)
+      lines.push(`- (${queueRows.length - config.queueLimit} more queued cards omitted)`)
+    lines.push(`Completed cards (not queued): ${completedQueueCount}`)
+
     lines.push('', '## Recent study blocks (cross-day)')
     if (!recentBlocks.length) lines.push('- (no finished or paused study blocks yet)')
     for (const block of recentBlocks.slice(0, config.recentLimit)) {
@@ -793,7 +838,7 @@ export function buildSemesterDossier(
   // unattempted targets must not crowd out today's actual commitments.
   const floors = {
     parkedLimit: 0, pausedLimit: 0, deadlineLimit: 0, sectionLimit: 0, weekLimit: 0,
-    recentLimit: 3, profileLimit: 2, carryoverLimit: 3, todayTaskLimit: 5,
+    recentLimit: 3, queueLimit: 4, profileLimit: 2, carryoverLimit: 3, todayTaskLimit: 5,
   }
   const limits = Object.keys(floors) as (keyof typeof floors)[]
   function trimSections(protect: boolean) {

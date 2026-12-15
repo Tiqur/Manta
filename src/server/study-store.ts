@@ -57,6 +57,13 @@ const TURN_EDITS_SQL = `CREATE TABLE IF NOT EXISTS turn_edits(
   id TEXT PRIMARY KEY, turnId TEXT NOT NULL, blockId TEXT NOT NULL, ordinal INTEGER NOT NULL,
   original TEXT NOT NULL, archivedAt INTEGER NOT NULL
 ) STRICT;`
+const CHAT_UPLOADS_SQL = `CREATE TABLE IF NOT EXISTS chat_uploads(
+  fileId TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  turnId TEXT REFERENCES turns(id) ON DELETE SET NULL,
+  createdAt INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS chat_uploads_turn ON chat_uploads(turnId);`
 
 const HISTORY_TRIGGERS_SQL = `
 DROP TRIGGER IF EXISTS history_turn_insert;
@@ -138,7 +145,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 8 ||
       version === 9 ||
       version === 10 ||
-      version === 11 || version === 12 || version === 13 || version === 14 || version === 15 || version === 16
+      version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
+      version === 16 || version === 17 || version === 18
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -173,6 +181,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='dismissed'").get())
         db.exec('ALTER TABLE tasks ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0')
       if (version < 16) db.exec(`${TURN_EDITS_SQL} PRAGMA user_version=16`)
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('blocks') WHERE name='archivedAt'").get())
+        db.exec('ALTER TABLE blocks ADD COLUMN archivedAt INTEGER')
+      if (version < 17) db.exec('PRAGMA user_version=17')
+      if (version < 18) db.exec(`${CHAT_UPLOADS_SQL} PRAGMA user_version=18`)
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -180,7 +192,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       id TEXT PRIMARY KEY,title TEXT NOT NULL,mode TEXT NOT NULL,problem TEXT NOT NULL,cardBrief TEXT,
       status TEXT NOT NULL CHECK(status IN ('active','paused','finished')),draft TEXT NOT NULL,
       elapsedMs INTEGER NOT NULL DEFAULT 0,activeSince INTEGER,revision INTEGER NOT NULL DEFAULT 0,
-      updatedAt INTEGER NOT NULL,creationHash TEXT NOT NULL) STRICT;
+      updatedAt INTEGER NOT NULL,creationHash TEXT NOT NULL,archivedAt INTEGER) STRICT;
       CREATE UNIQUE INDEX one_active ON blocks(status) WHERE status='active';
       CREATE TABLE turns(id TEXT PRIMARY KEY,blockId TEXT NOT NULL REFERENCES blocks(id),
       ordinal INTEGER NOT NULL,userText TEXT NOT NULL,tutorText TEXT,intent TEXT NOT NULL CHECK(intent IN ('message','hint')),
@@ -200,7 +212,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     makeHistoryFts(db)
     db.exec(TODAY_SQL)
     makeFts(db)
-    db.exec(`${TURN_EDITS_SQL} PRAGMA user_version=16`)
+    db.exec(`${TURN_EDITS_SQL}; ${CHAT_UPLOADS_SQL} PRAGMA user_version=18`)
   })
   function makeHistoryFts(handle: typeof db) {
     try {
@@ -245,9 +257,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   const feedbackFor = db.prepare(
     `SELECT o.id,o.attemptId,t.blockId,o.targetId,o.revision,g.title,o.outcome,o.help,o.reason,o.sourceRef,o.failureMode FROM attempt_work w JOIN turns t ON t.id=w.turnId JOIN assessments a ON a.attemptId=w.attemptId AND a.effective=1 JOIN observations o ON o.assessmentId=a.id AND o.revision=w.revision JOIN targets g ON g.id=o.targetId WHERE w.turnId=?`,
   )
-  const attachmentsFor = db.prepare(
+  const relayAttachmentsFor = db.prepare(
     `SELECT fileId,bbox,noteName,pageNum FROM relay_receipts
      WHERE turnId=? AND fileId IS NOT NULL ORDER BY createdAt,rowid`,
+  )
+  const uploadAttachmentsFor = db.prepare(
+    `SELECT fileId,NULL AS bbox,name AS noteName,NULL AS pageNum FROM chat_uploads
+     WHERE turnId=? ORDER BY createdAt,rowid`,
   )
   function turnOut(row: Record<string, unknown>): Turn {
     const {
@@ -265,7 +281,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     const parsedVisuals = parseVisuals(visuals)
     const parsedArtifacts = parseArtifacts(artifacts)
     const feedback = feedbackFor.all(rest.id) as Turn['feedback']
-    const attachments = attachmentsFor.all(rest.id) as NonNullable<Turn['attachments']>
+    const attachments = [
+      ...(uploadAttachmentsFor.all(rest.id) as NonNullable<Turn['attachments']>),
+      ...(relayAttachmentsFor.all(rest.id) as NonNullable<Turn['attachments']>),
+    ]
     return {
       ...rest,
       ...(feedback?.length ? { feedback } : {}),
@@ -302,7 +321,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           `SELECT c.*, b.title, b.status, ap.assignmentId AS assignmentId, ap.ordinal AS partOrdinal
            FROM study_cards c JOIN blocks b ON b.id=c.blockId
            LEFT JOIN assignment_parts ap ON ap.blockId=c.blockId
-           WHERE c.parentId=? OR c.blockId=? ORDER BY c.afterOrdinal,c.rowid`,
+           WHERE (c.parentId=? OR c.blockId=?) AND b.archivedAt IS NULL
+           ORDER BY c.afterOrdinal,c.rowid`,
         )
         .all(activeId ?? '', activeId ?? ''),
       assignments: buildAssignments(db, clock(), {
@@ -314,6 +334,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           `SELECT c.blockId, c.parentId, c.kind, b.title, b.problem, b.status,
              b.elapsedMs, b.revision, b.updatedAt
            FROM study_cards c JOIN blocks b ON b.id=c.blockId
+           WHERE b.archivedAt IS NULL
            ORDER BY CASE b.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
              b.updatedAt DESC, c.rowid DESC`,
         )
@@ -340,6 +361,30 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     ).run(clock())
   }
   app.get('/api/workspace', async () => atomic(workspace))
+  app.post<{ Params: { id: string } }>('/api/blocks/:id/archive', async (req) =>
+    atomic(() => {
+      const key = id(req.params.id)
+      const card = db
+        .prepare(
+          `SELECT b.status,b.archivedAt,ap.assignmentId
+           FROM blocks b JOIN study_cards c ON c.blockId=b.id
+           LEFT JOIN assignment_parts ap ON ap.blockId=b.id WHERE b.id=?`,
+        )
+        .get(key) as { status: string; archivedAt: number | null; assignmentId: string | null } | undefined
+      if (!card) fail(404, 'Unknown study card')
+      if (card.status !== 'paused') fail(409, 'Only queued paused cards can be archived')
+      if (card.assignmentId) fail(409, 'Cannot archive a practice-set part')
+      if (!card.archivedAt) {
+        const now = clock()
+        db.prepare('UPDATE blocks SET archivedAt=?,revision=revision+1,updatedAt=? WHERE id=?').run(
+          now,
+          now,
+          key,
+        )
+      }
+      return workspace()
+    }),
+  )
   app.get<{ Params: { id: string } }>('/api/blocks/:id', async (req) =>
     atomic(() => {
       const key = id(req.params.id)
@@ -757,6 +802,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
               `SELECT 1 FROM relay_receipts r JOIN turns t ON t.id=r.turnId
                WHERE t.blockId=? AND t.ordinal>? AND r.turnId IS NOT NULL LIMIT 1`,
             )
+            .get(s.blockId, editOrdinal) ||
+          db
+            .prepare(
+              `SELECT 1 FROM chat_uploads u JOIN turns t ON t.id=u.turnId
+               WHERE t.blockId=? AND t.ordinal>? LIMIT 1`,
+            )
             .get(s.blockId, editOrdinal)
         )
           fail(409, 'Cannot edit this message because later work depends on it')
@@ -791,6 +842,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt,provider,model)
         SELECT ?,?,COALESCE(MAX(ordinal),0)+1,?,?,'pending',?,?,? FROM turns WHERE blockId=?`,
         ).run(s.turnId, s.blockId, text(s.text), s.intent, now, s.provider, s.model, s.blockId)
+      }
+      if (s.uploadIds?.length) {
+        if (automatic || s.intent !== 'message') fail(400, 'Uploads require a message')
+        const claim = db.prepare(
+          'UPDATE chat_uploads SET turnId=? WHERE fileId=? AND turnId IS NULL',
+        )
+        for (const fileId of s.uploadIds)
+          if (claim.run(s.turnId, fileId).changes !== 1) fail(400, 'Upload unavailable')
       }
       const task = db
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
@@ -828,6 +887,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
               notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
             else if (artifact.type === 'task-change')
               notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
+            else if (artifact.type === 'card-archive')
+              notes.push(`[Manta event record: offer_card_archive proposed archiving queued study card "${artifact.title}" (${artifact.blockId}); nothing archived unless the learner confirms.]`)
             else if (artifact.type === 'study-card')
               notes.push(`[Manta event record: offer_study_card proposed a ${artifact.kind}: ${artifact.topic}.]`)
           }
@@ -980,6 +1041,37 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       return get(key)
     })
   }
+  function uploadedImages(turnId: string): {
+    images: { type: 'image'; data: string; mimeType: string }[]
+    fileIds: string[]
+  } {
+    const rows = db
+      .prepare('SELECT fileId,name FROM chat_uploads WHERE turnId=? ORDER BY createdAt,rowid')
+      .all(turnId) as { fileId: string; name: string }[]
+    const images: { type: 'image'; data: string; mimeType: string }[] = []
+    const fileIds: string[] = []
+    for (const row of rows) {
+      let buf: Buffer
+      try {
+        buf = readFileSync(join(dir, 'files', row.fileId))
+      } catch {
+        continue
+      }
+      const mimeType =
+        buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+          ? 'image/png'
+          : buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+            ? 'image/jpeg'
+            : buf.subarray(0, 4).toString('latin1') === 'RIFF' &&
+                buf.subarray(8, 12).toString('latin1') === 'WEBP'
+              ? 'image/webp'
+              : null
+      if (!mimeType || buf.length > 8_000_000) continue
+      images.push({ type: 'image', data: buf.toString('base64'), mimeType })
+      fileIds.push(row.fileId)
+    }
+    return { images, fileIds }
+  }
   function armedImages(
     blockId: string,
     turnId: string,
@@ -1030,6 +1122,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     begin,
     beginRelay,
     armedImages,
+    uploadedImages,
     lastModelForBlock,
     finish,
     clock,

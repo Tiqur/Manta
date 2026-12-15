@@ -79,6 +79,20 @@ export function Today({
     }
   }
 
+  async function archiveStudy(item: StudyQueueItem) {
+    if (!window.confirm(`Remove “${item.title}” from the Study queue? Its transcript and study evidence are kept.`)) return
+    wait(true)
+    fail('')
+    try {
+      await api(`blocks/${encodeURIComponent(item.blockId)}/archive`, {})
+      await reload()
+    } catch {
+      fail('Could not archive that study card.')
+    } finally {
+      wait(false)
+    }
+  }
+
   async function quickCheck(task: Task) {
     wait(true)
     fail('')
@@ -179,14 +193,24 @@ export function Today({
                         {item.status === 'active' ? (
                           <small className="queueCurrent">Current</small>
                         ) : (
-                          <button
-                            type="button"
-                            className="queueAction"
-                            disabled={queueBusy}
-                            onClick={() => onOpenStudy?.(item)}
-                          >
-                            Resume →
-                          </button>
+                          <span className="queueActions">
+                            <button
+                              type="button"
+                              className="queueAction"
+                              disabled={queueBusy || busy}
+                              onClick={() => onOpenStudy?.(item)}
+                            >
+                              Resume →
+                            </button>
+                            <button
+                              type="button"
+                              className="queueAction"
+                              disabled={queueBusy || busy}
+                              onClick={() => void archiveStudy(item)}
+                            >
+                              Remove
+                            </button>
+                          </span>
                         )}
                       </li>
                     )

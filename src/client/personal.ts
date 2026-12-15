@@ -456,6 +456,7 @@ export function usePersonal(
     previewAttachments?: TurnAttachment[],
     onAccepted?: () => void,
     editTurnId?: string,
+    uploadIds?: string[],
   ) {
     const automatic = followupCard || openLesson
     const turnId = editTurnId ?? crypto.randomUUID(),
@@ -521,6 +522,7 @@ export function usePersonal(
         ...(followupCard ? { followupCard } : {}),
         ...(openLesson ? { openLesson } : {}),
         ...(editTurnId ? { editTurnId } : {}),
+        ...(uploadIds?.length ? { uploadIds } : {}),
       }
       dispatched = true
       const result = await stream(

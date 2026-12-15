@@ -433,6 +433,26 @@ test('cross-day dossier includes completed blocks, time/accuracy rollups, due ta
   expect(dossier).toContain('Often loses a sign during row reduction.')
 })
 
+test('dossier shows the active study queue and archive hides a paused card without deleting history', async () => {
+  const a = setup(at(2026, 12, 14))
+  await a.api('blocks', { id: 'main', title: 'Study session', mode: 'learn', problem: '', draft: '' })
+  await a.api('blocks', {
+    id: 'queued-card', title: 'Queued lesson', mode: 'learn', problem: 'Prove X',
+    cardKind: 'lesson', parent: 'main', parentRevision: 0,
+  })
+  await a.patch('blocks/queued-card', { revision: 0, action: 'pause' })
+  const dossier = buildSemesterDossier(a.store.db, a.getNow(), { contextWindow: 32000 })
+  expect(dossier).toMatch(/## Study queue \(active\/paused study cards\)[\s\S]*\[queued-card\] Queued lesson \| kind:lesson \| up_next/)
+  const archived = await a.api('blocks/queued-card/archive', {})
+  expect(archived.studyQueue).toEqual([])
+  const after = buildSemesterDossier(a.store.db, a.getNow(), { contextWindow: 32000 })
+  expect(after).not.toContain('[queued-card]')
+  expect((await a.app.inject('/api/blocks/queued-card')).json().title).toBe('Queued lesson')
+  expect(
+    (a.store.db.prepare('SELECT archivedAt FROM blocks WHERE id=?').get('queued-card') as { archivedAt: number }).archivedAt,
+  ).toBeGreaterThan(0)
+})
+
 test('token cap collapses archived courses before dropping active targets and stays bounded', async () => {
   const oldTime = at(2025, 1, 15, 10)
   const now = at(2026, 12, 1, 10)

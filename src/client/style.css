@@ -2592,6 +2592,11 @@ input[type='checkbox']:disabled {
   color: var(--study-text);
   align-self: center;
 }
+.queueActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .queueCompleted {
   margin-top: 10px;
 }

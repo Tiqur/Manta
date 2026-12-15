@@ -46,6 +46,7 @@ export type TutorToolKit = {
   adaptiveLesson?: boolean
   offerTask?: (offer: ToolArtifact) => void
   taskChange?: AgentTool
+  cardArchive?: AgentTool
   saveMemory?: AgentTool
   proposeProfileUpdate?: (offer: ToolArtifact) => void
   allowGeneratedUi?: boolean
@@ -157,6 +158,7 @@ export async function tutor(
   notebookImages = false,
   notebookPageIds?: string[],
   diagnostics?: { usage: (usage: TurnUsage) => void; context: (context: ContextSnapshot) => void },
+  uploadedImageCount = 0,
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -175,6 +177,7 @@ export async function tutor(
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
     ...(toolKit?.offerTask ? ['offer_task'] : []),
     ...(toolKit?.taskChange ? [toolKit.taskChange.name] : []),
+    ...(toolKit?.cardArchive ? [toolKit.cardArchive.name] : []),
     ...(toolKit?.saveMemory ? [toolKit.saveMemory.name] : []),
     ...(toolKit?.proposeProfileUpdate ? ['propose_profile_update'] : []),
     ...(generateUi ? ['generateSandboxedUi'] : []),
@@ -231,6 +234,9 @@ export async function tutor(
         (toolKit?.offerStudyCard
           ? '\nFollow the latest explicit learner request. A tangent is not a change of study plan or a learner preference. When returning to study, prioritize accepted open tasks, paused work and recorded evidence over unrelated recent chat. For a plan mentioned only in older chat, look it up before guessing. Finishing a lesson or discussing a skill is not evidence of mastery.'
           : '') +
+        (toolKit?.cardArchive
+          ? '\nThe dossier Study queue section lists active/paused study cards with block IDs. When the learner explicitly asks to remove or archive a queued study card, use offer_card_archive with the matching paused card block ID from Study queue; ask if ambiguous. Never say you cannot see the Study queue. Archiving needs the learner’s click on the confirmation card and preserves the transcript and evidence; it is not a Today task delete.'
+          : '') +
         (toolKit?.saveMemory
           ? '\nCall save_study_memory when the learner states an important fact for future sessions: exam dates or scope, future topics, a specific plan for another day, a recurring difficulty they report, or an explicit study reminder. Write one short atomic, self-contained summary grounded only in what the learner stated, combining details across recent learner messages when needed (for example exam subject from one reply and timing from an earlier one). Include the subject/event, location or scope when stated, and convert unambiguous relative dates to YYYY-MM-DD using Today\'s date and weekday from the context (on Monday 2026-12-14, "this Thursday" is 2026-12-17). If a relative date such as "next Tuesday" is ambiguous or unconfirmed, do not guess: ask the learner to confirm, or write "date unconfirmed" if saving the rest. Only replace a note when the learner explicitly corrects it and the summary preserves the still-valid details. Never save tangents, hypotheticals, private identifiers, answers, tool content, duplicates, or inferences from your own suggestions or assistant replies. Respect requests not to remember. This does not schedule reminders, grade work or change tasks. Only claim a save after the tool succeeds, and describe only the summary the tool actually saved.'
           : '') +
@@ -262,8 +268,10 @@ export async function tutor(
           ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.${toolKit.historyTools?.length ? " Use search_history, read_block and get_target_history to recall the student's past work when it would help; cite the block id you found. Past worked answers are for review, not for spoiling a fresh attempt." : ''}`
           : '') +
         (notebookImages && images?.length
-          ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}`
-          : ''),
+          ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}${uploadedImageCount ? ` ${uploadedImageCount} additional image(s) in this message were uploaded by the learner in chat, not sent from their Supernote; do not annotate those.` : ''}`
+          : images?.length
+            ? `\nAttached image(s): ${uploadedImageCount || images.length} image(s) uploaded by the learner in this chat message. Treat them as learner-provided context for this message; read what they show and respond to that content. They are not Supernote pages and annotate cannot be called for them.`
+            : ''),
       tools: [
         ...(toolKit?.adaptiveLesson ? [{
           name: 'set_study_step', label: 'Update study step',
@@ -439,6 +447,7 @@ export async function tutor(
             ]
           : []),
         ...(toolKit?.taskChange ? [toolKit.taskChange] : []),
+        ...(toolKit?.cardArchive ? [toolKit.cardArchive] : []),
         ...(toolKit?.assessment ? [toolKit.assessment] : []),
         ...(toolKit?.historyTools ?? []),
         ...(toolKit?.saveMemory ? [toolKit.saveMemory] : []),

@@ -21,6 +21,7 @@ async function setup(holdVisual?: Promise<void>) {
     login: 'idle',
   }))
   const prompts: string[][] = []
+  const imageCounts: number[] = []
   const modelsSeen: { provider: string; model: string; topic: string; scratch: boolean }[] = []
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
@@ -60,7 +61,12 @@ async function setup(holdVisual?: Promise<void>) {
         return
       }
       prompts.push(chat.messages.map((m) => m.text))
+      imageCounts.push(_images?.length ?? 0)
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'what is in this image') {
+        emit('I see a test image.')
+        return
+      }
       if (last === 'Algebra exam on May 20 covers ideals.') {
         await toolKit!.saveMemory!.execute('remember', { text: last })
         emit('Exam noted.')
@@ -155,6 +161,15 @@ async function setup(holdVisual?: Promise<void>) {
         const result = await toolKit?.taskChange?.execute('change', { id: last.split(': ')[1], operation: 'done' })
         if (!result || result.isError) throw Error('Task change rejected')
         emit('Confirm the task change.')
+        return
+      }
+      if (last.startsWith('remove queued lesson: ')) {
+        if (!toolKit?.cardArchive) throw Error('Card archive tool not enabled')
+        const result = await toolKit.cardArchive.execute('archive', {
+          blockId: last.split(': ')[1],
+        })
+        if (!result || result.isError) throw Error('Card archive rejected')
+        emit('Confirm the queued card removal.')
         return
       }
       if (last === 'start briefed lesson') {
@@ -304,6 +319,7 @@ async function setup(holdVisual?: Promise<void>) {
     store,
     dir,
     prompts,
+    imageCounts,
     modelsSeen,
     grade: (input: typeof grading) => {
       grading = input
@@ -782,6 +798,103 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
     await page.getByRole('button', { name: /paused/ }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('chat accepts uploaded and pasted images, removes pending ones and persists sent attachments', async ({ page }) => {
+  const { app, url, imageCounts } = await setup()
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      name: 'one.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    })
+    const tray = page.getByLabel('Uploaded images')
+    await expect(tray).toBeVisible()
+    const thumbs = tray.locator('.receiptThumb')
+    await expect(thumbs).toHaveCount(1)
+    await page.getByLabel('Message tutor').evaluate((el, data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      const file = new File([bytes], 'pasted.png', { type: 'image/png' })
+      const transfer = new DataTransfer()
+      transfer.items.add(file)
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    }, png)
+    await expect(thumbs).toHaveCount(2)
+    await tray.getByRole('button', { name: 'Remove pasted.png' }).click()
+    await expect(thumbs).toHaveCount(1)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('what is in this image')
+    await composer.press('Enter')
+    await expect(page.getByText('I see a test image.', { exact: true })).toBeVisible()
+    expect(imageCounts.at(-1)).toBe(1)
+    await expect(page.locator('.userTurn .userAttachment')).toHaveCount(1)
+    await page.reload()
+    await expect(page.locator('.userTurn .userAttachment')).toHaveCount(1)
+    const turns = (await app.inject('/api/workspace')).json().turns
+    expect(turns.at(-1).attachments).toEqual([
+      expect.objectContaining({ noteName: 'one.png' }),
+    ])
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Orchestrator sees the study queue and archives a queued card only after confirmation', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'main', title: 'Study session', mode: 'learn', problem: '', draft: '' },
+    })
+    const card = await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: {
+        id: 'queued-card',
+        title: 'Queued lesson',
+        problem: 'Prove the queued statement.',
+        mode: 'learn',
+        cardKind: 'lesson',
+        parent: 'main',
+        parentRevision: 0,
+      },
+    })
+    expect(card.statusCode, card.body).toBe(200)
+    const paused = await app.inject({
+      method: 'PATCH',
+      url: '/api/blocks/queued-card',
+      payload: { revision: 0, action: 'pause' },
+    })
+    expect(paused.statusCode, paused.body).toBe(200)
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('remove queued lesson: queued-card')
+    await composer.press('Enter')
+    const confirm = page.getByLabel('Suggested card archive')
+    await expect(confirm).toBeVisible()
+    await expect(confirm).toContainText('Queued lesson')
+    const planner = page.getByLabel('Today planner')
+    await expect(planner.getByRole('region', { name: 'Study queue' })).toContainText('Queued lesson')
+    const queue = await app.inject('/api/workspace')
+    expect(queue.json().studyQueue.some((item: { blockId: string }) => item.blockId === 'queued-card')).toBe(true)
+    await confirm.getByRole('button', { name: 'Archive card' }).click()
+    await expect(confirm.getByText('Archived', { exact: true })).toBeVisible()
+    await expect(planner.getByRole('region', { name: 'Study queue' })).toHaveCount(0)
+    const after = await app.inject('/api/workspace')
+    expect(after.json().studyQueue.some((item: { blockId: string }) => item.blockId === 'queued-card')).toBe(false)
+    const block = await app.inject('/api/blocks/queued-card')
+    expect(block.statusCode).toBe(200)
+    expect(block.json().title).toBe('Queued lesson')
   } finally {
     app.server.closeAllConnections()
     await app.close()

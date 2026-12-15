@@ -3,7 +3,7 @@ import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
-import type { SearchHit } from '../shared/chat.ts'
+import { CHAT_UPLOADS_COURSE, type SearchHit } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 
 type Store = ReturnType<typeof registerStudy>
@@ -19,6 +19,21 @@ type FileRow = {
   createdAt: number
 }
 const MAX_BYTES = 32_000_000
+const MAX_CHAT_UPLOAD = 8_000_000
+
+function imageMime(buf: Buffer) {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+    return 'image/png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+    return 'image/jpeg'
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    buf.subarray(8, 12).toString('latin1') === 'WEBP'
+  )
+    return 'image/webp'
+  return null
+}
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -208,7 +223,9 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     }
   }
   function courseNote() {
-    const courses = db.prepare('SELECT id,title FROM courses ORDER BY title').all() as {
+    const courses = db
+      .prepare('SELECT id,title FROM courses WHERE id NOT IN (?) ORDER BY title')
+      .all(CHAT_UPLOADS_COURSE) as {
       id: string
       title: string
     }[]
@@ -226,9 +243,9 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
   app.get('/api/courses', async () =>
     db
       .prepare(
-        'SELECT c.id,c.title,(SELECT COUNT(*) FROM files f WHERE f.courseId=c.id) AS fileCount FROM courses c ORDER BY c.title',
+        'SELECT c.id,c.title,(SELECT COUNT(*) FROM files f WHERE f.courseId=c.id) AS fileCount FROM courses c WHERE c.id!=? ORDER BY c.title',
       )
-      .all(),
+      .all(CHAT_UPLOADS_COURSE),
   )
   app.post('/api/courses', async (req) => {
     const b = body(req.body)
@@ -315,14 +332,69 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     const row = getFile(id(req.params.id))
     const path = join(filesDir, row.storageKey)
     if (!existsSync(path)) fail(404, 'Original missing')
+    const buf = readFileSync(path)
     const mime =
       row.kind === 'pdf'
         ? 'application/pdf'
         : row.kind === 'image'
-          ? 'image/png'
+          ? (imageMime(buf) ?? 'image/png')
           : 'text/plain; charset=utf-8'
     res.header('Content-Type', mime)
-    return res.send(readFileSync(path))
+    return res.send(buf)
+  })
+  app.post(
+    '/api/chat-uploads',
+    { bodyLimit: MAX_CHAT_UPLOAD + 1024 },
+    async (req) => {
+      const buf = req.body as Buffer
+      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_CHAT_UPLOAD)
+        fail(400, 'Image must be under 8 MB')
+      const mime = imageMime(buf)
+      if (!mime) fail(400, 'Upload a PNG, JPEG or WebP image')
+      const rawName = typeof req.query === 'object' && req.query && 'name' in req.query
+        ? String((req.query as { name?: unknown }).name ?? '')
+        : ''
+      const name = rawName.replaceAll(/[/\\]/g, ' ').slice(0, 300).trim() || 'uploaded-image'
+      const key = randomUUID()
+      const hash = createHash('sha256').update(buf).digest('hex')
+      const now = Date.now()
+      writeFileSync(join(filesDir, key), buf, { mode: 0o600 })
+      atomic(() => {
+        db.prepare('INSERT OR IGNORE INTO courses(id,title) VALUES(?,?)').run(
+          CHAT_UPLOADS_COURSE,
+          'Chat uploads',
+        )
+        db.prepare(
+          `INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt)
+           VALUES(?,?,?,?,?,?,?,?,?)`,
+        ).run(key, CHAT_UPLOADS_COURSE, name, 'image', 'material', 'ready', hash, key, now)
+        db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(key, 1, '')
+        db.prepare('INSERT INTO chat_uploads(fileId,name,createdAt) VALUES(?,?,?)').run(
+          key,
+          name,
+          now,
+        )
+      })
+      return { fileId: key, name, mime }
+    },
+  )
+  app.delete<{ Params: { id: string } }>('/api/chat-uploads/:id', async (req) => {
+    const fileId = id(req.params.id)
+    const row = db.prepare('SELECT turnId FROM chat_uploads WHERE fileId=?').get(fileId) as
+      | { turnId: string | null }
+      | undefined
+    if (!row) fail(404, 'Unknown upload')
+    if (row.turnId) fail(409, 'Upload was already sent')
+    atomic(() => {
+      db.prepare('DELETE FROM chat_uploads WHERE fileId=?').run(fileId)
+      db.prepare('DELETE FROM pages WHERE fileId=?').run(fileId)
+      db.prepare('DELETE FROM pages_fts WHERE fileId=?').run(fileId)
+      db.prepare('DELETE FROM files WHERE id=?').run(fileId)
+    })
+    try {
+      unlinkSync(join(filesDir, fileId))
+    } catch {}
+    return { ok: true }
   })
   app.get<{ Params: { id: string; n: string } }>('/api/files/:id/pages/:n', async (req) => {
     const row = getFile(id(req.params.id))
@@ -458,8 +530,8 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
           list.map((t) => t ?? ''),
         )
       const insBlock = db.prepare(
-        `INSERT OR IGNORE INTO blocks(id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash,assistanceUsed)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR IGNORE INTO blocks(id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash,assistanceUsed,archivedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       for (const bl of blocks) {
         id(bl.id)
@@ -478,6 +550,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
             (bl.updatedAt as number) ?? 0,
             (bl.creationHash as string) ?? '',
             (bl.assistanceUsed as number) ?? 0,
+            (bl.archivedAt as number) ?? null,
           ).changes,
         )
       }

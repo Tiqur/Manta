@@ -89,6 +89,50 @@ export function taskChangeTool(db: DatabaseSync, offer: (artifact: ToolArtifact)
   }
 }
 
+export function cardArchiveTool(db: DatabaseSync, offer: (artifact: ToolArtifact) => boolean): AgentTool {
+  return {
+    name: 'offer_card_archive',
+    label: 'Archive queued card',
+    description:
+      'On explicit learner request to remove/archive a queued study card, propose archiving it. Use the blockId from the Study queue section in context; ask if ambiguous. Only paused cards outside practice sets are eligible. The learner must confirm in the card. Archiving removes it from the Study queue but preserves its transcript and study evidence.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['blockId'],
+      properties: { blockId: { type: 'string', maxLength: 128 } },
+    },
+    execute: async (_, input: unknown) => {
+      const { blockId } = (input ?? {}) as Record<string, unknown>
+      const card = typeof blockId === 'string' && blockId.length <= 128
+        ? (db
+            .prepare(
+              `SELECT b.title,b.status,b.archivedAt,ap.assignmentId
+               FROM blocks b JOIN study_cards c ON c.blockId=b.id
+               LEFT JOIN assignment_parts ap ON ap.blockId=b.id WHERE b.id=?`,
+            )
+            .get(blockId) as
+            | { title: string; status: string; archivedAt: number | null; assignmentId: string | null }
+            | undefined)
+        : undefined
+      const ok =
+        !!card &&
+        typeof card.title === 'string' &&
+        card.status === 'paused' &&
+        !card.archivedAt &&
+        !card.assignmentId &&
+        offer({ type: 'card-archive', blockId: String(blockId), title: card.title })
+      return {
+        content: [{
+          type: 'text' as const,
+          text: ok
+            ? 'Archive confirmation offered; nothing archived yet.'
+            : 'Cannot archive that card. Use a paused queued study card blockId from Study queue; active, finished, already archived and practice-set cards are ineligible.',
+        }],
+        details: {},
+        isError: !ok,
+      }
+    },
+  }
+}
+
 export function offerContext(db: DatabaseSync, blockId: string, now: number) {
   if (db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(blockId)) return ''
   const day = studyDayKey(now, studyDayStartHour(db))

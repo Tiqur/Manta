@@ -7,6 +7,7 @@ import {
   Bookmark,
   Brain,
   BookOpen,
+  ImagePlus,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -245,6 +246,28 @@ function TaskChangeCard({ change, refresh }: {
   </article>
 }
 
+function CardArchiveCard({ change, refresh }: {
+  change: Extract<NonNullable<Message['artifact']>, { type: 'card-archive' }>
+  refresh?: () => void
+}) {
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  return <article className="studyCard" aria-label="Suggested card archive">
+    <div>
+      <small>Remove from Study queue · keeps transcript and evidence</small>
+      <div>{change.title}</div>
+    </div>
+    <button className="primary" disabled={!refresh || state === 'saving' || state === 'saved'} onClick={async () => {
+      setState('saving')
+      try {
+        await api(`blocks/${encodeURIComponent(change.blockId)}/archive`, {})
+        setState('saved')
+        refresh?.()
+      } catch { setState('error') }
+    }}>{state === 'saved' ? 'Archived' : state === 'saving' ? 'Archiving…' : 'Archive card'}</button>
+    {state === 'error' && <p role="alert">Could not archive this card.</p>}
+  </article>
+}
+
 function StudyCardBrief({ text }: { text: string }) {
   return (
     <details className="studyBriefDropdown studyCardBrief">
@@ -263,6 +286,7 @@ function ArtifactView({
   onAddTasks,
   onSaveProfile,
   onTaskChanged,
+  onCardArchived,
 }: {
   artifact: Message['artifact']
   onOpen?: (fileId: string, page: number) => void
@@ -272,6 +296,7 @@ function ArtifactView({
   onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
   onSaveProfile?: (offer: ProfileOffer) => Promise<void>
   onTaskChanged?: () => void
+  onCardArchived?: () => void
 }) {
   if (!artifact || artifact.type === 'usage') return null
   if (artifact.type === 'memory') return (
@@ -287,6 +312,7 @@ function ArtifactView({
       <Prose text={artifact.text} />
     </section>
   if (artifact.type === 'task-change') return <TaskChangeCard change={artifact} refresh={onTaskChanged} />
+  if (artifact.type === 'card-archive') return <CardArchiveCard change={artifact} refresh={onCardArchived} />
   if (artifact.type === 'profile-offer')
     return <ProfileOfferCard offer={artifact} onSaveProfile={onSaveProfile} />
   if (artifact.type === 'task-offer')
@@ -725,6 +751,7 @@ function Turns({
   onAddTasks,
   onSaveProfile,
   onTaskChanged,
+  onCardArchived,
   orchestrator = false,
   onEdit,
   onRetry,
@@ -740,6 +767,7 @@ function Turns({
   onAddTasks?: (tasks: TaskOffer['tasks']) => Promise<void>
   onSaveProfile?: (offer: ProfileOffer) => Promise<void>
   onTaskChanged?: () => void
+  onCardArchived?: () => void
   orchestrator?: boolean
   onEdit?: (text: string, turnId?: string) => boolean
   onRetry?: (text: string) => void
@@ -782,11 +810,13 @@ function Turns({
                 ))}
               </div>
             )}
-            <div className="user">{m.text}</div>
-            <div className="turnActions userTurnActions">
-              <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>
-              {onEdit && m.turnId && <button aria-label="Edit message" title="Edit message" onClick={() => setEditing({ index: i, original: m.text, text: m.text })}><Pencil /></button>}
-            </div>
+            {m.text && <div className="user">{m.text}</div>}
+            {(m.text || m.attachments?.length) && (
+              <div className="turnActions userTurnActions">
+                {m.text && <button aria-label="Copy message" title="Copy message" onClick={() => copy(m.text)}><Copy /></button>}
+                {onEdit && m.turnId && m.text.trim() && <button aria-label="Edit message" title="Edit message" onClick={() => setEditing({ index: i, original: m.text, text: m.text })}><Pencil /></button>}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -804,6 +834,7 @@ function Turns({
             onAddTasks={onAddTasks}
             onSaveProfile={onSaveProfile}
             onTaskChanged={onTaskChanged}
+            onCardArchived={onCardArchived}
           />
         )}
         {m.summary !== undefined ? (
@@ -925,6 +956,55 @@ function App() {
   const [includeArmed, setIncludeArmed] = useState(true)
   const [stagedReceipts, setStagedReceipts] = useState<StagedReceipt[]>([])
   const [allReceipts, setAllReceipts] = useState<StagedReceipt[]>([])
+  const [chatUploads, setChatUploads] = useState<{ fileId: string; name: string }[]>([])
+  const chatUploadsRef = useRef<{ fileId: string; name: string }[]>([])
+  const [uploadingImages, setUploadingImages] = useState(0)
+  const chatUploadInput = useRef<HTMLInputElement>(null)
+  function setUploads(rows: { fileId: string; name: string }[]) {
+    chatUploadsRef.current = rows
+    setChatUploads(rows)
+  }
+  async function addChatUpload(file: File) {
+    if (demo) return
+    if (chatUploadsRef.current.length >= 4) {
+      fail('Up to 4 images can be attached to one message.')
+      return
+    }
+    if (file.size > 8_000_000) {
+      fail('Images must be under 8 MB.')
+      return
+    }
+    setUploadingImages((n) => n + 1)
+    fail('')
+    try {
+      const name = file.name || 'uploaded-image.png'
+      const res = await fetch(`/api/chat-uploads?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'x-manta': '1', 'Content-Type': 'application/octet-stream' },
+        body: file,
+      })
+      if (!res.ok) throw Error()
+      const uploaded = (await res.json()) as { fileId: string; name: string }
+      if (chatUploadsRef.current.length >= 4) {
+        void api(`chat-uploads/${encodeURIComponent(uploaded.fileId)}`, {}, 'DELETE').catch(() => {})
+        fail('Up to 4 images can be attached to one message.')
+        return
+      }
+      setUploads([...chatUploadsRef.current, { fileId: uploaded.fileId, name: uploaded.name }])
+    } catch {
+      fail('Could not upload that image. Use a PNG, JPEG or WebP under 8 MB.')
+    } finally {
+      setUploadingImages((n) => n - 1)
+    }
+  }
+  async function removeChatUpload(fileId: string) {
+    setUploads(chatUploadsRef.current.filter((u) => u.fileId !== fileId))
+    try {
+      await api(`chat-uploads/${encodeURIComponent(fileId)}`, {}, 'DELETE')
+    } catch {
+      // If the server already claimed it, the message state will reconcile on reload.
+    }
+  }
   const [notebookFileId, setNotebookFileId] = useState<string | null>(null)
   const loadReceipts = () =>
     void api('relay/receipts')
@@ -1340,7 +1420,9 @@ function App() {
     }
   }
   async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message', withoutPages = false, editTurnId?: string) {
-    if (busy || addingTask || !input.trim() || !personal.ready) return
+    const pendingUploads =
+      !demo && !temp && intent === 'message' && !editTurnId ? chatUploadsRef.current : []
+    if (busy || addingTask || (!input.trim() && !pendingUploads.length) || !personal.ready) return
     const addTask =
       !demo &&
       !temp &&
@@ -1371,8 +1453,10 @@ function App() {
       wait(true)
       pinned.current = true
       try {
-        const previewAttachments: TurnAttachment[] =
-          intent === 'message' && !withoutPages && includePagesRef.current && personal.active
+        const uploadIds = pendingUploads.map((u) => u.fileId)
+        const previewAttachments: TurnAttachment[] = [
+          ...pendingUploads.map((u) => ({ fileId: u.fileId, noteName: u.name })),
+          ...(intent === 'message' && !withoutPages && includePagesRef.current && personal.active
             ? stagedReceipts
                 .filter((r) => r.targetBlockId === personal.active!.id && r.fileId)
                 .slice(0, 4)
@@ -1382,7 +1466,8 @@ function App() {
                   noteName: r.noteName,
                   pageNum: r.pageNum,
                 }))
-            : []
+            : []),
+        ]
         await personal.submit(
           resolvedChoice(role),
           input,
@@ -1394,6 +1479,8 @@ function App() {
           withoutPages,
           previewAttachments.length ? previewAttachments : undefined,
           () => {
+            if (uploadIds.length)
+              setUploads(chatUploadsRef.current.filter((u) => !uploadIds.includes(u.fileId)))
             if (!previewAttachments.length) return
             setStagedReceipts((rows) =>
               rows.filter(
@@ -1402,6 +1489,7 @@ function App() {
             )
           },
           editTurnId,
+          uploadIds.length ? uploadIds : undefined,
         )
         if (intent === 'message') setTarget('')
         loadReceipts()
@@ -1534,6 +1622,16 @@ function App() {
     return (
       <form
         className="composer"
+        onPaste={(e) => {
+          if (temp || demo) return
+          const files = Array.from(e.clipboardData.items)
+            .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+            .map((item) => item.getAsFile())
+            .filter((file): file is File => !!file)
+          if (!files.length) return
+          e.preventDefault()
+          for (const file of files) void addChatUpload(file)
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           if (busy && personal.stopper) personal.stopper()
@@ -1541,6 +1639,17 @@ function App() {
           else void send(text, temp)
         }}
       >
+        <input
+          ref={chatUploadInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            for (const file of Array.from(e.target.files ?? [])) void addChatUpload(file)
+            e.target.value = ''
+          }}
+        />
         <textarea
           disabled={(!personal.loaded && !demo) || !!personal.viewing}
           rows={1}
@@ -1576,6 +1685,17 @@ function App() {
                 <button type="button" title="Notebook preview" onClick={() => show('Notebook')}>
                   <NotebookPen />
                 </button>
+                {!demo && (
+                  <button
+                    type="button"
+                    title={uploadingImages ? 'Uploading image…' : 'Upload image'}
+                    aria-label="Upload image"
+                    disabled={busy || uploadingImages > 0 || chatUploads.length >= 4}
+                    onClick={() => chatUploadInput.current?.click()}
+                  >
+                    <ImagePlus />
+                  </button>
+                )}
                 {!demo && targets.length > 0 && (
                   <select
                     aria-label="Assess this submission"
@@ -1608,7 +1728,7 @@ function App() {
             aria-label={busy ? 'Stop' : 'Send'}
             className="send"
             onMouseDown={(e) => e.preventDefault()}
-            disabled={!personal.ready || (!busy && !text.trim())}
+            disabled={!personal.ready || (!busy && !text.trim() && (temp || chatUploads.length === 0))}
           >
             {busy ? <Square size={14} /> : <ArrowUp />}
           </button>
@@ -1929,6 +2049,7 @@ function App() {
                         onAddTasks={!busy ? addOfferedTasks : undefined}
                         onSaveProfile={!busy ? saveProfileOffer : undefined}
                         onTaskChanged={!busy ? () => refreshPlan((n) => n + 1) : undefined}
+                        onCardArchived={!busy ? () => { refreshPlan((n) => n + 1); void personal.reload(true) } : undefined}
                       />
                     </div>
                   </section>
@@ -2250,6 +2371,7 @@ function App() {
                           onAddTasks={!busy && !demo ? addOfferedTasks : undefined}
                           onSaveProfile={!busy && !demo ? saveProfileOffer : undefined}
                           onTaskChanged={!busy && !personal.inCard ? () => refreshPlan((n) => n + 1) : undefined}
+                          onCardArchived={!busy && !personal.inCard ? () => { refreshPlan((n) => n + 1); void personal.reload(true) } : undefined}
                           onOpenCitation={openViewer}
                           onOpenNotebook={setNotebookFileId}
                         />
@@ -2510,6 +2632,37 @@ function App() {
                           </span>
                         )
                       })}
+                    </div>
+                  </div>
+                )}
+                {!demo && (chatUploads.length > 0 || uploadingImages > 0) && (
+                  <div className="receiptTray uploadTray" aria-label="Uploaded images">
+                    <div className="receiptList">
+                      {chatUploads.map((u) => (
+                        <span className="receiptThumb attached" key={u.fileId}>
+                          <button
+                            type="button"
+                            className="receiptPreview"
+                            title={`Open ${u.name}`}
+                            aria-label={`Open ${u.name}`}
+                            onClick={() => setNotebookFileId(u.fileId)}
+                          >
+                            <span className="receiptThumbBox">
+                              <ReceiptThumb fileId={u.fileId} />
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="receiptRemove"
+                            aria-label={`Remove ${u.name}`}
+                            title="Remove image"
+                            onClick={() => void removeChatUpload(u.fileId)}
+                          >
+                            <X />
+                          </button>
+                        </span>
+                      ))}
+                      {uploadingImages > 0 && <small>Uploading image…</small>}
                     </div>
                   </div>
                 )}
