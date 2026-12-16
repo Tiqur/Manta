@@ -3602,6 +3602,7 @@ function App() {
               )}
               {panel === 'Courses' && (
                 <CoursesPanel
+                  choice={resolvedChoice('orchestrator')}
                   fail={fail}
                   openViewer={openViewer}
                   openBlock={(blockId) => {

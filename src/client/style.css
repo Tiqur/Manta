@@ -579,6 +579,45 @@ strong {
   font: 12px var(--chrome);
   color: var(--muted);
 }
+.topic.courseFile {
+  display: block;
+  text-align: left;
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.courseFile span { display: block; margin-bottom: 4px; }
+.settingsTabs.courseTabs { flex-wrap: wrap; }
+.coursePlan {
+  border: 0;
+  margin: 0;
+  padding: 0 0 24px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.coursePlan small { color: var(--sub); }
+.coursePlan label, .coursePlan summary { display: block; padding-block: 6px; }
+.coursePlan summary { display: list-item; cursor: pointer; }
+.coursePlan button { white-space: normal; text-align: left; }
+.coursePlan textarea, .coursePlan input:not([type=checkbox]), .coursePlan select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  color: var(--text);
+  background: var(--study-bg);
+  border-radius: 8px;
+  margin: 5px 0;
+  resize: vertical;
+}
+.coursePlan .row > * { flex: 1 1 130px; }
+.coursePlan details { padding: 8px; border-block-start: 1px solid var(--line); }
+.drawer h3 { overflow-wrap: anywhere; }
 .topic[aria-current] {
   color: var(--study-text);
   background: var(--study-bg);

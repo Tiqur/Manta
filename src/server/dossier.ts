@@ -6,6 +6,7 @@ import {
   type TargetSchedule,
 } from './reviews.ts'
 import { taskState } from './today.ts'
+import { agenda } from './agenda.ts'
 import { listSessionDigests } from './sessions.ts'
 
 export function dossierLimit(window: number) {
@@ -229,7 +230,7 @@ function rollupSummary(rollup: Rollup) {
 export function buildSemesterDossier(
   db: DatabaseSync,
   now: number,
-  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number } = {},
+  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number; availableMinutes?: number } = {},
 ): string {
   const startHour = studyDayStartHour(db)
   const today = studyDayKey(now, startHour)
@@ -278,6 +279,7 @@ export function buildSemesterDossier(
   }
 
   const { tasks: rawTasks, schedules } = taskState(db, now)
+  const milestones = agenda(db, now, opts.availableMinutes, schedules)
   const tasks = rawTasks as unknown as TaskRow[]
   const taskOrder = new Map(tasks.map((t, i) => [t.id, i]))
   const dismissed = (task: TaskRow) => hasDismissed && Number(task.dismissed) === 1
@@ -671,6 +673,7 @@ export function buildSemesterDossier(
       .map(([mode, count]) => `${mode}(${count})`)
     const header = lines.splice(0)
     lines.push(`Study day: ${today}`)
+    if (milestones) lines.push('## Upcoming milestones', fitDossier(milestones, Math.max(1, Math.floor(capTokens / 5))))
 
     if (
       dueTargets.length ||

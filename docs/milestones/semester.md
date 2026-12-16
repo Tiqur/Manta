@@ -90,6 +90,8 @@ Conversion decision: local opt-in only (never imported), OpenRouter vision via e
 
 ## MP5
 
+Courses → Brief uses one explicit Build/Update request to the selected Orchestrator with text excerpts (up to 30 recent non-solution documents, first 20 pages each, ~42k content characters total), course notes, existing target titles and current accepted analysis. Document type is inferred, without required upload slots. This is a sample, not exhaustive textbook processing. Review before saving. Confirmed context, not page images, goes into planning within budget. Changed sources suspend stale analysis. Course PDFs have a 256 MB upload limit; the JSON archive remains bounded (400 MB including base64). Messages are separate from course materials.
+
 **Course grounding** — tracks 3.3–3.4, 6.2. Add outline navigation and chapter/subsection ordering from explicit sources. Preserve unsectioned material. Propose target kind, title, section, source file/page and prerequisite links; validate all references within course, deduplicate and let the learner edit/select before committing.
 
 - `compile-brief` proposes syllabus scope, sequence, notation and weights (≤2,000 characters) plus candidate dates for MP6. `analyze-exams` proposes exam format, proof expectations, recurring combinations and traps (≤2,500 characters). Keep citations and sample count; distinguish same-professor evidence, other-professor analogies and uncertainty. One exam is an example, not a rule.
@@ -98,6 +100,8 @@ Conversion decision: local opt-in only (never imported), OpenRouter vision via e
 **Pass:** broken outline, duplicate target, wrong course/page, solution-only sources, conflicting dates, one vs multiple professors, stale source, manual edit race, provider failure and archive restore. No targets or dates created on proposal alone. An accepted brief fits the dossier without displacing Today.
 
 ## MP6
+
+Courses → Calendar groups assessments by local month. Save confirms the dates and optionally archives selected dated study notes. The ramp below is a baseline; adjust priority using delayed independent performance, missed/assisted attempts, shared scope and due reviews. Keep older material in rotation. Homework is optional; its absence has no penalty. `src/server/agenda.ts` estimates one pass using comparable completed cards and explicitly leaves unknown costs unpriced.
 
 **Deadlines and feasible planning** — tracks 4.1, 4.4, calendar parts of 6.7. Add course milestones for quizzes, midterms, finals and homework. Store local calendar date, kind, title, optional weight, explicit scope, notes, archive state and source. Unknown scope is distinct from explicitly cumulative. Validate section/target union in the same course; exclude excluded targets. Review proposed syllabus dates before insertion. Link or supersede duplicate notes with confirmation. Never infer a confirmed exam from chat.
 

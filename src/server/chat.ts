@@ -143,16 +143,16 @@ export function registerChat(
     const row=store.db.prepare(`SELECT createdAt,artifacts FROM turns WHERE blockId=? AND status='complete'
       AND artifacts LIKE '%"type":"plan-trace"%' ORDER BY ordinal DESC LIMIT 1`).get(id)
     const trace=parseArtifacts(row?.artifacts)?.find(a=>a.type==='plan-trace')
-    if (!row || !trace?.minutes) return ''
+    if (!row || !trace?.minutes) return undefined
     const elapsed=Math.max(0,(now-Number(row.createdAt))/60000)
     const last=store.db.prepare(`SELECT b.elapsedMs,b.assistanceUsed FROM blocks b JOIN study_cards c ON b.id=c.blockId
       WHERE c.parentId=? AND b.status='finished' AND b.updatedAt>=? ORDER BY b.updatedAt DESC LIMIT 1`).get(id,row.createdAt)
     const slow=!!last && (last.assistanceUsed===1 || Number(last.elapsedMs)>45*60000)
     const plan=pacing(trace.minutes,trace.energy==='tired',elapsed,slow)
-    return `\nSession timing: ${plan.remaining} minutes left including breaks. ${plan.remaining ? `Next focus ≤${plan.next} minutes, ≤${plan.steps} tasks. ${slow?'Last phase ran long or needed help; reduce scope. ':''}Adapt to latest fatigue and recorded outcomes, take breaks between phases.`:'Budget exhausted. Wrap up instead of offering more work unless learner extends the session.'}`
+    return {minutes:plan.remaining,prompt:`\nSession timing: ${plan.remaining} minutes left including breaks. ${plan.remaining ? `Next focus ≤${plan.next} minutes, ≤${plan.steps} tasks. ${slow?'Last phase ran long or needed help; reduce scope. ':''}Adapt to latest fatigue and recorded outcomes, take breaks between phases.`:'Budget exhausted. Wrap up instead of offering more work unless learner extends the session.'}`}
   }
   function select(model: {contextWindow?:number;maxTokens?:number}, start: Parameters<typeof buildContextChat>[1],
-    s: Parameters<typeof buildContextChat>[2] & {blockId:string}, images: number, policy: ReturnType<typeof access>,
+    s: Parameters<typeof buildContextChat>[2] & {blockId:string,planSession?:PlanSessionOptions}, images: number, policy: ReturnType<typeof access>,
     memory: ReturnType<typeof planningMemory> | undefined, now: number) {
     const window = model.contextWindow ?? 32000
     const reserve = Math.min(model.maxTokens ?? 4096,8192)
@@ -160,9 +160,12 @@ export function registerChat(
     const problem = policy.cold ? policy.problem : start.problem
     const available = window-reserve-overhead-images*IMAGE_TOKEN_ESTIMATE-estimateDossierTokens(problem)-estimateDossierTokens(s.text)
     const limit = Math.min(dossierLimit(window),available)
-    const dynamic = memory ? memory.prompt+remainingPlan(s.blockId,now) : ''
-    const notes = estimateDossierTokens(dynamic) < limit/2 ? dynamic : ''
-    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
+    const remaining=memory&&!s.planSession?remainingPlan(s.blockId,now):undefined
+    const dynamic = memory ? memory.prompt+(remaining?.prompt??'') : ''
+    const timing = estimateDossierTokens(dynamic) < limit/2 ? dynamic : ''
+    const courses=policy.planner?courseContext(store.db):''
+    const notes=timing+(estimateDossierTokens(courses)<limit/4?courses:'')
+    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{availableMinutes:s.planSession?.minutes??remaining?.minutes,contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
     const input = policy.cold ? {topic:start.topic,problem,history:[]} : {...start,dossier}
     const chat = buildContextChat(model,input,s,images)
     const kept = chat.messages.filter(m=>m.role==='user').length-1
@@ -521,3 +524,4 @@ export function registerChat(
     },
   }
 }
+import {courseContext} from './course-plan.ts'

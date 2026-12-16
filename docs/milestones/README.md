@@ -1,6 +1,6 @@
 # What to work on
 
-**Next: MP4 independent 57+ review.** [Review findings and reproduction](review-mp1-3.md) cover session orchestration (60+), M11e.4 (52+) and MP1–3. The five reproduced blockers were corrected and rechecked.
+**MP4–6 independent reviews on hold by request.** [Review findings and reproduction](review-mp1-3.md) cover session orchestration (60+), M11e.4 (52+) and MP1–3. The five reproduced blockers were corrected and rechecked.
 
 | Order | Work package | Build / independent review index | State |
 |---|---|---|---|
@@ -8,8 +8,8 @@
 | [MP2](semester.md#mp2) | Context isolation, Orchestrator tools, budgets, caching and inspector | 43+ / 55+ | Reviewed · isolation fixed |
 | [MP3](semester.md#mp3) | Memory lifecycle, lazy rollover and adaptive study duration | 40+ / 52+ | Reviewed · expiry conflict fixed |
 | [MP4](semester.md#mp4) | Source library, vision transcription and search (M10e.1) | 47+ / 57+ | Implemented · vision provider mocked, review pending |
-| [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Planned |
-| [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Planned |
+| [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Implemented · provider mocked |
+| [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Implemented · review pending |
 | [MP7](semester.md#mp7) | Difficulty evidence and shared readiness policy | 52+ / 60+ | Planned |
 | [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Planned |
 | [MP9](semester.md#mp9) | Course drill-down, heatmap and learning outcomes (M13) | 41+ / 52+ | Planned |

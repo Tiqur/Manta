@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
 import { ConversionSettings, PageEditor } from './Sources.tsx'
-import type { SearchHit } from '../shared/chat.ts'
+import type { Choice, SearchHit } from '../shared/chat.ts'
+import {CoursePlan} from './CoursePlan.tsx'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 type Course = { id: string; title: string; fileCount: number }
@@ -75,7 +76,7 @@ export function CoveragePanel({
       .then((r) => setRows(r as CoverageRow[]))
       .catch(() => fail('Could not load coverage.'))
   }, [courseId, group, dueOnly, fail])
-  const groups = [...new Set(rows.map((r) => r.group))]
+  const groups = [...new Set(rows.map((r) => r.group))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
   return (
     <section aria-label="Course coverage">
       <h3>Coverage</h3>
@@ -141,10 +142,12 @@ export function CoveragePanel({
 }
 
 export function CoursesPanel({
+  choice,
   fail,
   openViewer,
   openBlock,
 }: {
+  choice:Choice
   fail: (s: string) => void
   openViewer: (fileId: string, page: number) => void
   openBlock?: (blockId: string) => void
@@ -152,7 +155,12 @@ export function CoursesPanel({
   const [courses, setCourses] = useState<Course[]>([])
   const [selected, setSelected] = useState('')
   const [files, setFiles] = useState<FileMeta[]>([])
-  const [coverage, setCoverage] = useState(false)
+  const [view,setView]=useState('Materials')
+  const [citation,inspect]=useState<{fileId:string,page:number}>()
+  const [messages,setMessages]=useState<(FileMeta & {courseId:string})[]>([])
+  const [busy,setBusy]=useState(false)
+  const latest=useRef('')
+  latest.current=selected
   const [title, setTitle] = useState('')
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -168,14 +176,15 @@ export function CoursesPanel({
       setFiles([])
       return
     }
-    setFiles((await api(`courses/${courseId}/files`)) as FileMeta[])
+    const rows=await api(`courses/${courseId}/files`) as FileMeta[]
+    if(latest.current===courseId)setFiles(rows)
   }
   useEffect(() => {
     void loadCourses()
-      .then(loadFiles)
       .catch(() => fail('Could not load courses.'))
   }, [])
   useEffect(() => {
+    setFiles([]);setHits([]);setQuery('')
     void loadFiles(selected).catch(() => fail('Could not load files.'))
   }, [selected])
   async function addCourse() {
@@ -187,33 +196,40 @@ export function CoursesPanel({
       })) as Course
       setTitle('')
       await loadCourses(course.id)
-      setCoverage(false)
+      setView('Materials')
     } catch {
       fail('Could not add that course.')
     }
   }
   async function addFile(file: File | undefined, role: string) {
     if (!file || !selected) return
+    setBusy(true)
     try {
       await upload(selected, file, role)
       await loadFiles(selected)
       await loadCourses(selected)
     } catch {
-      fail('Upload failed. Supported types are PDF, plain text and PNG/JPEG images up to 32 MB.')
-    }
+      fail('Upload failed. PDFs up to 256 MB; text and PNG/JPEG up to 32 MB.')
+    }finally{setBusy(false)}
   }
   async function search() {
     try {
       const res = (await api(
         `search?q=${encodeURIComponent(query)}${selected ? `&courseId=${selected}` : ''}`,
       )) as { hits: SearchHit[] }
-      setHits(res.hits)
+      if(latest.current===selected)setHits(res.hits)
     } catch {
       fail('Search failed.')
     }
   }
   return (
     <>
+      <div className="settingsTabs" role="group" aria-label="Library">
+        <button aria-pressed={view!=='Messages'} onClick={()=>setView('Materials')}>Course files</button>
+        <button aria-pressed={view==='Messages'} onClick={async()=>{setView('Messages');try{setMessages(await api('message-files'))}catch{fail('Could not load message files.')}}}>Messages</button>
+      </div>
+      {view==='Messages'?<><p>Chat and notebook attachments stay out of course search and course updates.</p>
+      {messages.map(f=><button key={f.id} className="topic courseFile" onClick={()=>openViewer(f.id,1)}><span>{f.courseId==='chat-uploads'?'Chat':'Supernote'}</span>{f.name}</button>)}{!messages.length&&<p>No attachments yet.</p>}</>:<>
       <p>Upload course material. The tutor can search and cite these pages.</p>
       <ConversionSettings/>
       <form
@@ -229,12 +245,13 @@ export function CoursesPanel({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <button disabled={!title.trim()}>Add course</button>
+        <button disabled={busy||!title.trim()}>Add course</button>
       </form>
       {courses.map((c) => (
         <button
           key={c.id}
-          className="topic"
+          className="topic courseFile"
+          disabled={busy}
           aria-current={c.id === selected ? 'page' : undefined}
           onClick={() => setSelected(c.id)}
         >
@@ -244,11 +261,13 @@ export function CoursesPanel({
       ))}
       {selected && (
         <>
-          <div className="settingsTabs" role="group" aria-label="Course view">
-            <button aria-pressed={!coverage} onClick={() => setCoverage(false)}>Materials</button>
-            <button aria-pressed={coverage} onClick={() => setCoverage(true)}>Coverage</button>
+          <div className="settingsTabs courseTabs" role="group" aria-label="Course view">
+            {['Materials','Brief','Calendar','Coverage'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}
           </div>
-          {coverage ? <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} /> : <>
+          {view==='Brief'||view==='Calendar'?<>
+            {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
+            <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
+          </>:view==='Coverage' ? <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} /> : <>
           <form className="row" onSubmit={(e) => {
             e.preventDefault()
             void search()
@@ -267,7 +286,7 @@ export function CoursesPanel({
               <input
                 type="file"
                 accept=".pdf,.txt,.md,.png,.jpg,.jpeg"
-                onChange={(e) => void addFile(e.target.files?.[0], 'material')}
+                disabled={busy} onChange={(e) => {void addFile(e.target.files?.[0], 'material');e.target.value=''}}
               />
             </label>
             <label className="file">
@@ -275,13 +294,14 @@ export function CoursesPanel({
               <input
                 type="file"
                 accept=".pdf,.txt,.md,.png,.jpg,.jpeg"
-                onChange={(e) => void addFile(e.target.files?.[0], 'solutions')}
+                disabled={busy} onChange={(e) => {void addFile(e.target.files?.[0], 'solutions');e.target.value=''}}
               />
             </label>
           </div>
+          <small>{busy?'Uploading and indexing…':'PDF ≤ 256 MB · Text or image ≤ 32 MB'}</small>
           {files.map((f) => (
             <div className="row between" key={f.id}>
-              <button className="topic" onClick={() => openViewer(f.id, f.pageNumbers?.[0] ?? 1)}>
+              <button className="topic courseFile" onClick={() => openViewer(f.id, f.pageNumbers?.[0] ?? 1)}>
                 <span>
                   {f.kind} · p.{f.pageCount ?? 0}
                   {` · ${f.category ?? f.role}`}
@@ -321,6 +341,7 @@ export function CoursesPanel({
           </>}
         </>
       )}
+    </>}
     </>
   )
 }

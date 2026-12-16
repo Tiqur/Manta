@@ -154,10 +154,10 @@ test('desktop surfaces', async ({ page, browser }) => {
   // Staged Supernote page: the composer tray and relay drawer both get content.
   mkdirSync(join(dir, 'files'), { recursive: true })
   writeFileSync(join(dir, 'files', 'notebook-page'), await notebookPage(browser))
-  store.db.prepare("INSERT OR IGNORE INTO courses(id,title) VALUES('nb','Notebook captures')").run()
+  store.db.prepare("INSERT OR IGNORE INTO courses(id,title) VALUES('notebook-captures','Notebook captures')").run()
   store.db
     .prepare(
-      "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('notebook-page','nb','Algebra II page 3','image','material','ready','h','notebook-page',1)",
+      "INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES('notebook-page','notebook-captures','Algebra II page 3 · MockExamQuestions-with-a-very-long-unbroken-name.note','image','material','ready','h','notebook-page',1)",
     )
     .run()
   store.db.prepare("INSERT INTO pages(fileId,number,text) VALUES('notebook-page',1,'')").run()
@@ -189,6 +189,45 @@ test('desktop surfaces', async ({ page, browser }) => {
   await expect(page.getByRole('button', { name: /Linear Algebra/ })).toBeVisible()
   await expect(page.getByText('Coverage')).toBeVisible()
   await shot(page, 'desktop/11-courses')
+  const drawer=page.locator('.drawer')
+  const tab=async(name:string)=>drawer.getByRole('button',{name,exact:true}).click()
+  await tab('Messages')
+  await expect(drawer.getByText(/MockExamQuestions/)).toBeVisible()
+  await shot(page,'desktop/11-messages')
+  const themes=async(view:string)=>{
+    for(const theme of ['dracula','nord','gruvbox','manta']){
+      await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+      await shot(page,`course/${view}-${theme}`)
+      expect(await drawer.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true)
+    }
+  }
+  await themes('messages')
+  await tab('Course files')
+  await tab('Brief')
+  await drawer.getByLabel('Class notes').fill('Use the instructor’s notation for eigenspaces.')
+  await tab('Build course')
+  await expect(drawer.getByText('Suggested update')).toBeVisible()
+  await shot(page,'desktop/11-proposal')
+  await themes('proposal')
+  await drawer.getByRole('button',{name:/linear-algebra-notes/}).first().click()
+  await tab('Back to draft')
+  await tab('Use suggested brief and style')
+  await tab('Include date')
+  await tab('Save course')
+  await expect(drawer.getByText('Course saved')).toBeVisible()
+  await tab('Calendar')
+  await drawer.getByText(/2030-01-14 · Quiz/).click()
+  await drawer.getByLabel('Assessment date').fill('2030-01-16')
+  await tab('Save course')
+  await expect(drawer.getByText('Course saved')).toBeVisible()
+  await shot(page,'desktop/11-calendar')
+  await themes('calendar')
+  await tab('Materials')
+  await tab('Brief')
+  await expect(drawer.getByLabel('Course brief')).toHaveValue(/Eigenvalues/)
+  await tab('Update course')
+  await expect(drawer.getByText('Suggested update')).toBeVisible()
+  await tab('Materials')
   await page.getByText(/Vision transcription/).click()
   await shot(page,'desktop/11-conversion')
   await page.getByText(/Vision transcription/).click()

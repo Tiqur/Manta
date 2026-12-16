@@ -1,0 +1,51 @@
+import type { TargetKind } from './evidence.ts'
+export const kinds = ['quiz', 'midterm', 'final', 'homework'] as const
+export type Ref = { file: string; page: number }
+export type Deadline = {
+  title: string
+  date: string
+  kind: (typeof kinds)[number]
+  weight: number | null
+  scope: 'unknown' | 'cumulative' | 'selected'
+  sections: string[]
+  targets: string[]
+  exclude: string[]
+  notes: string
+  archived: boolean
+  source?: Ref
+}
+export const blankEvent = (): Deadline => ({
+  title: '',
+  date: '',
+  kind: 'quiz',
+  weight: null,
+  scope: 'unknown',
+  sections: [],
+  targets: [],
+  exclude: [],
+  notes: '',
+  archived: false,
+})
+export type Candidate = Ref & {
+  title: string
+  kind: TargetKind
+  section: string
+  prerequisite: string
+}
+export type Plan = {
+  brief: string
+  style: string
+  notes: string
+  refs: Ref[]
+  events: Deadline[]
+  stamp: string
+}
+export type Snapshot = {
+  plan: Plan
+  revision: string
+  stamp: string
+  agenda: string
+  files: { id: string; name: string; professor: string }[]
+  existing: { id: string; title: string; section: string | null }[]
+}
+export type Proposal = Pick<Plan, 'brief' | 'style' | 'refs' | 'events'> & { targets: Candidate[] }

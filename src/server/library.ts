@@ -5,6 +5,7 @@ import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
+import {registerPlans,type Compile} from './course-plan.ts'
 import { CHAT_UPLOADS_COURSE, type SearchHit } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 
@@ -20,7 +21,7 @@ type FileRow = {
   storageKey: string
   createdAt: number
 }
-const MAX_BYTES = 32_000_000
+const MAX_BYTES = 256_000_000
 const MAX_CHAT_UPLOAD = 8_000_000
 
 function imageMime(buf: Buffer) {
@@ -112,7 +113,7 @@ async function extract(
   }
 }
 
-export function registerLibrary(app: FastifyInstance, dir: string, store: Store, convert?: Convert) {
+export function registerLibrary(app: FastifyInstance, dir: string, store: Store, convert?: Convert, compile?:Compile) {
   const db = store.db
   const filesDir = join(dir, 'files')
   mkdirSync(filesDir, { recursive: true, mode: 0o700 })
@@ -134,6 +135,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
     return fileRow(key) ?? fail(404, 'Unknown file')
   }
   const sources = registerSources(app, db, filesDir, atomic, indexPages, convert)
+  const restorePlan=registerPlans(app,db,atomic,compile)
   const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
     JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
     WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`
@@ -236,7 +238,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   }
   function courseNote() {
     const courses = db
-      .prepare('SELECT id,title FROM courses WHERE id NOT IN (?) ORDER BY title')
+      .prepare("SELECT id,title FROM courses WHERE id NOT IN (?,'notebook-captures') ORDER BY title")
       .all(CHAT_UPLOADS_COURSE) as {
       id: string
       title: string
@@ -255,10 +257,11 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   app.get('/api/courses', async () =>
     db
       .prepare(
-        'SELECT c.id,c.title,(SELECT COUNT(*) FROM files f WHERE f.courseId=c.id) AS fileCount FROM courses c WHERE c.id!=? ORDER BY c.title',
+        "SELECT c.id,c.title,(SELECT COUNT(*) FROM files f WHERE f.courseId=c.id) AS fileCount FROM courses c WHERE c.id NOT IN (?,'notebook-captures') ORDER BY c.title",
       )
       .all(CHAT_UPLOADS_COURSE),
   )
+  app.get('/api/message-files',async()=>db.prepare(`SELECT id,name,kind,courseId FROM files WHERE courseId IN (?,'notebook-captures') ORDER BY createdAt DESC`).all(CHAT_UPLOADS_COURSE))
   app.post('/api/courses', async (req) => {
     const b = body(req.body)
     const key = b.id === undefined ? randomUUID() : id(b.id)
@@ -292,6 +295,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_BYTES) fail(400, 'Invalid file')
       const kind = detectKind(buf)
       if (!kind) fail(400, 'Unsupported file type')
+      if(kind!=='pdf'&&buf.length>32_000_000)fail(413,'Only PDFs can exceed 32 MB')
       const category = sourceRole(req.query.role ?? 'material')
       const role = category === 'solutions' ? 'solutions' : 'material'
       const name = (req.query.name ?? 'file').replaceAll(/[/\\]/g, ' ').slice(0, 300) || 'file'
@@ -455,6 +459,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       exportedAt: Date.now(),
       evidence: exportEvidence(db),
       courses: db.prepare('SELECT * FROM courses').all(),
+      coursePlans: db.prepare('SELECT courseId FROM course_plans').all().map(({courseId})=>({courseId,data:JSON.stringify(restorePlan.snapshot(String(courseId)).plan)})),
       files,
       sourceMeta: db.prepare('SELECT * FROM source_meta').all(),
       transcripts: db.prepare('SELECT * FROM transcripts').all(),
@@ -464,7 +469,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       parked: db.prepare('SELECT * FROM parked').all(),
     }
   })
-  app.post('/api/import', { bodyLimit: 64_000_000 }, async (req) => {
+  app.post('/api/import', { bodyLimit: 400_000_000 }, async (req) => {
     const b = body(req.body)
     if (b.version !== 1) fail(400, 'Unsupported export version')
     const arr = (key: string, max: number) => {
@@ -490,7 +495,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       if (!['material', 'solutions'].includes(f.role as string)) fail(400, 'Invalid file role')
       if (!['ready', 'failed'].includes(f.status as string)) fail(400, 'Invalid file status')
       text(f.hash, 128)
-      if (typeof f.dataBase64 !== 'string' || f.dataBase64.length > 48_000_000)
+      if (typeof f.dataBase64 !== 'string' || f.dataBase64.length > Math.ceil(MAX_BYTES/3)*4)
         fail(400, 'Invalid file data')
       if (!Number.isSafeInteger(f.createdAt)) fail(400, 'Invalid file time')
     }
@@ -609,6 +614,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
         )
       }
       importEvidence(db, b.evidence)
+      if(b.coursePlans)for(const row of arr('coursePlans',200))restorePlan.restore(id(row.courseId),String(row.data))
       rebuildHistory(db)
     })
     return { ok: true, counts }

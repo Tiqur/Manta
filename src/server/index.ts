@@ -32,7 +32,12 @@ app.addHook('onRequest', async (req, res) => {
 {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store, visionConversion(credentials))
+  const lib = registerLibrary(app, dir, store, visionConversion(credentials),async ({provider,model},prompt)=>{
+    if(!models.getModel(provider,model)||!await models.checkAuth(provider))throw Error('Model unavailable')
+    let result=''
+    await tutor(models,{provider,model,effort:'low',topic:'Course analysis',scratch:true,messages:[{role:'user',text:prompt}]},AbortSignal.timeout(120000),delta=>{result+=delta},()=>{})
+    return result
+  })
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
     models,
     run: tutor,

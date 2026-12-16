@@ -50,6 +50,16 @@ export function detachSources(db:DatabaseSync,ids:Set<string>) {
   if (changed) write(db,state)
 }
 
+export function archiveCalendarNotes(db:DatabaseSync,revision:string,indices:number[],now:number){
+  const state=read(db,studyDayKey(now,studyDayStartHour(db)))
+  if(state.revision!==revision||db.prepare("SELECT 1 FROM turns WHERE status='pending'").get()||
+    !indices.every(i=>Number.isInteger(i)&&state.entries[i])||new Set(indices).size!==indices.length||
+    (state.archive?.length??0)+indices.length>archiveLimit)
+    throw Object.assign(Error('Cannot archive these notes. Check Memory and reopen the calendar.'),{statusCode:409})
+  for(const i of indices.sort((a,b)=>b-a)) (state.archive??=[]).push(state.entries.splice(i,1)[0])
+  write(db,state)
+}
+
 export function registerMemory(app: FastifyInstance, db: DatabaseSync, clock: () => number) {
   const today = () => studyDayKey(clock(),studyDayStartHour(db))
   app.get('/api/study-memory', async () => read(db,today()))

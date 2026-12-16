@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { test, expect, vi } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
+import {courseContext,type Compile} from '../../src/server/course-plan.ts'
+import {blankEvent} from '../../src/shared/course-plan.ts'
 import { visionModel } from '../../src/shared/sources.ts'
 import { visionConversion, type Convert } from '../../src/server/transcribe.ts'
 
@@ -30,10 +32,10 @@ function makePdf(text: string, count = 1) {
   pdf += `trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`
   return Buffer.from(pdf, 'latin1')
 }
-function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Convert) {
+function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Convert,compile?:Compile) {
   const app = Fastify()
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store, convert)
+  const lib = registerLibrary(app, dir, store, convert,compile)
   const upload = async (courseId: string, name: string, data: Buffer, role = 'material') => {
     const res = await app.inject({
       method: 'POST',
@@ -46,6 +48,58 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Co
   }
   return { app, dir, lib, store, upload }
 }
+
+test('course proposal is scoped, revision checked and only saved with confirmation',async()=>{
+ let response='',prompt=''
+ const {app,store,dir,upload}=setup(undefined,undefined,async(_,p)=>{prompt=p;return response})
+ const url='/api/courses/c/plan'
+ const post=(payload:object,path=url)=>app.inject({method:'POST',url:path,payload})
+ try{
+ await post({id:'c',title:'Algebra'},'/api/courses')
+ await upload('c','hidden.txt',Buffer.from('Private answers'),'solutions')
+ const f=await upload('c','first.txt',Buffer.from('Scope of quiz'))
+ const snap=(await app.inject(url)).json()
+ const source={file:f.id,page:1}
+ const target={...source,title:'Basis',section:'1.1',kind:'definition',prerequisite:''}
+ const event={...blankEvent(),title:'Quiz 1',date:'2030-02-12',source}
+ const proposal={brief:'Study vector spaces',style:'Unknown',refs:[source],targets:[target],events:[event]}
+ const req={provider:'openrouter',model:'mock',revision:snap.revision,notes:'New lecture'}
+ expect((await post(req,url+'/propose')).statusCode).toBe(422)
+ response=JSON.stringify(proposal)
+ const result=await post(req,url+'/propose')
+ expect(result.statusCode,result.body).toBe(200)
+ expect(prompt).toContain('New lecture');expect(prompt).not.toContain('Private answers')
+ expect((await app.inject(url)).json().plan.events).toEqual([])
+ const payload={revision:snap.revision,targets:[target],plan:{...snap.plan,brief:proposal.brief,refs:[source],events:[event]}}
+ expect((await post({...payload,targets:[{...target,page:2}]})).statusCode).toBe(400)
+ expect((await post({...payload,targets:[target,target]})).statusCode).toBe(400)
+ expect((await post({...payload,plan:{...payload.plan,events:[event,event]}})).statusCode).toBe(400)
+ const accepted=await post(payload)
+ expect(accepted.statusCode,accepted.body).toBe(200)
+ expect(accepted.json().existing).toHaveLength(1)
+ expect(courseContext(store.db)).toContain(proposal.brief)
+ expect((await post(payload)).statusCode).toBe(409)
+ const archive=(await app.inject('/api/export')).json()
+ const copy=setup()
+ try{
+ const restored=await copy.app.inject({method:'POST',url:'/api/import',payload:archive})
+ expect(restored.statusCode,restored.body).toBe(200)
+ expect(courseContext(copy.store.db)).toContain(proposal.brief)
+ }finally{await copy.app.close();rmSync(copy.dir,{recursive:true,force:true})}
+ await upload('c','added.txt',Buffer.from('Next chapter'))
+ expect(courseContext(store.db)).not.toContain(proposal.brief)
+ }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('course PDF beyond old 32 MB cap extracts and indexes',async()=>{
+ const {app,dir,upload,lib}=setup()
+ try{
+ await app.inject({method:'POST',url:'/api/courses',payload:{id:'large',title:'Textbook'}})
+ const data=Buffer.concat([makePdf('Electromagnetism'),Buffer.alloc(33_000_000,32)])
+ await upload('large','book.pdf',data)
+ expect(lib.searchFiles({courseId:'large',query:'Electromagnetism'}).hits).toHaveLength(1)
+ }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
+})
 
 const policy = { enabled: true, provider: 'openrouter', model: visionModel, pages: 4, cents: 34 }
 test('16 pages require selection; rasterize just the selected page and never replay paid work on startup', async ({
