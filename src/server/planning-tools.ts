@@ -2,7 +2,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { allSchedules, type TargetSchedule } from './reviews.ts'
 import { listSessionDigests } from './sessions.ts'
-import {coverage} from './readiness.ts'
+import { coverage } from './readiness.ts'
+import type { CoverageCounts as CoverageSplit, CoverageWithBuckets } from '../shared/readiness.ts'
 
 type TargetRow = {
   id: string
@@ -45,14 +46,20 @@ type CoverageSection = CoverageCounts & {
   section: string
   totalTargets: number
   topFailureModes: CountedFailure[]
+  theory: CoverageSplit
+  computation: CoverageSplit
+  imbalance: CoverageWithBuckets['imbalance']
 }
 
 type CoverageCourse = CoverageCounts & {
-  examCoverage:ReturnType<typeof coverage>
+  examCoverage: CoverageWithBuckets
   courseId: string
   title: string
   totalTargets: number
   topFailureModes: CountedFailure[]
+  theory: CoverageSplit
+  computation: CoverageSplit
+  imbalance: CoverageWithBuckets['imbalance']
   sections: CoverageSection[]
   priorityTargets: PriorityTarget[]
 }
@@ -119,7 +126,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       .prepare(
         `SELECT g.id,g.courseId,g.kind,g.title,g.sourceFileId,g.sourcePage,f.name AS sourceName
          FROM targets g LEFT JOIN files f ON f.id=g.sourceFileId AND f.role!='solutions'
-         WHERE g.sourceFileId IS NULL OR f.id IS NOT NULL
+         WHERE coalesce(g.excluded,0)=0 AND (g.sourceFileId IS NULL OR f.id IS NOT NULL)
          ORDER BY coalesce(g.courseId,''), g.kind, g.title, g.id`,
       )
       .all() as TargetRow[]
@@ -154,15 +161,23 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
     const courseTargets = targets.filter((t) => t.courseId === course.id)
     const courseIdsForTargets = new Set(courseTargets.map((t) => t.id))
     const totals = emptyCounts()
-    const sectionMap = new Map<string, { counts: CoverageCounts; ids: Set<string> }>()
+    const sectionMap = new Map<
+      string,
+      { counts: CoverageCounts; ids: Set<string>; targets: TargetRow[] }
+    >()
     const priorityTargets: (PriorityTarget & { score: number })[] = []
     for (const target of courseTargets) {
       const schedule = schedules.get(target.id)
       const section = sections.get(target.id) ?? 'No section'
       addCounts(totals, schedule)
-      const bucket = sectionMap.get(section) ?? { counts: emptyCounts(), ids: new Set() }
+      const bucket = sectionMap.get(section) ?? {
+        counts: emptyCounts(),
+        ids: new Set(),
+        targets: [],
+      }
       addCounts(bucket.counts, schedule)
       bucket.ids.add(target.id)
+      bucket.targets.push(target)
       sectionMap.set(section, bucket)
       priorityTargets.push({
         examBand:schedule?.readiness?.band??'unknown',
@@ -182,23 +197,33 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       })
     }
     const courseSections: CoverageSection[] = [...sectionMap.entries()]
-      .map(([section, bucket]) => ({
-        section,
-        ...bucket.counts,
-        totalTargets: bucket.ids.size,
-        topFailureModes: topFailures(failureRows, bucket.ids),
-      }))
+      .map(([section, bucket]) => {
+        const sectionCoverage = coverage(bucket.targets, schedules)
+        return {
+          section,
+          ...bucket.counts,
+          totalTargets: bucket.ids.size,
+          topFailureModes: topFailures(failureRows, bucket.ids),
+          theory: sectionCoverage.theory,
+          computation: sectionCoverage.computation,
+          imbalance: sectionCoverage.imbalance,
+        }
+      })
       .sort((a, b) => {
         const aRisk = a.dueCount * 100 + a.missed * 50 + a.assisted * 30 + a.untested * 5
         const bRisk = b.dueCount * 100 + b.missed * 50 + b.assisted * 30 + b.untested * 5
         return bRisk - aRisk || a.section.localeCompare(b.section)
       })
+    const examCoverage = coverage(courseTargets, schedules)
     return {
       courseId: course.id,
       title: course.title,
       ...totals,
       totalTargets: courseTargets.length,
-      examCoverage:coverage(courseTargets,schedules),
+      examCoverage,
+      theory: examCoverage.theory,
+      computation: examCoverage.computation,
+      imbalance: examCoverage.imbalance,
       topFailureModes: topFailures(failureRows, courseIdsForTargets),
       sections: courseSections,
       priorityTargets: priorityTargets
@@ -426,7 +451,7 @@ export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.n
       name: 'list_course_coverage',
       label: 'Course coverage',
       description:
-        'Read-only course & section coverage from recorded targets and M9 schedules: delayed/independent/assisted/missed/untested counts, dueCount, top failure modes, and up to 15 highest-priority target IDs per course with section and linked source PDF page.',
+        'Read-only course & section coverage from recorded targets and M9 schedules: delayed/independent/assisted/missed/untested counts, theory/computation split with imbalance flag, dueCount, top failure modes, and up to 15 highest-priority target IDs per course with section and linked source PDF page.',
       parameters: {
         type: 'object',
         properties: {

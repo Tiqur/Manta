@@ -3609,6 +3609,24 @@ function App() {
                     show(null)
                     void personal.viewBlock(blockId)
                   }}
+                  startCard={
+                    !busy && !startingCard && personal.ready && !personal.inCard
+                      ? async (offer) => {
+                          setStartingCard(true)
+                          try {
+                            const started = await personal.startCard(offer)
+                            if (started) {
+                              show(null)
+                              refreshPlan((n) => n + 1)
+                            }
+                            return started
+                          } finally {
+                            setStartingCard(false)
+                          }
+                        }
+                      : undefined
+                  }
+                  onTodayChange={() => refreshPlan((n) => n + 1)}
                 />
               )}
               {panel === 'Relay' && (

@@ -3620,3 +3620,335 @@ input[type='checkbox']:disabled {
 .levelEvidence summary {cursor:pointer}
 .levelEvidence {font-size:.85rem;flex-basis:100%}
 section[aria-label="Course coverage"] .row.between {flex-wrap:wrap;overflow-wrap:anywhere;gap:6px;margin-block:10px}
+
+/* MP9 course readiness, heatmap and outcomes */
+.drawer:has(.readiness) { width: min(1180px, 100%); }
+.readiness { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.readinessSummary, .readinessMilestones, .readinessHeatmap, .readinessOutcomes {
+  min-width: 0;
+}
+.readinessSummary {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--study-bg);
+}
+.readinessSummaryLine { font-size: .95rem; color: var(--text); }
+.readinessSummaryMeta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--sub); font-size: .78rem; }
+.readinessNote { margin: 0; color: var(--sub); font-size: .82rem; line-height: 1.45; }
+.readinessNotice { margin: 0; color: var(--study-text); font-size: .82rem; }
+.readinessBar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  min-width: 36px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.readinessBar.thin { height: 3px; border-radius: 999px; }
+.readinessSeg { display: block; height: 100%; min-width: 2px; }
+.readinessSeg.seg-ready { background: var(--primary-bg); }
+.readinessSeg.seg-once { background: color-mix(in srgb, var(--primary-bg) 55%, var(--raised)); }
+.readinessSeg.seg-lower { background: color-mix(in srgb, var(--primary-bg) 26%, var(--raised)); }
+.readinessSeg.seg-weak { background: color-mix(in srgb, var(--danger) 38%, var(--raised)); }
+.readinessSeg.seg-unknown { background: transparent; }
+.imbalancePill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--gold);
+  font: 600 10px var(--chrome);
+  white-space: nowrap;
+}
+.dueBadge, .overdueBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--side);
+  color: var(--text);
+  font: 600 10px var(--chrome);
+  white-space: nowrap;
+}
+.overdueBadge { border-color: var(--danger); color: var(--danger); }
+.readinessMilestones {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.readinessMilestones ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: .84rem; }
+.readinessHeatmap {
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0;
+  background: var(--raised);
+}
+.readinessHeatmap > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+.heatmapToolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.heatmapLegend { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: .76rem; color: var(--sub); }
+.legendItem { display: inline-flex; gap: 5px; align-items: center; }
+.skillTileGrid { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.skillCluster { display: grid; gap: 4px; justify-items: start; max-width: 100%; }
+.skillClusterTiles { display: flex; flex-wrap: wrap; gap: 3px; max-width: 300px; }
+.skillClusterLabel { font-size: 10px; color: var(--muted); }
+.skillTile {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  display: inline-block;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: transform .12s ease;
+}
+span.skillTile { cursor: default; }
+.skillTile.level-0 { background: var(--raised); border-color: var(--line); }
+.skillTile.level-1 { background: color-mix(in srgb, var(--danger) 45%, var(--raised)); border-color: color-mix(in srgb, var(--danger) 60%, var(--line)); }
+.skillTile.level-2 { background: color-mix(in srgb, var(--primary-bg) 25%, var(--raised)); border-color: color-mix(in srgb, var(--primary-bg) 38%, var(--line)); }
+.skillTile.level-3 { background: color-mix(in srgb, var(--primary-bg) 58%, var(--raised)); border-color: color-mix(in srgb, var(--primary-bg) 70%, var(--line)); }
+.skillTile.level-4 { background: var(--primary-bg); border-color: var(--primary-bg); }
+.skillTile.due { box-shadow: 0 0 0 1.5px var(--text); }
+button.skillTile:hover, button.skillTile:focus-visible { transform: scale(1.3); z-index: 1; outline: 1px solid var(--focus); }
+.typeMatrixWrap { overflow-x: auto; margin-top: 10px; }
+.typeMatrix { border-collapse: collapse; width: 100%; font-size: .8rem; }
+.typeMatrix th, .typeMatrix td { padding: 5px 6px; border: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.typeMatrix thead th { color: var(--sub); font: 600 10px var(--chrome); text-transform: uppercase; }
+.typeMatrix tbody th { font-weight: 500; min-width: 120px; }
+.matrixCell {
+  min-width: 48px;
+  width: 100%;
+  padding: 6px 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font: 600 11px var(--chrome);
+  text-align: center;
+  cursor: pointer;
+}
+.matrixCell:hover:not(:disabled), .matrixCell:focus-visible { border-color: var(--primary-bg); }
+.matrixCell:disabled { color: var(--muted); cursor: default; background: transparent; }
+.matrixCell.weak { border-color: color-mix(in srgb, var(--danger) 60%, var(--line)); }
+.matrixCell.due { box-shadow: 0 0 0 1.5px var(--text); }
+.matrixCell.selected { outline: 2px solid var(--primary-bg); outline-offset: 1px; }
+.readinessFilters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.readinessFilters > button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sub);
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.readinessFilters > button[aria-pressed='true'] {
+  border-color: var(--primary-bg);
+  background: var(--primary-bg);
+  color: var(--primary-text);
+}
+.filterCount { font: 600 10px var(--chrome); opacity: .8; }
+.readinessFilterSummary { margin-left: auto; color: var(--sub); font-size: .76rem; }
+.readinessSplit { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.readinessRail { display: grid; gap: 8px; min-width: 0; }
+.chapterCard {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid transparent;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  white-space: normal;
+  cursor: pointer;
+}
+.chapterCard:hover { border-color: var(--edge); }
+.chapterCard.active { border-left-color: var(--primary-bg); background: var(--selected); }
+.chapterCardTop { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; align-items: center; }
+.chapterMeta { font-size: 10px; color: var(--sub); }
+.readinessDetail { min-width: 0; display: grid; gap: 10px; }
+.readinessDetailHeader {
+  position: sticky;
+  top: -1px;
+  z-index: 2;
+  background: var(--side);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.readinessDetailHeader h3 { margin: 0 0 2px; }
+.readinessActions { flex-wrap: wrap; gap: 6px; }
+.targetActions button, .readinessActions button, .readinessDetailHeader button, .readinessMilestones button, .subsectionHeader > button:last-child, .recentAttempts button, .sourceChip, .prereqChip, .excludeTargetBtn {
+  padding: 4px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sub);
+  font-size: .76rem;
+  white-space: normal;
+  text-align: left;
+}
+.targetActions button:hover:not(:disabled), .readinessActions button:hover:not(:disabled), .readinessDetailHeader button:hover:not(:disabled), .subsectionHeader > button:last-child:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--focus);
+}
+.subsectionCard { border: 1px solid var(--line); border-radius: 8px; background: var(--raised); overflow: hidden; }
+.subsectionCard.complete { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); }
+.subsectionHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; }
+.subsectionToggle {
+  flex: 1 1 150px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  font-weight: 600;
+}
+.readyCheck { color: var(--green); margin-left: 6px; }
+.subsectionHeader .readinessBar { flex: 1 1 70px; max-width: 120px; }
+.targetList { list-style: none; margin: 0; padding: 0 10px 10px; display: grid; gap: 6px; }
+.readinessTarget { border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: var(--side); min-width: 0; }
+.targetRowMain { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+.targetDisclosure {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.targetTitle { font-weight: 600; overflow-wrap: anywhere; }
+.kindBadge, .levelPill, .diffBadge, .failureTag, .outcomeTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--sub);
+  font: 600 10px var(--chrome);
+  white-space: nowrap;
+}
+.levelPill.level-0 { color: var(--muted); }
+.levelPill.level-1 { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--line)); }
+.levelPill.level-2 { background: color-mix(in srgb, var(--primary-bg) 28%, var(--raised)); }
+.levelPill.level-3 { background: color-mix(in srgb, var(--primary-bg) 55%, var(--raised)); }
+.levelPill.level-4 { background: var(--primary-bg); border-color: var(--primary-bg); color: var(--primary-text); }
+.failureTag { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, var(--line)); }
+.targetActions { display: flex; flex-wrap: wrap; gap: 4px; }
+.targetDetails { display: grid; gap: 7px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: .82rem; }
+.targetRubric { color: var(--sub); line-height: 1.45; }
+.targetMetaRow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sourceChip { color: var(--link); background: var(--study-bg); border-radius: 999px; }
+.prereqRow { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.prereqChip { color: var(--sub); border-radius: 999px; background: var(--study-bg); }
+.prereqChip.band-weak { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--line)); }
+.prereqChip.band-delayed, .prereqChip.band-once, .prereqChip.band-lower { color: var(--study-text); }
+.recentAttempts ol { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--sub); font-size: .8rem; }
+.outcomeTag.outcome-correct { color: var(--green); }
+.outcomeTag.outcome-partial, .outcomeTag.outcome-missed { color: var(--danger); }
+.excludeTargetBtn { justify-self: start; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 48%, var(--line)); }
+.kindBucket h4 { margin: 10px 0 5px; color: var(--sub); font: 600 11px var(--chrome); text-transform: uppercase; }
+.kindGroup { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; background: var(--raised); }
+.kindGroup.highlight { border-color: var(--primary-bg); box-shadow: 0 0 0 1px var(--primary-bg); }
+.kindGroupHeader { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; }
+.kindToggle {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  font-weight: 600;
+}
+.kindGroupHeader .readinessBar { flex: 1 1 80px; max-width: 130px; }
+.kindGroup .targetList { padding: 0 10px 10px; }
+.noKindTargets { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: .76rem; }
+.readinessEmpty { padding: 22px; border: 1px dashed var(--edge); border-radius: 10px; display: grid; gap: 10px; }
+.readinessEmptyFilter { margin: 0; color: var(--sub); font-size: .84rem; }
+.readinessManualForm { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.readinessManualForm label { display: grid; gap: 4px; flex: 1 1 130px; color: var(--sub); font-size: .78rem; }
+.readinessManualForm input, .readinessManualForm select {
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--study-bg);
+  color: var(--text);
+  min-width: 0;
+}
+.readinessManualForm button { padding: 6px 10px; border: 1px solid var(--edge); border-radius: 6px; }
+.excludedList { margin: 8px 0; color: var(--sub); font-size: .82rem; }
+.excludedList summary { cursor: pointer; }
+.excludedList ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 5px; }
+.excludedList button { padding: 3px 7px; border: 1px solid var(--edge); border-radius: 6px; background: transparent; color: var(--sub); font-size: .76rem; }
+.readinessOutcomes { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.readinessOutcomes h3 { margin: 0; }
+.outcomeGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.outcomeCard { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--raised); min-width: 0; overflow-wrap: anywhere; }
+.outcomeCard h4 { margin: 0 0 4px; }
+.outcomeBig { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.outcomeBig strong { font-size: 1.15rem; }
+.outcomeSample { margin: 2px 0; color: var(--muted); font-size: .74rem; }
+.outcomeRule { margin: 6px 0; color: var(--sub); font-size: .8rem; line-height: 1.45; }
+.outcomeStats { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; margin: 8px 0; }
+.outcomeStats dt { color: var(--muted); font-size: .7rem; }
+.outcomeStats dd { margin: 1px 0 0; font: 600 .78rem var(--chrome); }
+.outcomeCard details summary { cursor: pointer; font-size: .8rem; color: var(--sub); }
+.outcomeEvidenceList { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; font-size: .78rem; }
+.outcomeEvidenceList li { display: grid; gap: 3px; min-width: 0; }
+.outcomeEvidenceBtn {
+  padding: 3px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--study-bg);
+  color: var(--link);
+  font-size: .74rem;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.recurringList { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.calibration { margin-top: 0; }
+@media (max-width: 800px) {
+  .readinessSplit { grid-template-columns: minmax(0, 1fr); }
+  .readinessDetailHeader { position: static; }
+  .skillClusterTiles { max-width: 100%; }
+  .readinessFilterSummary { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.skillTile:hover, button.skillTile:focus-visible { transform: none; }
+}
+.readinessEvidence ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; color: var(--sub); font-size: .78rem; }

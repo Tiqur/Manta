@@ -2489,43 +2489,312 @@ test('relay button opens the relay drawer, not Settings', async ({ page }) => {
   }
 })
 
-test('coverage: course panel lists targets by section with untested status', async ({ page }) => {
-  const { app, url } = await setup()
+test('readiness: course drill-down, heatmap modes, filters and scoped practice keep drafts', async ({
+  page,
+}) => {
+  const { app, store, url } = await setup()
   try {
     await app.inject({
       method: 'POST',
       url: '/api/courses',
-      payload: { id: 'c9', title: 'Coverage Course' },
+      payload: { id: 'c9', title: 'Readiness Course' },
+    })
+    const createTarget = async (payload: Record<string, unknown>) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/targets',
+        payload: {
+          action: 'Solve independently',
+          countsWhen: 'Independent written work',
+          courseId: 'c9',
+          ...payload,
+        },
+      })
+      expect(res.statusCode, res.body).toBe(200)
+      return res.json() as { id: string }
+    }
+    const definition = await createTarget({
+      kind: 'definition',
+      title: 'Diagonalize a matrix',
+      section: 'Chapter 1',
+      subsection: '1.1 Basics',
+      sortOrder: 2,
+    })
+    const theorem = await createTarget({
+      kind: 'theorem',
+      title: 'Spectral theorem',
+      section: 'Chapter 1',
+      subsection: '1.2 Proofs',
+      sortOrder: 1,
+    })
+    const procedure = await createTarget({
+      kind: 'procedure',
+      title: 'Row reduction',
+      section: 'Chapter 2',
+      subsection: '2.1 Methods',
+      sortOrder: 1,
+    })
+    const excluded = await createTarget({
+      kind: 'proof',
+      title: 'Excluded challenge proof',
+      section: 'Chapter 3',
+      sortOrder: 0,
+    })
+    const excludeRes = await app.inject({
+      method: 'POST',
+      url: `/api/targets/${excluded.id}/exclude`,
+      payload: { excluded: true },
+    })
+    expect(excludeRes.statusCode).toBe(200)
+
+    // Seed one recorded miss so the theorem is Weak and Due with original attempt evidence.
+    const submittedAt = Date.now() - 2 * 86_400_000
+    const problem = 'State and prove the spectral theorem.'
+    store.db.prepare(
+      `INSERT OR IGNORE INTO blocks(id,title,mode,problem,draft,status,elapsedMs,updatedAt,creationHash)
+       VALUES('parent','Study chat','learn','','','paused',0,?,'parent')`,
+    ).run(submittedAt)
+    store.db
+      .prepare(
+        `INSERT INTO blocks(id,title,mode,problem,draft,status,elapsedMs,updatedAt,creationHash)
+         VALUES('attempt-block','Spectral attempt','practice',?,'','paused',0,?,'attempt-block')`,
+      )
+      .run(problem, submittedAt)
+    store.db
+      .prepare(
+        "INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind) VALUES('attempt-block','parent',0,'problem')",
+      )
+      .run()
+    store.db
+      .prepare('INSERT INTO card_links(blockId,courseId,targetIds) VALUES(?,?,?)')
+      .run('attempt-block', 'c9', JSON.stringify([theorem.id]))
+    store.db
+      .prepare('INSERT INTO card_basis(blockId,intent,statement,bases) VALUES(?,?,?,?)')
+      .run(
+        'attempt-block',
+        'exam',
+        problem,
+        JSON.stringify({
+          [theorem.id]: {
+            file: 'book',
+            page: 1,
+            key: 'spectral-proof',
+            level: 'exam',
+            production: true,
+          },
+        }),
+      )
+    store.db
+      .prepare(
+        `INSERT INTO turns(id,blockId,ordinal,userText,intent,status,createdAt)
+         VALUES('attempt-turn','attempt-block',1,'work','message','complete',?)`,
+      )
+      .run(submittedAt)
+    store.db
+      .prepare(
+        `INSERT INTO attempts(id,blockId,promptAsShown,intended,submittedAt,mode,assessmentStatus)
+         VALUES('attempt-turn','attempt-block',?,? ,?,'practice','assessed')`,
+      )
+      .run(problem, JSON.stringify([theorem.id]), submittedAt)
+    store.db
+      .prepare(
+        "INSERT INTO attempt_work(turnId,attemptId,revision,files) VALUES('attempt-turn','attempt-turn',0,'[]')",
+      )
+      .run()
+    store.db
+      .prepare(
+        `INSERT INTO assessments(id,attemptId,source,effective,supersedesId,note,createdAt)
+         VALUES('attempt-assess','attempt-turn','tutor',1,NULL,NULL,?)`,
+      )
+      .run(submittedAt)
+    store.db
+      .prepare(
+        `INSERT INTO observations(id,attemptId,assessmentId,targetId,revision,sourceRef,outcome,help,failureMode,reason,createdAt)
+         VALUES('attempt-obs','attempt-turn','attempt-assess',?,0,'turn:attempt-turn','missed','independent','proof_gap','Missing hypothesis.',?)`,
+      )
+      .run(theorem.id, submittedAt)
+
+    await page.goto(url)
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('unfinished draft before readiness')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    const before = (await app.inject('/api/workspace')).json()
+    const originalBlockId = before.active.id
+
+    await page.getByRole('button', { name: 'Courses' }).click()
+    const drawer = page.getByRole('dialog', { name: 'Courses' })
+    await expect(page.getByLabel('Current course')).toContainText('Readiness Course')
+    await expect(drawer.getByRole('button', { name: 'Readiness', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(drawer.getByText('Delayed exam coverage · 0/3')).toBeVisible()
+    await expect(drawer.getByText(/Excluded 1 · not counted in totals/)).toBeVisible()
+    await expect(drawer.getByText(/Counts use mapped targets only/)).toBeVisible()
+    await expect(drawer.getByRole('heading', { name: 'Chapter 1' })).toBeVisible()
+    await expect(drawer.getByText('Theory 0/2 · Comp 0/0')).toBeVisible()
+    await expect(drawer.getByRole('button', { name: 'Practice weak' })).toBeEnabled()
+    await expect(
+      drawer.locator('.readinessActions').getByRole('button', { name: 'Recall', exact: true }),
+    ).toBeEnabled()
+    await expect(drawer.getByRole('heading', { name: 'Learning outcomes' })).toBeVisible()
+    await expect(drawer.getByText('7-day retention')).toBeVisible()
+    await expect(drawer.getByText(/Sample size n = 0/).first()).toBeVisible()
+    await expect(drawer.getByText('Insufficient data', { exact: false }).first()).toBeVisible()
+    await expect(drawer.getByText(/No repeated effective failure mode/)).toBeVisible()
+
+    // Skill Tiles is the default; the missed theorem has a readable Weak/Due label.
+    await expect(drawer.getByRole('button', { name: 'Skill Tiles' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const weakTile = drawer.locator('button.skillTile[aria-label*="Spectral theorem"]')
+    await expect(weakTile).toBeVisible()
+    await expect(drawer.locator(`#rt-${theorem.id}`)).toContainText('Spectral theorem')
+    await expect(
+      drawer.locator('button.skillTile[aria-label*="Diagonalize a matrix"]'),
+    ).toHaveAttribute('aria-label', /Untested/)
+
+    // Type Matrix navigation selects the chapter, switches detail view and highlights the kind.
+    await drawer.getByRole('button', { name: 'Type Matrix' }).click()
+    await expect(drawer.getByRole('table', { name: 'Type Matrix heatmap' })).toBeVisible()
+    const cell = drawer.getByRole('button', { name: /Chapter 2 Procedures: 0 of 1 exam-ready/ })
+    await expect(cell).toBeVisible()
+    await cell.click()
+    await expect(drawer.getByRole('button', { name: 'By Problem Type' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(drawer.locator('.kindGroup.highlight')).toContainText('Procedures')
+
+    // Filters reconcile counts with the mixed course and can be driven by keyboard.
+    const filters = drawer.getByRole('group', { name: 'Readiness filters' })
+    await filters.getByRole('button', { name: 'All' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(filters.getByRole('button', { name: 'Theory' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(drawer.getByText('Showing 2 of 3 mapped targets')).toBeVisible()
+    await filters.getByRole('button', { name: 'Computation' }).click()
+    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await filters.getByRole('button', { name: 'Due' }).click()
+    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await filters.getByRole('button', { name: 'Weak' }).click()
+    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await filters.getByRole('button', { name: 'All' }).click()
+    await expect(drawer.getByText('3 mapped targets')).toBeVisible()
+
+    // Clicking a Skill Tile navigates to the target; its disclosure exposes rubric,
+    // original attempt evidence and scoped actions.
+    await drawer.getByRole('button', { name: 'Skill Tiles' }).click()
+    await drawer.locator('button.skillTile[aria-label*="Spectral theorem"]').click()
+    await expect(drawer.getByRole('heading', { name: 'Chapter 1' })).toBeVisible()
+    const theoremRow = drawer.locator(`#rt-${theorem.id}`)
+    await expect(theoremRow).toContainText('Counts when: Independent written work')
+    await expect(theoremRow).toContainText('proof_gap')
+    await theoremRow.getByRole('button', { name: 'Spectral attempt' }).click()
+    await expect(page.getByRole('button', { name: 'Back to active session' })).toBeVisible()
+    await page.getByRole('button', { name: 'Back to active session' }).click()
+    await expect(draft).toHaveValue('unfinished draft before readiness')
+
+    // Empty chapter under a filter stays explicit rather than looking like failure.
+    await page.getByRole('button', { name: 'Courses' }).click()
+    await drawer.getByRole('button', { name: /Ch 2/ }).click()
+    await filters.getByRole('button', { name: 'Theory' }).click()
+    await expect(drawer.getByText('No targets in this chapter match the current filter.')).toBeVisible()
+    await filters.getByRole('button', { name: 'All' }).click()
+
+    // + Plan adds a scoped target to Today and announces it.
+    const procedureRow = drawer.locator(`#rt-${procedure.id}`)
+    await procedureRow.getByRole('button', { name: '+ Plan' }).click()
+    await expect(drawer.getByText('Added “Row reduction” to Today.')).toBeVisible()
+    const today = (await app.inject('/api/today')).json()
+    expect(today.tasks.some((task: { targetId?: string }) => task.targetId === procedure.id)).toBe(
+      true,
+    )
+
+    // Scoped practice flushes the draft, starts a card, and preserves the old draft.
+    await procedureRow.getByRole('button', { name: 'Practice', exact: true }).click()
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByText('Practice: Row reduction').first()).toBeVisible()
+    const after = (await app.inject('/api/workspace')).json()
+    expect(after.active.title).toBe('Practice: Row reduction')
+    const original = (
+      await app.inject(`/api/blocks/${originalBlockId}`)
+    ).json()
+    expect(original.draft).toBe('unfinished draft before readiness')
+    expect(original.status).toBe('paused')
+    expect(anewCard(after, procedure.id)).toBe(true)
+
+    function anewCard(workspace: { active: { id: string } }, targetId: string) {
+      const row = store.db
+        .prepare('SELECT targetIds FROM card_links WHERE blockId=?')
+        .get(workspace.active.id) as { targetIds: string } | undefined
+      return !!row && (JSON.parse(row.targetIds) as string[]).includes(targetId)
+    }
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('readiness: recall starts a scoped blank-page check and empty course shows the mapping prompt', async ({
+  page,
+}) => {
+  const { app, store, url } = await setup()
+  try {
+    await app.inject({
+      method: 'POST',
+      url: '/api/courses',
+      payload: { id: 'empty', title: 'Empty Course' },
     })
     await app.inject({
       method: 'POST',
+      url: '/api/courses',
+      payload: { id: 'recall', title: 'Recall Course' },
+    })
+    const targetRes = await app.inject({
+      method: 'POST',
       url: '/api/targets',
       payload: {
-        kind: 'procedure',
-        title: 'Diagonalize a matrix',
-        action: 'Diagonalize',
-        countsWhen: 'Independent written work',
-        courseId: 'c9',
-        section: 'Chapter 3',
+        kind: 'definition',
+        title: 'Eigenvalue definition',
+        action: 'State it',
+        countsWhen: 'From memory',
+        courseId: 'recall',
+        section: 'Chapter 1',
       },
     })
+    const target = targetRes.json() as { id: string }
     await page.goto(url)
     await page.getByRole('button', { name: 'Courses' }).click()
-    await expect(page.getByLabel('Current course')).toContainText('Coverage Course')
-    await page.getByRole('button', { name: 'Coverage', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Coverage' })).toBeVisible()
-    await expect(page.getByText('Chapter 3')).toBeVisible()
-    await expect(page.getByText(/Diagonalize a matrix · procedure · Untested/)).toBeVisible()
-    await expect(page.getByText('Delayed exam coverage · 0/1')).toBeVisible()
-    await page.locator('.drawer').screenshot({path:'test-results/coverage-mp7.png'})
-    await page.getByLabel('Due only').check()
-    await expect(page.getByText('0 due targets')).toBeVisible()
-    await expect(page.getByText('Delayed exam coverage · 0/1')).toBeVisible()
-    await page.getByLabel('Due only').uncheck()
-    await page.getByLabel('Coverage grouping').selectOption('type')
-    await expect(
-      page.getByRole('dialog', { name: 'Courses' }).getByText('procedure', { exact: true }),
-    ).toBeVisible()
+    // The first course is empty: choose the later course in the picker to test.
+    await page.getByLabel('Current course').selectOption('empty')
+    await page.getByRole('button', { name: 'Readiness', exact: true }).click()
+    await expect(page.getByText('No skills mapped for this course yet')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Extract targets from PDF' })).toBeVisible()
+    await page.getByLabel('Current course').selectOption('recall')
+    const drawer = page.getByRole('dialog', { name: 'Courses' })
+    await expect(drawer.getByRole('button', { name: 'Readiness', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await drawer
+      .locator(`#rt-${target.id}`)
+      .getByRole('button', { name: 'Recall', exact: true })
+      .click()
+    await expect(drawer).toHaveCount(0)
+    const workspace = (await app.inject('/api/workspace')).json()
+    expect(workspace.active.title).toBe('Recall: Eigenvalue definition')
+    const card = store.db
+      .prepare('SELECT kind FROM study_cards WHERE blockId=?')
+      .get(workspace.active.id) as { kind: string }
+    expect(card.kind).toBe('check')
+    const links = store.db
+      .prepare('SELECT targetIds FROM card_links WHERE blockId=?')
+      .get(workspace.active.id) as { targetIds: string }
+    expect(JSON.parse(links.targetIds)).toEqual([target.id])
   } finally {
     app.server.closeAllConnections()
     await app.close()

@@ -8,6 +8,12 @@ export const targetKinds = [
 ] as const
 export type TargetKind = (typeof targetKinds)[number]
 
+// Explicit Theory vs Computation mapping shared by readiness, planning, dossier and UI.
+export type TargetBucket = 'theory' | 'computation'
+export function targetBucket(kind: TargetKind | string): TargetBucket {
+  return kind === 'procedure' || kind === 'problem_family' ? 'computation' : 'theory'
+}
+
 export const outcomes = ['correct', 'partial', 'missed', 'unclear'] as const
 export type Outcome = (typeof outcomes)[number]
 

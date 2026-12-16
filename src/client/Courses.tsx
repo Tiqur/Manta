@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
 import { PageEditor } from './Sources.tsx'
-import type {Readiness} from '../shared/evidence.ts'
-import type {coverage} from '../server/readiness.ts'
 import { VisionTranscription } from './VisionTranscription.tsx'
-import type { Choice, SearchHit } from '../shared/chat.ts'
-import {CoursePlan} from './CoursePlan.tsx'
+import type { Choice, CardOffer, SearchHit } from '../shared/chat.ts'
+import { CoursePlan } from './CoursePlan.tsx'
+import { CourseReadinessView } from './CourseReadiness.tsx'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 type Course = { id: string; title: string; fileCount: number }
@@ -33,145 +32,20 @@ async function upload(courseId: string, file: File, role: string) {
   return res.json()
 }
 
-type CoverageRow = {
-  id: string
-  kind: string
-  title: string
-  group: string
-  sourceFileId?: string | null
-  sourcePage?: number | null
-  schedule: {
-    readiness?:Readiness
-    retainedDays?:number
-    status: 'untested' | 'assisted' | 'missed' | 'independent'
-    due: boolean
-    dueKey: string | null
-    lastFailureMode: string | null
-    lastAt: number | null
-    intervalIndex: number | null
-  }
-}
-
-const statusLabel = {
-  untested: 'Untested',
-  assisted: 'Assisted',
-  missed: 'Missed',
-  independent: 'First independent',
-} as const
-
-export function CoveragePanel({
-  courseId,
-  fail,
-  openViewer,
-  openBlock,
-}: {
-  courseId: string
-  fail: (s: string) => void
-  openViewer: (fileId: string, page: number) => void
-  openBlock?: (blockId: string) => void
-}) {
-  const [group, setGroup] = useState<'section' | 'type'>('section')
-  const [dueOnly, setDueOnly] = useState(false)
-  const [rows, setRows] = useState<CoverageRow[]>([])
-  const [summary,setSummary]=useState<ReturnType<typeof coverage>>()
-  useEffect(() => {
-    if (!courseId) return
-    let live=true
-    void Promise.all([api(
-      `coverage?courseId=${encodeURIComponent(courseId)}&group=${group}${dueOnly ? '&due=1' : ''}`,
-    ),api(`courses/${encodeURIComponent(courseId)}/readiness`)])
-      .then(([r,s]) => {if(live){setRows(r);setSummary(s)}})
-      .catch(() => fail('Could not load coverage.'))
-    return ()=>{live=false}
-  }, [courseId, group, dueOnly, fail])
-  const groups = [...new Set(rows.map((r) => r.group))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
-  return (
-    <section aria-label="Course coverage">
-      <h3>Coverage</h3>
-      {summary&&<section className="examCoverage" aria-label="Delayed exam coverage">
-        <strong>Delayed exam coverage · {summary.ready}/{summary.total}</strong>
-        <small>{summary.total?'Mapped targets with two independent exam-level passes, excluding overdue work.':'No mapped targets yet.'}</small>
-        <small>{summary.unknown} unknown · {summary.weak} weak · {summary.lower} lower level · {summary.once} exam once · {summary.delayed} delayed</small>
-        <small>{summary.due} due · {summary.overdue} overdue · {summary.unknownDifficulty} difficulty unknown</small>
-        <small>Latest evidence: {summary.latest?new Date(summary.latest).toLocaleDateString():'none'}</small>
-      </section>}
-      <div className="row">
-        <label>
-          Group by
-          <select
-            aria-label="Coverage grouping"
-            value={group}
-            onChange={(e) => setGroup(e.target.value as 'section' | 'type')}
-          >
-            <option value="section">Section</option>
-            <option value="type">Type</option>
-          </select>
-        </label>
-        <label className="row" style={{ alignItems: 'center', gap: 6 }}>
-          <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
-          Due only
-        </label>
-      </div>
-      <p>{new Set(rows.map((r) => r.id)).size} {dueOnly ? 'due' : 'total'} targets</p>
-      {groups.map((g) => (
-        <div key={g}>
-          <h4>{g}</h4>
-          {rows
-            .filter((r) => r.group === g)
-            .map((r) => (
-              <div className="row between" key={r.id + r.group}>
-                <span>
-                  {r.title} · {r.kind} · {r.schedule.retainedDays ? `Delayed independent · ${r.schedule.retainedDays}d` : statusLabel[r.schedule.status]}
-                  {r.schedule.due ? ` · Due ${r.schedule.dueKey ?? ''}` : ''}
-                  {r.schedule.lastFailureMode && r.schedule.status !== 'independent'
-                    ? ` · last: ${r.schedule.lastFailureMode}`
-                    : ''}
-                </span>
-                {r.schedule.readiness&&<details className="levelEvidence"><summary>Exam evidence · {r.schedule.readiness.band}{r.schedule.readiness.overdue?' · overdue':''}</summary>
-                  {(['current','peak','lastExam','lastDelayedExam'] as const).map((k,i)=>{
-                    const proof=r.schedule.readiness?.[k]
-                    return <div key={k}>{['Supported level','Historical peak','Last exam pass','Last delayed exam pass'][i]}: {proof?<button onClick={()=>openViewer(proof.file,proof.page)}>{proof.level} · {new Date(proof.at).toLocaleDateString()} · p.{proof.page}</button>:'none'}</div>
-                  })}
-                </details>}
-                <span className="row">
-                  {r.sourceFileId && (
-                    <button onClick={() => openViewer(r.sourceFileId!, r.sourcePage ?? 1)}>Source</button>
-                  )}
-                  <button
-                    disabled={!r.schedule.lastAt}
-                    onClick={async () => {
-                      try {
-                        const history = (await api(`targets/${r.id}/history`)) as {
-                          attempts: { blockId: string }[]
-                        }
-                        const last = history.attempts.at(-1)
-                        if (last) openBlock?.(last.blockId)
-                      } catch {
-                        fail('Could not open the original attempt.')
-                      }
-                    }}
-                  >
-                    Attempts
-                  </button>
-                </span>
-              </div>
-            ))}
-        </div>
-      ))}
-    </section>
-  )
-}
-
 export function CoursesPanel({
   choice,
   fail,
   openViewer,
   openBlock,
+  startCard,
+  onTodayChange,
 }: {
   choice:Choice
   fail: (s: string) => void
   openViewer: (fileId: string, page: number) => void
   openBlock?: (blockId: string) => void
+  startCard?: (offer: CardOffer) => Promise<boolean>
+  onTodayChange?: () => void
 }) {
   const [courses, setCourses] = useState<Course[]>([])
   const [selected, setSelected] = useState('')
@@ -181,7 +55,12 @@ export function CoursesPanel({
   const [messages,setMessages]=useState<(FileMeta & {courseId:string})[]>([])
   const [busy,setBusy]=useState(false)
   const latest=useRef('')
+  const autoView=useRef(true)
   latest.current=selected
+  function pickView(next:string) {
+    autoView.current=false
+    setView(next)
+  }
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
   const [vision,setVision] = useState<string>()
@@ -210,7 +89,19 @@ export function CoursesPanel({
   useEffect(() => {
     setFiles([]);setHits([]);setQuery('')
     setVision(undefined)
+    if (!selected) {
+      setView('Materials')
+      return
+    }
+    autoView.current = true
+    setView('Readiness')
     void loadFiles(selected).catch(() => fail('Could not load files.'))
+    void api(`targets?courseId=${encodeURIComponent(selected)}`)
+      .then((rows) => {
+        if (autoView.current)
+          setView(Array.isArray(rows) && rows.length ? 'Readiness' : 'Materials')
+      })
+      .catch(() => {})
   }, [selected])
   async function addCourse() {
     if (!title.trim()) return
@@ -262,8 +153,8 @@ export function CoursesPanel({
   return (
     <>
       <div className="settingsTabs" role="group" aria-label="Library">
-        <button aria-pressed={view!=='Messages'} onClick={()=>setView('Materials')}>Course files</button>
-        <button aria-pressed={view==='Messages'} onClick={async()=>{setView('Messages');try{setMessages(await api('message-files'))}catch{fail('Could not load message files.')}}}>Messages</button>
+        <button aria-pressed={view!=='Messages'} onClick={()=>pickView('Materials')}>Course files</button>
+        <button aria-pressed={view==='Messages'} onClick={async()=>{autoView.current=false;setView('Messages');try{setMessages(await api('message-files'))}catch{fail('Could not load message files.')}}}>Messages</button>
       </div>
       {view==='Messages'?<><p>Chat and notebook attachments stay out of course search and course updates.</p>
       {messages.map(f=><button key={f.id} className="topic courseFile" onClick={()=>openViewer(f.id,1)}><span>{f.courseId==='chat-uploads'?'Chat':'Supernote'}</span>{f.name}</button>)}{!messages.length&&<p>No attachments yet.</p>}</>:<>
@@ -292,12 +183,12 @@ export function CoursesPanel({
       {selected && (
         <>
           <div className="settingsTabs courseTabs" role="group" aria-label="Course view">
-            {['Materials','Brief','Calendar','Coverage'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}
+            {['Readiness','Materials','Brief','Calendar'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>pickView(v)}>{v}</button>)}
           </div>
           {view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
-          </>:view==='Coverage' ? <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} /> : <>
+          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={()=>pickView('Brief')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
           <div className="courseMaterials">
           <form className="coursePicker" onSubmit={(e) => {
             e.preventDefault()

@@ -30,6 +30,8 @@ export type Candidate = Ref & {
   title: string
   kind: TargetKind
   section: string
+  subsection?: string
+  sortOrder?: number
   prerequisite: string
 }
 export type Plan = {
@@ -51,6 +53,12 @@ export type Snapshot = {
     professor: string
     outline: { title: string; chapter: string; from: number; to: number }[]
   }[]
-  existing: { id: string; title: string; section: string | null }[]
+  existing: {
+    id: string
+    title: string
+    section: string | null
+    subsection?: string | null
+    sortOrder?: number | null
+  }[]
 }
 export type Proposal = Pick<Plan, 'brief' | 'style' | 'refs' | 'events'> & { targets: Candidate[] }

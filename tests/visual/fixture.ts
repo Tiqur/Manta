@@ -264,6 +264,8 @@ async function seed(app: FastifyInstance) {
       action: 'State the definition of an eigenvalue and an eigenvector.',
       countsWhen: 'A correct definition, written without notes.',
       section: 'Eigenvalues',
+      subsection: '4.1',
+      sortOrder: 1,
     },
     {
       kind: 'theorem',
@@ -271,6 +273,8 @@ async function seed(app: FastifyInstance) {
       action: 'State the criterion for a matrix to be diagonalizable.',
       countsWhen: 'The criterion with the geometric-multiplicity hypothesis.',
       section: 'Eigenvalues',
+      subsection: '4.2',
+      sortOrder: 2,
     },
     {
       kind: 'proof',
@@ -278,6 +282,8 @@ async function seed(app: FastifyInstance) {
       action: 'Prove Cayley–Hamilton for a 2×2 matrix.',
       countsWhen: 'A complete proof by direct computation.',
       section: 'Cayley–Hamilton',
+      subsection: '4.3',
+      sortOrder: 3,
     },
   ].map(
     async (target) =>

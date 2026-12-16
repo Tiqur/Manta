@@ -789,7 +789,10 @@ export function buildSemesterDossier(
         bySection.set(labelOfSection, list)
       }
       for (const [section, list] of [...bySection.entries()].sort((a, b) => compare(a[0], b[0]))) {
-        lines.push(`  Section: ${section}`)
+        const sectionSplit = coverage(list, schedules)
+        lines.push(
+          `  Section: ${section} | Theory ${sectionSplit.theory.ready}/${sectionSplit.theory.total} · Computation ${sectionSplit.computation.ready}/${sectionSplit.computation.total}${sectionSplit.imbalance ? ` · ${sectionSplit.imbalance === 'theory' ? 'Theory' : 'Computation'} gap` : ''}`,
+        )
         for (const target of list.sort(
           (a, b) =>
             compare(a.kind, b.kind) || compare(a.title, b.title) || compare(a.id, b.id),

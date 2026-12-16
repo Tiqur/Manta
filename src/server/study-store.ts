@@ -47,7 +47,8 @@ const LIBRARY_SQL = `CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,titl
 const REVIEW_SQL = `CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS section_targets(
   targetId TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,section TEXT NOT NULL,
-  courseId TEXT REFERENCES courses(id),createdAt INTEGER NOT NULL,PRIMARY KEY(targetId,section)) STRICT;
+  courseId TEXT REFERENCES courses(id),createdAt INTEGER NOT NULL,
+  subsection TEXT,sortOrder INTEGER,PRIMARY KEY(targetId,section)) STRICT;
 CREATE INDEX IF NOT EXISTS section_targets_course ON section_targets(courseId,section);
 CREATE TABLE IF NOT EXISTS target_links(
   id TEXT PRIMARY KEY,fromId TEXT NOT NULL REFERENCES targets(id),relation TEXT NOT NULL
@@ -150,7 +151,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
       version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
-      version === 21
+      version === 21 || version === 22
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -209,6 +210,19 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           db.exec('ALTER TABLE session_digests ADD COLUMN contextJson TEXT')
         db.exec('PRAGMA user_version=21')
       }
+      if (version < 22) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('targets') WHERE name='excluded'").get())
+          db.exec('ALTER TABLE targets ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0')
+        if (
+          !db.prepare("SELECT 1 FROM pragma_table_info('section_targets') WHERE name='subsection'").get()
+        )
+          db.exec('ALTER TABLE section_targets ADD COLUMN subsection TEXT')
+        if (
+          !db.prepare("SELECT 1 FROM pragma_table_info('section_targets') WHERE name='sortOrder'").get()
+        )
+          db.exec('ALTER TABLE section_targets ADD COLUMN sortOrder INTEGER')
+        db.exec('PRAGMA user_version=22')
+      }
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -242,7 +256,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.exec('ALTER TABLE tasks ADD COLUMN groupTitle TEXT')
     if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='position'").get())
       db.exec('ALTER TABLE tasks ADD COLUMN position INTEGER')
-    db.exec('PRAGMA user_version=21')
+    db.exec('PRAGMA user_version=22')
   })
   db.exec(difficultySQL)
   function makeHistoryFts(handle: typeof db) {

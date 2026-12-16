@@ -5,7 +5,7 @@ import { outcomes, targetKinds } from '../shared/evidence.ts'
 import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.ts'
 import { makeHistory } from './history.ts'
 import { validMemory } from '../shared/memory.ts'
-import {coverage} from './readiness.ts'
+import { buildCourseReadiness } from './course-readiness.ts'
 
 export const HISTORY_BACKFILL_SQL = `
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
@@ -45,7 +45,8 @@ export const EVIDENCE_SQL = `CREATE TABLE IF NOT EXISTS targets (
   countsWhen TEXT NOT NULL,
   sourceFileId TEXT REFERENCES files(id) ON DELETE SET NULL,
   sourcePage INTEGER,
-  createdAt INTEGER NOT NULL
+  createdAt INTEGER NOT NULL,
+  excluded INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS targets_course ON targets(courseId, kind);
 
@@ -184,6 +185,19 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
         if (table === 'tasks' && row.position === undefined) row.position = null
+        if (table === 'targets' && row.excluded === undefined) row.excluded = 0
+        if (table === 'section_targets' && row.subsection === undefined) row.subsection = null
+        if (table === 'section_targets' && row.sortOrder === undefined) row.sortOrder = null
+        if (table === 'targets' && row.excluded !== 0 && row.excluded !== 1)
+          invalid('Invalid target exclusion')
+        if (
+          table === 'section_targets' &&
+          ((row.subsection !== null &&
+            (typeof row.subsection !== 'string' || row.subsection.length > 200)) ||
+            (row.sortOrder !== null &&
+              (typeof row.sortOrder !== 'number' || !Number.isSafeInteger(row.sortOrder))))
+        )
+          invalid('Invalid section ordering')
         if (table === 'session_digests') {
           row.contextJson = sessionContext(db, String(row.sessionId ?? ''), row.contextJson)
           // A running provider job is never restored from an archive.
@@ -424,6 +438,18 @@ function object(v: unknown) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) invalid('Expected object')
   return v as Record<string, unknown>
 }
+function sectionMeta(b: Record<string, unknown>) {
+  const subsection =
+    b.subsection === undefined ? undefined : b.subsection === null ? null : field(b.subsection, 200)
+  let sortOrder: number | null | undefined = undefined
+  if (b.sortOrder !== undefined) {
+    if (b.sortOrder === null) sortOrder = null
+    else if (typeof b.sortOrder === 'number' && Number.isSafeInteger(b.sortOrder))
+      sortOrder = b.sortOrder
+    else invalid('Invalid sort order')
+  }
+  return { subsection, sortOrder }
+}
 
 // Inside the same transaction as the pending user turn. Only persisted turns can be sources.
 export function captureWork(db: DatabaseSync, turnId: string, input?: unknown) {
@@ -577,7 +603,9 @@ export function registerEvidence(
         !db.prepare('SELECT 1 FROM pages WHERE fileId=? AND number=?').get(file, page))
     )
       invalid('Invalid source page')
-    db.prepare('INSERT INTO targets VALUES(?,?,?,?,?,?,?,?,?)').run(
+    db.prepare(
+      'INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,excluded) VALUES(?,?,?,?,?,?,?,?,?,0)',
+    ).run(
       id,
       course,
       kind,
@@ -588,14 +616,23 @@ export function registerEvidence(
       page ?? null,
       clock(),
     )
-    if (b.section !== undefined)
-      db.prepare('INSERT INTO section_targets VALUES(?,?,?,?)').run(
-        id,
-        field(b.section, 200),
-        course,
-        clock(),
-      )
+    if (b.section !== undefined) {
+      const meta = sectionMeta(b)
+      db.prepare(
+        'INSERT INTO section_targets(targetId,section,courseId,createdAt,subsection,sortOrder) VALUES(?,?,?,?,?,?)',
+      ).run(id, field(b.section, 200), course, clock(), meta.subsection ?? null, meta.sortOrder ?? null)
+    }
     return db.prepare('SELECT * FROM targets WHERE id=?').get(id)
+  })
+  app.post<{ Params: { id: string } }>('/api/targets/:id/exclude', async (req, res) => {
+    const key = field(req.params.id, 128)
+    if (!db.prepare('SELECT 1 FROM targets WHERE id=?').get(key))
+      return res.code(404).send({ error: 'Unknown target' })
+    const b = object(req.body)
+    if (Object.keys(b).length !== 1 || typeof b.excluded !== 'boolean')
+      invalid('Expected excluded boolean')
+    db.prepare('UPDATE targets SET excluded=? WHERE id=?').run(b.excluded ? 1 : 0, key)
+    return db.prepare('SELECT * FROM targets WHERE id=?').get(key)
   })
   app.get('/api/targets', async (req) => {
     const q = object(req.query),
@@ -689,10 +726,9 @@ export function registerEvidence(
     return result
   })
 
-  app.get<{Params:{id:string}}>('/api/courses/:id/readiness',async req=>{
-    const targets=db.prepare(`SELECT id FROM targets WHERE courseId=? AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions')`).all(field(req.params.id,128)) as {id:string}[]
-    return coverage(targets,allSchedules(db,clock()))
-  })
+  app.get<{ Params: { id: string } }>('/api/courses/:id/readiness', async (req) =>
+    buildCourseReadiness(db, field(req.params.id, 128), clock()),
+  )
 
   app.get('/api/coverage', async (req) => {
     const q = object(req.query),
@@ -708,7 +744,9 @@ export function registerEvidence(
     for (const r of sectionRows)
       sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
     const targets = db
-      .prepare(`SELECT * FROM targets WHERE (? IS NULL OR courseId=?) AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions') ORDER BY kind,title`)
+      .prepare(
+        `SELECT * FROM targets WHERE (? IS NULL OR courseId=?) AND coalesce(excluded,0)=0 AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions') ORDER BY kind,title`,
+      )
       .all(course, course)
     const rows = []
     for (const t of targets as Record<string, unknown>[]) {
@@ -726,19 +764,36 @@ export function registerEvidence(
   app.post('/api/sections/targets', async (req) =>
     atomic(() => {
       const b = object(req.body)
-      if (Object.keys(b).length !== 2) invalid('Expected targetId and section')
+      if (
+        !Object.keys(b).length ||
+        Object.keys(b).some((key) => !['targetId', 'section', 'subsection', 'sortOrder'].includes(key)) ||
+        b.targetId === undefined ||
+        b.section === undefined
+      )
+        invalid('Expected targetId and section')
       const targetId = field(b.targetId, 128),
-        section = field(b.section, 200)
+        section = field(b.section, 200),
+        meta = sectionMeta(b)
       const target = db.prepare('SELECT courseId FROM targets WHERE id=?').get(targetId) as
         { courseId: string | null } | undefined
       if (!target) invalid('Unknown target')
-      db.prepare('INSERT OR IGNORE INTO section_targets VALUES(?,?,?,?)').run(
-        targetId,
-        section,
-        target.courseId,
-        clock(),
-      )
-      return { targetId, section }
+      const existing = db
+        .prepare('SELECT subsection,sortOrder FROM section_targets WHERE targetId=? AND section=?')
+        .get(targetId, section) as { subsection: string | null; sortOrder: number | null } | undefined
+      const subsection =
+        meta.subsection !== undefined ? meta.subsection : (existing?.subsection ?? null)
+      const sortOrder =
+        meta.sortOrder !== undefined ? meta.sortOrder : (existing?.sortOrder ?? null)
+      if (existing) {
+        db.prepare(
+          'UPDATE section_targets SET subsection=?,sortOrder=?,courseId=? WHERE targetId=? AND section=?',
+        ).run(subsection, sortOrder, target.courseId, targetId, section)
+      } else {
+        db.prepare(
+          'INSERT INTO section_targets(targetId,section,courseId,createdAt,subsection,sortOrder) VALUES(?,?,?,?,?,?)',
+        ).run(targetId, section, target.courseId, clock(), subsection, sortOrder)
+      }
+      return { targetId, section, subsection, sortOrder }
     }),
   )
 
