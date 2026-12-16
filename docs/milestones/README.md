@@ -11,7 +11,7 @@
 | [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Reviewed · heading-based outline and focused builds |
 | [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Reviewed · feasibility fix verified |
 | [MP7](semester.md#mp7) | Difficulty evidence and shared readiness policy | 52+ / 60+ | Reviewed · first-turn binding, question boundaries and exam expiry tightened |
-| [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Started · daily candidate ranking and time guidance; plan validation, recall and prerequisites pending |
+| [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Reviewed · mixed recall, one-hop diagnostic guidance, advisory briefing check; semantic plan validation pending |
 | [MP9](semester.md#mp9) | Course drill-down, heatmap and learning outcomes (M13) | 41+ / 52+ | Planned |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Planned |
 

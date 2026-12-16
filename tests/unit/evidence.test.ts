@@ -166,3 +166,14 @@ test('repairs keep original and help chronology through export and restore', asy
   await dest.api('import', archive)
   expect(await dest.api('blocks/b/attempts')).toEqual(await api('blocks/b/attempts'))
 })
+test('mixed cold recall: omitted target and missing hypotheses cannot earn credit',async()=>{
+ const {api,store}=setup()
+ const ids=[]
+ for(const title of ['A','B','C'])ids.push((await api('targets',{...target,kind:'theorem',title})).id)
+ await api('blocks',{...block,cardKind:'check',parent:null,parentRevision:null,targetIds:ids})
+ store.begin(send)
+ const grade=assessmentFor(store.db,'one')!
+ await grade.tool.execute('recall',{observations:ids.slice(0,2).map((targetId,i)=>({targetId,sourceRef:'turn:one',outcome:'correct',help:'independent',reason:'shown',audit:{domain:'met',hypotheses:i?'missing':'met',quantifiers:'met',conclusion:'met',edgeCase:'na'}}))})
+ store.finish('one','complete','feedback',undefined,undefined,grade.commit)
+ expect(store.db.prepare('SELECT outcome FROM observations ORDER BY rowid').all().map(x=>x.outcome)).toEqual(['correct','unclear','unclear'])
+})

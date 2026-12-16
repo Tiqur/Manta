@@ -140,6 +140,8 @@ Implementation decision: `study-store.ts` freezes a separate card intent and per
 
 ## MP8
 
+Decision: `assessment.ts` constrains cold statement recall to at most three linked definitions/theorems. Require a per-target audit of domain, hypotheses, quantifiers, conclusion and requested edge case before a correct verdict. Missing checks cannot earn credit. Prerequisites are one-hop diagnostic leads in `dossier.ts`; teaching happens after grading, within the existing block. `chat.ts` checks briefing omissions and appends a visible advisory without creating tasks.
+
 **Retention and adaptive teaching** — tracks 2.1, 2.3, 2.5, 6.4–6.5. Use `target_links` as diagnostic leads, never inferred failure or credit. If diagonalizability repeatedly fails, check eigenspace dimension first; return to the original task after the focused detour. Bound traversal, handle cycles and preserve drafts.
 
 - Select old material deterministically using the handoff's overdue/weakness/staleness weights as initial ranking, boosting only relevant milestone scope. Exclude practiced-today items and deduplicate. Reserve review primarily per **study day**, not per session. Recompute after actual work, not just a proposed slot. Validate generated plans for a review activity or explicit reason (no candidates, already covered, learner override, urgent triage). Never silently add a task. A pasted problem takes priority.

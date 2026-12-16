@@ -284,6 +284,13 @@ export function buildSemesterDossier(
   const nearScope=new Set<string>()
   const milestones = agenda(db, now, opts.availableMinutes, schedules,nearScope)
   const slot=opts.availableMinutes===undefined?'':retentionSlot(targets,schedules,nearScope,today,startHour,opts.availableMinutes)
+  const probes:string[]=[]
+  for(const link of db.prepare(`SELECT fromId,toId FROM target_links WHERE relation='prerequisite' AND fromId<>toId ORDER BY fromId,toId`).all()){
+    const goal=targetById.get(String(link.toId)),base=targetById.get(String(link.fromId))
+    if(!goal||!base||base.courseId!==goal.courseId||!['assisted','missed'].includes(schedules.get(goal.id)?.status??''))continue
+    probes.push(`${goal.id} → probe ${base.id} (${clip(base.title,60)})`)
+    if(probes.length===3)break
+  }
   const tasks = rawTasks as unknown as TaskRow[]
   const taskOrder = new Map(tasks.map((t, i) => [t.id, i]))
   const dismissed = (task: TaskRow) => hasDismissed && Number(task.dismissed) === 1
@@ -678,6 +685,7 @@ export function buildSemesterDossier(
     const header = lines.splice(0)
     lines.push(`Study day: ${today}`)
     if(slot)lines.push(slot)
+    if(probes.length)lines.push('Diagnostic leads, not grades: after repeated difficulty probe one prerequisite in place, repair briefly, then return to the original problem. Never chain detours. '+probes.join('; '))
     if (milestones) lines.push('## Upcoming milestones', fitDossier(milestones, Math.max(1, Math.floor(capTokens / 5))))
 
     if (

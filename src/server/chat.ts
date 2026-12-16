@@ -490,6 +490,14 @@ export function registerChat(
         onPlanStep,
       )
       if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
+      const reserve=planSession&&dossier?.match(/Retention: propose one (\d+) min old-material check today from ranked target IDs ([^,\s.]+)/)
+      if(reserve&&!artifacts.some(a=>a.type==='study-card'&&a.kind!=='lesson'&&a.targetIds?.includes(reserve[2]))){
+        const candidate=store.db.prepare('SELECT title,kind FROM targets WHERE id=?').get(reserve[2])
+        const recall=['definition','theorem'].includes(String(candidate?.kind))
+        const text=`\n\n**Daily review · ${reserve[1]} min within your budget.** ${recall?'State the complete result from memory, including all conditions':'Try one unfamiliar problem without hints'}: ${String(candidate?.title??'your highest-priority older topic').replace(/[\r\n]/g,' ')}. Count this once; skip if already covered, you opted out, or urgent exam work takes priority.`
+        answer+=text
+        send({text})
+      }
       if (planSession)
         artifacts.push({
           type: 'plan-trace',

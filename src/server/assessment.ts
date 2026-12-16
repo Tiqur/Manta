@@ -17,7 +17,7 @@ type Finding = {
 export function assessmentFor(db: DatabaseSync, turnId: string) {
   const row = db
     .prepare(
-      `SELECT a.id,a.intended,a.blockId,w.revision,w.files,t.ordinal,b.assistanceUsed
+      `SELECT a.id,a.intended,a.blockId,a.promptAsShown,w.revision,w.files,t.ordinal,b.assistanceUsed
  FROM attempt_work w JOIN attempts a ON a.id=w.attemptId JOIN turns t ON t.id=w.turnId
  JOIN blocks b ON b.id=t.blockId WHERE t.id=? AND t.status='pending' AND t.intent='message' AND a.blockId=b.id`,
     )
@@ -43,6 +43,8 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
       )
       .get(row.blockId, row.ordinal)
   let staged: Finding[] | undefined
+  const recall=!!db.prepare(`SELECT 1 FROM study_cards c LEFT JOIN focus f USING(blockId) WHERE c.blockId=? AND c.kind='check' AND coalesce(f.format,'recall')='recall'`).get(row.blockId)
+  const checks=['domain','hypotheses','quantifiers','conclusion','edgeCase']
   const tool: AgentTool = {
     name: 'record_observations',
     label: 'Assess work',
@@ -116,6 +118,24 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
         details: { accepted: valid },
       }
     },
+  }
+  if(recall){
+    tool.description+=' Blank-page recall: audit every target separately before feedback. Check domain, hypotheses, quantifier order, conclusion and any requested edge case. Use na only for an unrequested edge case. Missing conditions are partial. Teach with a counterexample only after grading; never award proof or application credit.'
+    const item=(tool.parameters as {properties:{observations:{items:{properties:object;required:string[]}}}}).properties.observations.items
+    Object.assign(item.properties,{audit:{type:'object',properties:Object.fromEntries(checks.map(k=>[k,{type:'string',enum:['met','missing','na']}])),required:checks,additionalProperties:false}})
+    item.required.push('audit')
+    const execute=tool.execute
+    tool.execute=async(id,params,...rest)=>{
+      const list=(params as any)?.observations
+      if(!Array.isArray(list)||!list.length)return execute(id,params,...rest)
+      const observations=list.map(o=>{
+        if(o?.outcome!=='correct')return o
+        const valid=checks.every(k=>o.audit?.[k]==='met'||(k==='edgeCase'&&!/edge case|boundary|counterexample|exception|endpoint/i.test(String(row.promptAsShown))&&o.audit?.[k]==='na'))
+        return valid?o:{...o,outcome:'unclear',help:'unknown',reason:'Incomplete recall audit; no independent credit.'}
+      })
+      for(const t of targets)if(!observations.some(o=>o?.targetId===t.id))observations.push({targetId:t.id,sourceRef:refs[0],outcome:'unclear',help:'unknown',reason:'No separate recall verdict recorded.'})
+      return execute(id,{observations},...rest)
+    }
   }
   return {
     tool,
