@@ -325,6 +325,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                   type: 'object',
                   properties: {
                     kind: { type: 'string', enum: ['lesson', 'problem', 'check'] },
+                    difficulty:{type:'string',enum:['foundational','standard','exam','variation'],description:'Intended challenge only. For verified exam evidence use a standalone problem, linked targetIds and the complete verbatim question from a same-professor past exam page. Use different exercises for delayed checks. For definitions/theorems ask for the full statement from memory.'},
                     courseId: { type: 'string' },
                     taskId: { type: 'string' },
                     targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
@@ -339,6 +340,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                   if (cardOffered || args.parts !== undefined) throw Error('Delegate one goal per reply')
                   const artifact = {
                     type: 'study-card' as const,
+                    difficulty:args.difficulty,
                     kind: args.kind,
                     topic: args.topic,
                     ...(args.brief !== undefined ? { brief: args.brief } : {}),

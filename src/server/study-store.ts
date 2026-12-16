@@ -4,6 +4,7 @@ import { registerMemory, detachSources } from './memory.ts'
 import { studyDayKey, studyDayStartHour } from './reviews.ts'
 import { SESSIONS_SQL, getSessionDigest } from './sessions.ts'
 import { cardLinks } from './card-links.ts'
+import {difficultySQL,freezeCard} from './difficulty.ts'
 import { buildAssignments, buildStudyBrief } from './assignments.ts'
 import {
   EVIDENCE_SQL,
@@ -243,6 +244,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.exec('ALTER TABLE tasks ADD COLUMN position INTEGER')
     db.exec('PRAGMA user_version=21')
   })
+  db.exec(difficultySQL)
   function makeHistoryFts(handle: typeof db) {
     try {
       handle.exec(
@@ -480,6 +482,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             draft,
             ...(b.paused === true ? ['paused'] : []),
             ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
+            ...(b.difficulty!==undefined?[b.difficulty]:[]),
             ...(b.targetIds !== undefined || b.courseId !== undefined ? [b.courseId, b.targetIds] : []),
           ]),
         )
@@ -544,6 +547,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'INSERT INTO study_cards SELECT ?,?,coalesce(max(ordinal),0),? FROM turns WHERE blockId=?',
         ).run(key, parent, kind, parent)
       if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds))
+      if(kind)freezeCard(db,key,b.difficulty,problem,links?.targetIds??[],mode==='practice')
       return block(key)
     }),
   )

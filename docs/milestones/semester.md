@@ -121,6 +121,8 @@ Quizzes ramp at 2–4 days then consolidate at 0–1. Homework creates deadline 
 
 ## MP7
 
+Implementation decision: `study-store.ts` freezes a separate card intent and per-target evidence basis when a standalone card is created. Use the saved task statement and linked course page, never an offer's difficulty label alone. Only a complete matching exercise from a same-professor past exam supports exam difficulty; other matched course exercises support standard work, explicitly basic exercises foundational. Require a full-statement request for definition/theorem production; recognition is insufficient. Missing links or ambiguous provenance remain unknown. `reviews.ts` projects only eligible M9 decisions on real first attempts, tracking historical and current evidence separately. Unknown misses conservatively clear support. A delayed pass needs a fresh due exercise at the relevant level; due today and overdue are distinct. Archived snapshots must not attach to already existing legacy work. Readiness reports demonstrated coverage for mapped targets only.
+
 **One evidence interpretation, three different answers** — replaces the hard interval caps in track 2.2 and the lifetime-maximum rule in 4.2. Extend `shared/evidence.ts`, `server/evidence.ts`, `reviews.ts`, assessment and card creation, then consume one projection in planning tools, dossier and readiness endpoints.
 
 | Question | Evidence |

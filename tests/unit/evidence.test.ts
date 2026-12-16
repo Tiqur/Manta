@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
+import { assessmentFor } from '../../src/server/assessment.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -42,6 +43,66 @@ const target = {
   action: 'Factor quadratic',
   countsWhen: 'Unprompted',
 }
+test('linked past exam evidence freezes at presentation, survives restore and respects disputes', async () => {
+  const { api, app, store } = setup()
+  await api('courses', { id: 'math', title: 'Math' })
+  const problem = 'Factor the quadratic polynomial x^2 - 9.'
+  const file = (
+    await app.inject({
+      method: 'POST',
+      url: '/api/courses/math/files?name=exam.txt',
+      headers: { 'content-type': 'application/octet-stream' },
+      payload: Buffer.from(problem),
+    })
+  ).json()
+  const classify = (professor: string) =>
+    api(`files/${file.id}/source`, { action: 'classify', role: 'past_exam', professor })
+  await classify('same')
+  const t = await api('targets', { ...target, sourceFileId: file.id, sourcePage: 1 })
+  const other = await api('targets', { ...target, title: 'Unlinked', courseId: 'math' })
+  await api('blocks', {
+    ...block,
+    problem,
+    cardKind: 'problem',
+    difficulty: 'exam',
+    parent: null,
+    parentRevision: null,
+    targetIds: [t.id, other.id],
+  })
+  await classify('other')
+  store.begin(send)
+  const grader = assessmentFor(store.db, 'one')!
+  await grader.tool.execute('finding', {
+    observations: [t, other].map((x) => ({
+      targetId: x.id,
+      sourceRef: 'turn:one',
+      outcome: 'correct',
+      help: 'independent',
+      reason: 'shown',
+    })),
+  })
+  store.finish('one', 'complete', 'ok', undefined, undefined, grader.commit)
+  const path = 'courses/math/readiness'
+  expect(await api(path)).toMatchObject({ once: 1, unknown: 1, ready: 0, total: 2 })
+  const restored = setup()
+  await restored.api('import', await api('export'))
+  expect(await restored.api(path)).toEqual(await api(path))
+  const row = (await api('coverage?courseId=math')).find((x: any) => x.id === t.id)
+  expect(row.schedule.readiness.lastExam).toMatchObject({
+    file: file.id,
+    page: 1,
+    attemptId: 'one',
+  })
+  const observationId = store.db
+    .prepare('SELECT id FROM observations WHERE targetId=?')
+    .get(t.id)!.id
+  await api('attempts/one/override', {
+    observationId,
+    outcome: 'unclear',
+    reason: 'Not my own solution',
+  })
+  expect(await api(path)).toMatchObject({ once: 0, unknown: 2, ready: 0, total: 2 })
+})
 test('upgrade v7 with a saved draft, reject invalid targets and preserve work before dispatch', async () => {
   const old = setup()
   await old.api('blocks', block)

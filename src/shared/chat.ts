@@ -77,6 +77,7 @@ export type CardOfferPart = {
   targetIds?: string[]
 }
 export type CardOffer = {
+  difficulty?:import('./evidence.ts').Difficulty
   type: 'study-card'
   kind: 'lesson' | 'problem' | 'check'
   topic: string
@@ -342,6 +343,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
     return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&
       typeof v.text === 'string' && !!v.text.trim() && v.text.length <= 4000
   if (v.type === 'study-card') {
+    if(v.difficulty!==undefined && (typeof v.difficulty!=='string'||!['foundational','standard','exam','variation'].includes(v.difficulty)))return false
     const targetsOk = (list: unknown) =>
       list === undefined ||
       (Array.isArray(list) &&

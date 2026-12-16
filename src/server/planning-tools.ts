@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { allSchedules, type TargetSchedule } from './reviews.ts'
 import { listSessionDigests } from './sessions.ts'
+import {coverage} from './readiness.ts'
 
 type TargetRow = {
   id: string
@@ -28,6 +29,7 @@ type CoverageCounts = {
 type CountedFailure = { mode: string; count: number }
 
 type PriorityTarget = {
+  examBand?:string
   targetId: string
   title: string
   kind: string
@@ -46,6 +48,7 @@ type CoverageSection = CoverageCounts & {
 }
 
 type CoverageCourse = CoverageCounts & {
+  examCoverage:ReturnType<typeof coverage>
   courseId: string
   title: string
   totalTargets: number
@@ -162,6 +165,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       bucket.ids.add(target.id)
       sectionMap.set(section, bucket)
       priorityTargets.push({
+        examBand:schedule?.readiness?.band??'unknown',
         targetId: target.id,
         title: target.title,
         kind: target.kind,
@@ -194,6 +198,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       title: course.title,
       ...totals,
       totalTargets: courseTargets.length,
+      examCoverage:coverage(courseTargets,schedules),
       topFailureModes: topFailures(failureRows, courseIdsForTargets),
       sections: courseSections,
       priorityTargets: priorityTargets

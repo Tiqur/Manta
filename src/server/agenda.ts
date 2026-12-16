@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import {coverage,coverageLine} from './readiness.ts'
 import type { Deadline, Plan } from '../shared/course-plan.ts'
 import { allSchedules, dayNumber, studyDayKey, type TargetSchedule } from './reviews.ts'
 
@@ -172,10 +173,11 @@ export function agenda(
           weak++
           boost = 15
         } else if (s.due) boost = 10
-        else if (s.retainedDays) {
+        else if (s.retainedDays && s.readiness?.band==='delayed') {
           comfortable++
           boost = -10
-        }
+        } else if(s.readiness?.band==='once')boost=4
+        else if(s.readiness?.band==='lower'||s.readiness?.band==='unknown')boost=6
         if (event.kind === 'homework' || (days <= 1 && fresh)) continue
         const score = base + boost + (overlap ? 8 : 0)
         ranked.set(topic, Math.max(score, ranked.get(topic) ?? -Infinity))
@@ -187,7 +189,8 @@ export function agenda(
           ? 'scope unknown; confirm'
           : `${event.scope}: ${targets.length} mapped, ${weak} weak, ${unseen} untested, ${comfortable} delayed & not due, ${shared} shared`
       const detail = `${label(course.title)} · ${label(event.title)} (${event.kind}, ${event.date}, ${days}d, ${event.weight == null ? 'weight unknown' : event.weight + '%'})`
-      return { score, days, text: `${detail}: ${strategy(event.kind, days)}. ${scope}.` }
+      const readiness=event.scope==='unknown'?'':targets.length?coverageLine(coverage(targets,evidence)):'No mapped targets; confirm scope'
+      return { score, days, text: `${detail}: ${strategy(event.kind, days)}. ${scope}. ${readiness}` }
     })
     .sort((a, b) => b.score - a.score || a.days - b.days)
   const order = [...ranked].sort((a, b) => b[1] - a[1]).map(([topic]) => topic)

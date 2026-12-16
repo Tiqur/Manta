@@ -3615,3 +3615,8 @@ input[type='checkbox']:disabled {
 .bookOutline details>div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; margin:5px 0; }
 .bookOutline button { text-align:left; overflow-wrap:anywhere; }
 .bookOutline button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }
+.examCoverage { display:grid; gap:6px; padding:14px; margin:0 0 16px; border:1px solid var(--edge); border-radius:10px; background:var(--study-bg); }
+.examCoverage small,.levelEvidence {color:var(--sub);line-height:1.5}
+.levelEvidence summary {cursor:pointer}
+.levelEvidence {font-size:.85rem;flex-basis:100%}
+section[aria-label="Course coverage"] .row.between {flex-wrap:wrap;overflow-wrap:anywhere;gap:6px;margin-block:10px}

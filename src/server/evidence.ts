@@ -5,6 +5,7 @@ import { outcomes, targetKinds } from '../shared/evidence.ts'
 import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.ts'
 import { makeHistory } from './history.ts'
 import { validMemory } from '../shared/memory.ts'
+import {coverage} from './readiness.ts'
 
 export const HISTORY_BACKFILL_SQL = `
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
@@ -121,6 +122,7 @@ const tables = [
   'profiles',
   'study_cards',
   'card_links',
+  'card_basis',
   'assignments',
   'assignment_parts',
   'turn_edits',
@@ -137,6 +139,7 @@ const optionalTables: readonly string[] = [
   'profiles',
   'study_cards',
   'card_links',
+  'card_basis',
   'assignments',
   'assignment_parts',
   'turn_edits',
@@ -152,6 +155,7 @@ export function exportEvidence(db: DatabaseSync) {
 export function importEvidence(db: DatabaseSync, value: unknown) {
   if (value === undefined) return // legacy v1 archive
   const data = object(value)
+  const importedCards=new Set<string>()
   try {
     for (const table of tables) {
       let rows = data[table]
@@ -204,6 +208,16 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         if (existing) {
           if (columns.some((c) => existing[c] !== row[c])) invalid('Conflicting evidence')
           continue
+        }
+        if(table==='study_cards')importedCards.add(key)
+        if(table==='card_basis'){
+          if(!importedCards.has(key)||!db.prepare('SELECT 1 FROM blocks WHERE id=? AND problem=?').get(key,String(row.statement)))invalid('Invalid difficulty snapshot')
+          const bases=object(JSON.parse(String(row.bases)))
+          const links=JSON.parse(String(db.prepare('SELECT targetIds FROM card_links WHERE blockId=?').get(key)?.targetIds??'[]'))
+          for(const [id,item] of Object.entries(bases)){
+            const basis=object(item)
+            if(!links.includes(id)||!['foundational','standard','exam'].includes(String(basis.level))||typeof basis.production!=='boolean'||typeof basis.file!=='string'||!Number.isSafeInteger(basis.page)||typeof basis.key!=='string')invalid('Invalid difficulty evidence')
+          }
         }
         insert.run(
           ...columns.map((c) => {
@@ -675,6 +689,11 @@ export function registerEvidence(
     return result
   })
 
+  app.get<{Params:{id:string}}>('/api/courses/:id/readiness',async req=>{
+    const targets=db.prepare(`SELECT id FROM targets WHERE courseId=? AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions')`).all(field(req.params.id,128)) as {id:string}[]
+    return coverage(targets,allSchedules(db,clock()))
+  })
+
   app.get('/api/coverage', async (req) => {
     const q = object(req.query),
       course = q.courseId === undefined ? null : field(q.courseId, 128),
@@ -689,7 +708,7 @@ export function registerEvidence(
     for (const r of sectionRows)
       sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
     const targets = db
-      .prepare('SELECT * FROM targets WHERE (? IS NULL OR courseId=?) ORDER BY kind,title')
+      .prepare(`SELECT * FROM targets WHERE (? IS NULL OR courseId=?) AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions') ORDER BY kind,title`)
       .all(course, course)
     const rows = []
     for (const t of targets as Record<string, unknown>[]) {

@@ -7,6 +7,7 @@ import {
 } from './reviews.ts'
 import { taskState } from './today.ts'
 import { agenda } from './agenda.ts'
+import {coverage,coverageLine} from './readiness.ts'
 import { listSessionDigests } from './sessions.ts'
 
 export function dossierLimit(window: number) {
@@ -617,7 +618,7 @@ export function buildSemesterDossier(
     if (attempts) parts.push(`attempts:${attempts}`)
     if (schedule?.lastFailureMode) parts.push(`last_fail:${schedule.lastFailureMode}`)
     if (schedule?.lastAt) parts.push(`last_day:${studyDayKey(schedule.lastAt, startHour)}`)
-    if (target.difficulty) parts.push(`difficulty:${clip(target.difficulty, 40)}`)
+    if(schedule?.readiness)parts.push(`exam evidence:${schedule.readiness.band}; supported:${schedule.readiness.current?.level??'unknown'}`)
     return parts.join(' | ')
   }
 
@@ -766,6 +767,7 @@ export function buildSemesterDossier(
       lines.push(
         `Course ${label} | active_time_min:${minutes(rollup.ms)} (time is not mastery) | blocks:${rollup.blocks} | delayed:${counts.delayed} independent:${counts.independent} assisted:${counts.assisted} missed:${counts.missed} untested:${counts.untested} | next_deadline:${nextDeadline.get(group.key) ?? 'none'}`,
       )
+      lines.push(coverageLine(coverage(group.targets,schedules)))
       const visible = group.targets.filter((target) => !config.omittedTargets.has(target.id))
       const bySection = new Map<string, TargetRow[]>()
       for (const target of visible) {

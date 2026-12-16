@@ -73,3 +73,18 @@ export type Assessment = {
   note?: string
   createdAt: number
 }
+export const difficulties = ['foundational', 'standard', 'exam', 'variation'] as const
+export type Difficulty = (typeof difficulties)[number]
+export type Level = Exclude<Difficulty, 'variation'>
+export type Basis = { level: Level; key: string; file: string; page: number; production: boolean }
+export type Proof = Basis & { attemptId: string; at: number }
+export type Readiness = {
+  band: 'unknown' | 'weak' | 'lower' | 'once' | 'delayed'
+  peak?: Proof
+  current?: Proof
+  lastExam?: Proof
+  lastDelayedExam?: Proof
+  overdue: boolean
+  unknownDifficulty: boolean
+  asOf: number | null
+}

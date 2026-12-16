@@ -2511,11 +2511,17 @@ test('coverage: course panel lists targets by section with untested status', asy
     })
     await page.goto(url)
     await page.getByRole('button', { name: 'Courses' }).click()
-    await page.getByRole('button', { name: /Coverage Course/ }).click()
+    await expect(page.getByLabel('Current course')).toContainText('Coverage Course')
     await page.getByRole('button', { name: 'Coverage', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Coverage' })).toBeVisible()
     await expect(page.getByText('Chapter 3')).toBeVisible()
     await expect(page.getByText(/Diagonalize a matrix · procedure · Untested/)).toBeVisible()
+    await expect(page.getByText('Delayed exam coverage · 0/1')).toBeVisible()
+    await page.locator('.drawer').screenshot({path:'test-results/coverage-mp7.png'})
+    await page.getByLabel('Due only').check()
+    await expect(page.getByText('0 due targets')).toBeVisible()
+    await expect(page.getByText('Delayed exam coverage · 0/1')).toBeVisible()
+    await page.getByLabel('Due only').uncheck()
     await page.getByLabel('Coverage grouping').selectOption('type')
     await expect(
       page.getByRole('dialog', { name: 'Courses' }).getByText('procedure', { exact: true }),
