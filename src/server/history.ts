@@ -34,7 +34,6 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     if (courseId && !db.prepare('SELECT 1 FROM courses WHERE id=?').get(courseId))
       return { error: 'unknown-course', hits: [] as HistoryHit[] }
     const terms = termsOf(args.query)
-    if (!terms.length) return { hits: [] as HistoryHit[] }
     const cap = Math.min(Math.max(typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 10, 1), 20)
     const courseClause = courseId
       ? `AND (h.targetId IN (SELECT id FROM targets WHERE courseId=?)
@@ -45,18 +44,26 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
     const courseParams = courseId ? [courseId, courseId, courseId] : []
     // read_block is addressed by ordinal, not the refId in the search index.
     const ordinal = `CASE WHEN h.kind='turn' THEN (SELECT ordinal FROM turns WHERE id=h.refId) END AS ordinal`
+    const literal = args.query.trim()
+    if (!terms.length || /[\p{Sm}_\\^]/u.test(literal)) {
+      const hits=db.prepare(`SELECT h.blockId,h.refId,h.kind,${ordinal},substr(h.body,max(1,instr(lower(h.body),lower(?))-72),240) snippet,h.createdAt
+        FROM history_fts h WHERE instr(lower(h.body),lower(?))>0 ${courseClause} ORDER BY h.createdAt DESC LIMIT ?`).all(literal,literal,...courseParams,cap) as HistoryHit[]
+      if(hits.length || !terms.length || /[\p{Sm}_\\^]/u.test(literal)) return {hits}
+    }
     if (fts) {
-      const match = terms.map((t) => `"${t.replaceAll('"', '')}"`).join(' AND ')
-      return {
-        hits: db
+      const tokens = terms.map(t=>`"${t}"`)
+      const find=db
           .prepare(
             `SELECT h.blockId AS blockId,h.refId AS refId,h.kind AS kind,${ordinal},
              snippet(history_fts,0,'<mark>','</mark>','…',16) AS snippet,h.createdAt AS createdAt
              FROM history_fts h WHERE history_fts MATCH ? ${courseClause}
-             ORDER BY bm25(history_fts) LIMIT ?`,
+             ORDER BY (instr(lower(h.body),lower(?))>0) DESC,bm25(history_fts) LIMIT ?`,
           )
-          .all(match, ...courseParams, cap) as HistoryHit[],
+      for(const match of new Set([tokens.join(' AND '),tokens.join(' OR '),tokens.map(t=>t+'*').join(' AND ')])) {
+        const hits=find.all(match,...courseParams,literal,cap) as HistoryHit[]
+        if(hits.length) return {hits}
       }
+      return {hits:[] as HistoryHit[]}
     }
     const like = `%${terms[0].replaceAll('%', '\\%').replaceAll('_', '\\_')}%`
     return {

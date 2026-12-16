@@ -2243,6 +2243,19 @@ input[type='checkbox']:disabled {
 .contextToggle svg { width: 0.9rem; }
 @media (max-width: 600px) { .contextToggle span { display: none; } }
 .contextDrawer { width: min(540px, 100%); }
+.drawer:has(.sourceCompare) { width: min(1120px,100%); }
+.sourceCompare { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:start; gap:24px; overflow-wrap:anywhere; }
+.sourceSettings, .pageEditor { border:1px solid var(--line); border-radius:12px; padding:14px; }
+.sourceSettings summary, .pageEditor summary { cursor:pointer; }
+.pageEditor, .sourceSettings form { display:grid; gap:12px; min-width:0; }
+.sourceSettings form { margin-top:12px; }
+.pageEditor small, .sourceSettings small { color:var(--muted); }
+.pageEditor .row > *, .sourceSettings .row > * { flex:1; min-width:0; }
+.pageEditor select, .pageEditor textarea, .sourceSettings input[type=number] { display:block; width:100%; margin-top:4px; }
+.pageEditor textarea { font:14px/1.5 var(--chrome); resize:vertical; }
+.pageEditor :is(input,select,textarea), .sourceSettings input[type=number] { border:1px solid var(--line); border-radius:7px; padding:8px; background:var(--main); color:var(--text); }
+.sourceSettings button, .pageEditor button { border:1px solid var(--line); border-radius:7px; padding:8px; }
+@media(max-width:800px){.sourceCompare { grid-template-columns:minmax(0,1fr); }}
 .tokenComparison { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .tokenComparison th, .tokenComparison td { padding: 6px 4px; text-align: right; border-bottom: 1px solid var(--line); }
 .tokenComparison th:first-child { text-align: left; }

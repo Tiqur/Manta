@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
+import { ConversionSettings, PageEditor } from './Sources.tsx'
 import type { SearchHit } from '../shared/chat.ts'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
@@ -9,6 +10,7 @@ type FileMeta = {
   name: string
   kind: string
   role: string
+  category?:string
   status: string
   pageCount?: number
   pageNumbers?: number[]
@@ -213,6 +215,7 @@ export function CoursesPanel({
   return (
     <>
       <p>Upload course material. The tutor can search and cite these pages.</p>
+      <ConversionSettings/>
       <form
         className="row"
         onSubmit={(e) => {
@@ -281,7 +284,7 @@ export function CoursesPanel({
               <button className="topic" onClick={() => openViewer(f.id, f.pageNumbers?.[0] ?? 1)}>
                 <span>
                   {f.kind} · p.{f.pageCount ?? 0}
-                  {f.role === 'solutions' ? ' · solutions' : ''}
+                  {` · ${f.category ?? f.role}`}
                   {f.status === 'failed' ? ' · extraction failed' : ''}
                 </span>
                 {f.name}
@@ -449,7 +452,10 @@ function PdfPages({
           Next
         </button>
       </div>
-      <canvas ref={canvas} style={{ width: '100%', height: 'auto' }} aria-label="PDF page" />
+      <div className="sourceCompare">
+        <canvas ref={canvas} style={{ width: '100%', height: 'auto' }} aria-label="PDF page" />
+        <PageEditor key={`${fileId}:${page}`} id={fileId} page={page} kind="pdf"/>
+      </div>
     </>
   )
 }
@@ -499,7 +505,7 @@ export function DocumentViewer({
   const heading = <h3>{meta.name}</h3>
   if (meta.kind === 'pdf') return <>{heading}<PdfPages fileId={fileId} initialPage={initialPage} fail={fail} /></>
   if (meta.kind === 'image')
-    return imgUrl ? <>{heading}<PageImage url={imgUrl} alt={meta.name} /></> : <p>Loading…</p>
+    return imgUrl ? <>{heading}<div className="sourceCompare"><PageImage url={imgUrl} alt={meta.name} /><PageEditor id={fileId} page={1} kind="image"/></div></> : <p>Loading…</p>
   const numbers = meta.pageNumbers ?? []
   return (
     <>
@@ -527,7 +533,10 @@ export function DocumentViewer({
           Next
         </button>
       </div>
-      <div className="prose" style={{ whiteSpace: 'pre-wrap' }}>{text || '(no extractable text)'}</div>
+      <div className="sourceCompare">
+        <div className="prose" style={{ whiteSpace: 'pre-wrap' }}>{text || '(no extractable text)'}</div>
+        <PageEditor key={`${fileId}:${page}`} id={fileId} page={page} kind="text"/>
+      </div>
     </>
   )
 }

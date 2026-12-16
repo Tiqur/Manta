@@ -136,8 +136,8 @@ function targetsForIds(db: DatabaseSync, ids: string[]): Map<string, BriefTarget
   if (!unique.length) return new Map()
   const rows = db
     .prepare(
-      `SELECT t.id,t.title,t.kind,t.sourceFileId,t.sourcePage,f.name AS sourceName
-       FROM targets t LEFT JOIN files f ON f.id=t.sourceFileId
+      `SELECT t.id,t.title,t.kind,f.id AS sourceFileId,t.sourcePage,f.name AS sourceName
+       FROM targets t LEFT JOIN files f ON f.id=t.sourceFileId AND f.role!='solutions'
        WHERE t.id IN (${placeholders(unique)})`,
     )
     .all(...unique) as TargetRow[]

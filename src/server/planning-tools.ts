@@ -115,7 +115,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
     db
       .prepare(
         `SELECT g.id,g.courseId,g.kind,g.title,g.sourceFileId,g.sourcePage,f.name AS sourceName
-         FROM targets g LEFT JOIN files f ON f.id=g.sourceFileId
+         FROM targets g LEFT JOIN files f ON f.id=g.sourceFileId AND f.role!='solutions'
          ORDER BY coalesce(g.courseId,''), g.kind, g.title, g.id`,
       )
       .all() as TargetRow[]

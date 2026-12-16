@@ -276,6 +276,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     .get()
     ?.sql?.toString()
     .includes('fts5')
+  if(historyFts && !String(db.prepare("SELECT sql FROM sqlite_master WHERE name='history_fts'").get()?.sql).includes('porter')) atomic(()=>{
+    db.exec(`CREATE TEMP TABLE history_copy AS SELECT * FROM history_fts;
+      DROP TABLE history_fts;
+      CREATE VIRTUAL TABLE history_fts USING fts5(body,blockId UNINDEXED,refId UNINDEXED,kind UNINDEXED,targetId UNINDEXED,createdAt UNINDEXED,tokenize='porter unicode61');
+      INSERT INTO history_fts SELECT * FROM history_copy; DROP TABLE history_copy;`)
+  })
   registerEvidence(app, db, clock, atomic)
   registerToday(app, db, clock)
   registerMemory(app, db, clock)

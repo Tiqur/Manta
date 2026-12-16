@@ -1,3 +1,5 @@
+import { registerSources, sourceRole } from './sources.ts'
+import type { Convert } from './transcribe.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -24,8 +26,7 @@ const MAX_CHAT_UPLOAD = 8_000_000
 function imageMime(buf: Buffer) {
   if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
     return 'image/png'
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
-    return 'image/jpeg'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
   if (
     buf.length >= 12 &&
     buf.subarray(0, 4).toString('latin1') === 'RIFF' &&
@@ -43,12 +44,7 @@ function body(value: unknown) {
   return value as Record<string, unknown>
 }
 function text(value: unknown, max = 16000) {
-  if (
-    typeof value !== 'string' ||
-    value.length > max ||
-    value.includes('\0') ||
-    !value.isWellFormed()
-  )
+  if (typeof value !== 'string' || value.length > max || value.includes('\0') || !value.isWellFormed())
     fail(400, 'Invalid text')
   return value
 }
@@ -100,10 +96,8 @@ async function extract(
     }
     let standardFontDataUrl: string | undefined
     try {
-      standardFontDataUrl = new URL(
-        '../../node_modules/pdfjs-dist/standard_fonts/',
-        import.meta.url,
-      ).href
+      standardFontDataUrl = new URL('../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url)
+        .href
     } catch {}
     const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), standardFontDataUrl }).promise
     const pages: string[] = []
@@ -118,7 +112,7 @@ async function extract(
   }
 }
 
-export function registerLibrary(app: FastifyInstance, dir: string, store: Store) {
+export function registerLibrary(app: FastifyInstance, dir: string, store: Store, convert?: Convert) {
   const db = store.db
   const filesDir = join(dir, 'files')
   mkdirSync(filesDir, { recursive: true, mode: 0o700 })
@@ -139,55 +133,73 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
   function getFile(key: string) {
     return fileRow(key) ?? fail(404, 'Unknown file')
   }
-  function indexPages(fileId: string, pages: string[]) {
+  const sources = registerSources(app, db, filesDir, atomic, indexPages, convert)
+  const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
+    JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
+    WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`
+  function indexPages(fileId: string) {
     db.prepare('DELETE FROM pages_fts WHERE fileId=?').run(fileId)
-    const insert = db.prepare('INSERT INTO pages_fts(text,fileId,number) VALUES(?,?,?)')
-    pages.forEach((pageText, i) => {
-      if (pageText.trim()) insert.run(pageText, fileId, i + 1)
-    })
+    db.prepare(`INSERT INTO pages_fts(text,fileId,number) ${effective} AND p.fileId=?`).run(
+      CHAT_UPLOADS_COURSE,
+      'notebook-captures',
+      fileId,
+    )
   }
+  atomic(() => {
+    if (
+      store.fts &&
+      !String(db.prepare("SELECT sql FROM sqlite_master WHERE name='pages_fts'").get()?.sql).includes(
+        'porter',
+      )
+    )
+      db.exec(
+        "DROP TABLE pages_fts; CREATE VIRTUAL TABLE pages_fts USING fts5(text,fileId UNINDEXED,number UNINDEXED, tokenize='porter unicode61')",
+      )
+    db.exec('DELETE FROM pages_fts')
+    db.prepare(`INSERT INTO pages_fts(text,fileId,number) ${effective}`).run(
+      CHAT_UPLOADS_COURSE,
+      'notebook-captures',
+    )
+  })
   function replacePages(fileId: string, pages: string[]) {
     db.prepare('DELETE FROM pages WHERE fileId=?').run(fileId)
     const insert = db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)')
     pages.forEach((pageText, i) => insert.run(fileId, i + 1, pageText))
-    indexPages(fileId, pages)
-  }
-  function termsOf(query: string) {
-    return query
-      .split(/[^\p{L}\p{N}_]+/u)
-      .filter((t) => t.length > 0)
-      .slice(0, 16)
+    indexPages(fileId)
   }
   function searchDb(courseId: string | null, query: string, limit = 10): SearchHit[] {
-    const terms = termsOf(query)
-    if (!terms.length) return []
-    const cap = Math.min(Math.max(limit, 1), 20)
-    if (store.fts) {
-      const match = terms.map((t) => `"${t.replaceAll('"', '')}"`).join(' AND ')
+    const q = query.trim()
+    if (!q) return []
+    const terms = (q.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 16).map((t) => `"${t}"`)
+    const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 10
+    const base = `FROM pages_fts p JOIN files f ON f.id=p.fileId WHERE f.role!='solutions' AND (? IS NULL OR f.courseId=?)`
+    const literal = db
+      .prepare(
+        `SELECT p.fileId,f.name,p.number page,substr(p.text,max(1,instr(lower(p.text),lower(?))-70),240) snippet
+      ${base} AND instr(lower(p.text),lower(?))>0 ORDER BY p.fileId,p.number LIMIT ?`,
+      )
+      .all(q, courseId, courseId, q, cap) as SearchHit[]
+    if (literal.length || !terms.length || /[\p{Sm}_\\^]/u.test(q)) return literal
+    if (!store.fts) {
+      const patterns = terms.map((t) => t.slice(1, -1).toLowerCase())
       return db
         .prepare(
-          `SELECT p.fileId AS fileId,f.name AS name,p.number AS page,
-           snippet(pages_fts,0,'<mark>','</mark>','…',16) AS snippet
-           FROM pages_fts p JOIN files f ON f.id=p.fileId
-           WHERE pages_fts MATCH ? AND f.role='material' AND (? IS NULL OR f.courseId=?)
-           ORDER BY bm25(pages_fts) LIMIT ?`,
+          `SELECT p.fileId,f.name,p.number page,substr(p.text,1,240) snippet ${base} AND (${patterns.map(() => 'instr(lower(p.text),?)>0').join(' OR ')}) ORDER BY p.fileId,p.number LIMIT ?`,
         )
-        .all(match, courseId, courseId, cap) as SearchHit[]
+        .all(courseId, courseId, ...patterns, cap) as SearchHit[]
     }
-    const like = `%${terms[0]}%`
-    return db
-      .prepare(
-        `SELECT p.fileId AS fileId,f.name AS name,p.number AS page,substr(p.text,1,240) AS snippet
-         FROM pages p JOIN files f ON f.id=p.fileId
-         WHERE p.text LIKE ? ESCAPE '\\' AND f.role='material' AND (? IS NULL OR f.courseId=?)
-         ORDER BY p.number LIMIT ?`,
-      )
-      .all(
-        like.replaceAll('%', '\\%').replaceAll('_', '\\_'),
-        courseId,
-        courseId,
-        cap,
-      ) as SearchHit[]
+    const find =
+      db.prepare(`SELECT p.fileId,f.name,p.number page,snippet(pages_fts,0,'<mark>','</mark>','…',16) snippet
+      ${base} AND pages_fts MATCH ? ORDER BY bm25(pages_fts),p.fileId,p.number LIMIT ?`)
+    for (const match of new Set([
+      terms.join(' AND '),
+      terms.join(' OR '),
+      terms.map((t) => t + '*').join(' AND '),
+    ])) {
+      const hits = find.all(courseId, courseId, match, cap) as SearchHit[]
+      if (hits.length) return hits
+    }
+    return []
   }
   function searchFiles(args: { courseId?: string; query: string; limit?: number }) {
     if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500)
@@ -201,7 +213,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
   function readPages(args: { fileId: string; from: number; to: number }) {
     const row = typeof args.fileId === 'string' ? fileRow(args.fileId) : undefined
     if (!row) return { error: 'unknown-file', excerpts: [] as { page: number; text: string }[] }
-    if (row.role === 'solutions')
+    if (row.role === 'solutions' || [CHAT_UPLOADS_COURSE, 'notebook-captures'].includes(row.courseId))
       return { error: 'solutions-not-available', excerpts: [] as { page: number; text: string }[] }
     const numbers = db
       .prepare('SELECT number FROM pages WHERE fileId=? ORDER BY number')
@@ -212,7 +224,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     const to = Math.min(last, Math.max(from, Math.floor(args.to) || from), from + 4)
     const excerpts = db
       .prepare(
-        'SELECT number,text FROM pages WHERE fileId=? AND number BETWEEN ? AND ? ORDER BY number',
+        'SELECT number,text FROM pages_fts WHERE fileId=? AND number BETWEEN ? AND ? ORDER BY number',
       )
       .all(row.id, from, to) as { number: number; text: string }[]
     return {
@@ -265,8 +277,8 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     if (!course) fail(404, 'Unknown course')
     return db
       .prepare(
-        `SELECT f.*, (SELECT COUNT(*) FROM pages p WHERE p.fileId=f.id) AS pageCount
-         FROM files f WHERE f.courseId=? ORDER BY f.createdAt DESC`,
+        `SELECT f.*,coalesce(m.role,f.role) category,m.professor, (SELECT COUNT(*) FROM pages p WHERE p.fileId=f.id) AS pageCount
+         FROM files f LEFT JOIN source_meta m ON m.fileId=f.id WHERE f.courseId=? ORDER BY f.createdAt DESC`,
       )
       .all(req.params.id)
   })
@@ -275,21 +287,27 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     { bodyLimit: MAX_BYTES },
     async (req) => {
       const courseId = id(req.params.id)
-      if (!db.prepare('SELECT id FROM courses WHERE id=?').get(courseId))
-        fail(404, 'Unknown course')
+      if (!db.prepare('SELECT id FROM courses WHERE id=?').get(courseId)) fail(404, 'Unknown course')
       const buf = req.body as Buffer
       if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_BYTES) fail(400, 'Invalid file')
       const kind = detectKind(buf)
       if (!kind) fail(400, 'Unsupported file type')
-      const role = req.query.role === 'solutions' ? 'solutions' : 'material'
+      const category = sourceRole(req.query.role ?? 'material')
+      const role = category === 'solutions' ? 'solutions' : 'material'
       const name = (req.query.name ?? 'file').replaceAll(/[/\\]/g, ' ').slice(0, 300) || 'file'
       const hash = createHash('sha256').update(buf).digest('hex')
-      const dup = db
-        .prepare('SELECT * FROM files WHERE courseId=? AND hash=?')
-        .get(courseId, hash) as FileRow | undefined
-      if (dup) return { ...dup, duplicate: true }
-      const key = randomUUID()
       const extracted = await extract(kind, buf)
+      // No await after deduplication: concurrent PDF extraction cannot claim twice.
+      const dup = db.prepare('SELECT * FROM files WHERE courseId=? AND hash=?').get(courseId, hash) as
+        FileRow | undefined
+      if (dup) {
+        if (role === 'solutions' && dup.role !== 'solutions') {
+          sources.cancel(dup.id)
+          atomic(() => sources.classify(dup.id, 'solutions', 'unknown'))
+        }
+        return { ...fileRow(dup.id), duplicate: true }
+      }
+      const key = randomUUID()
       writeFileSync(join(filesDir, key), buf, { mode: 0o600 })
       const row: FileRow = {
         id: key,
@@ -316,8 +334,10 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
           row.storageKey,
           row.createdAt,
         )
+        sources.classify(row.id, category, 'unknown')
         replacePages(row.id, extracted.pages)
       })
+      sources.start(row.id)
       return { ...row, pageCount: extracted.pages.length }
     },
   )
@@ -342,47 +362,39 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     res.header('Content-Type', mime)
     return res.send(buf)
   })
-  app.post(
-    '/api/chat-uploads',
-    { bodyLimit: MAX_CHAT_UPLOAD + 1024 },
-    async (req) => {
-      const buf = req.body as Buffer
-      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_CHAT_UPLOAD)
-        fail(400, 'Image must be under 8 MB')
-      const mime = imageMime(buf)
-      if (!mime) fail(400, 'Upload a PNG, JPEG or WebP image')
-      const rawName = typeof req.query === 'object' && req.query && 'name' in req.query
+  app.post('/api/chat-uploads', { bodyLimit: MAX_CHAT_UPLOAD + 1024 }, async (req) => {
+    const buf = req.body as Buffer
+    if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_CHAT_UPLOAD)
+      fail(400, 'Image must be under 8 MB')
+    const mime = imageMime(buf)
+    if (!mime) fail(400, 'Upload a PNG, JPEG or WebP image')
+    const rawName =
+      typeof req.query === 'object' && req.query && 'name' in req.query
         ? String((req.query as { name?: unknown }).name ?? '')
         : ''
-      const name = rawName.replaceAll(/[/\\]/g, ' ').slice(0, 300).trim() || 'uploaded-image'
-      const key = randomUUID()
-      const hash = createHash('sha256').update(buf).digest('hex')
-      const now = Date.now()
-      writeFileSync(join(filesDir, key), buf, { mode: 0o600 })
-      atomic(() => {
-        db.prepare('INSERT OR IGNORE INTO courses(id,title) VALUES(?,?)').run(
-          CHAT_UPLOADS_COURSE,
-          'Chat uploads',
-        )
-        db.prepare(
-          `INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt)
+    const name = rawName.replaceAll(/[/\\]/g, ' ').slice(0, 300).trim() || 'uploaded-image'
+    const key = randomUUID()
+    const hash = createHash('sha256').update(buf).digest('hex')
+    const now = Date.now()
+    writeFileSync(join(filesDir, key), buf, { mode: 0o600 })
+    atomic(() => {
+      db.prepare('INSERT OR IGNORE INTO courses(id,title) VALUES(?,?)').run(
+        CHAT_UPLOADS_COURSE,
+        'Chat uploads',
+      )
+      db.prepare(
+        `INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt)
            VALUES(?,?,?,?,?,?,?,?,?)`,
-        ).run(key, CHAT_UPLOADS_COURSE, name, 'image', 'material', 'ready', hash, key, now)
-        db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(key, 1, '')
-        db.prepare('INSERT INTO chat_uploads(fileId,name,createdAt) VALUES(?,?,?)').run(
-          key,
-          name,
-          now,
-        )
-      })
-      return { fileId: key, name, mime }
-    },
-  )
+      ).run(key, CHAT_UPLOADS_COURSE, name, 'image', 'material', 'ready', hash, key, now)
+      db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(key, 1, '')
+      db.prepare('INSERT INTO chat_uploads(fileId,name,createdAt) VALUES(?,?,?)').run(key, name, now)
+    })
+    return { fileId: key, name, mime }
+  })
   app.delete<{ Params: { id: string } }>('/api/chat-uploads/:id', async (req) => {
     const fileId = id(req.params.id)
     const row = db.prepare('SELECT turnId FROM chat_uploads WHERE fileId=?').get(fileId) as
-      | { turnId: string | null }
-      | undefined
+      { turnId: string | null } | undefined
     if (!row) fail(404, 'Unknown upload')
     if (row.turnId) fail(409, 'Upload was already sent')
     atomic(() => {
@@ -400,10 +412,9 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     const row = getFile(id(req.params.id))
     const n = Number(req.params.n)
     if (!Number.isSafeInteger(n)) fail(400, 'Invalid page')
-    const page = db
-      .prepare('SELECT number,text FROM pages WHERE fileId=? AND number=?')
-      .get(row.id, n)
-    return page ?? fail(404, 'Unknown page')
+    const page = db.prepare('SELECT number,text FROM pages WHERE fileId=? AND number=?').get(row.id, n)
+    if (!page) fail(404, 'Unknown page')
+    return { ...page, transcript: sources.page.get(row.id, n) }
   })
   app.get<{ Querystring: { q?: string; courseId?: string } }>('/api/search', async (req) => {
     const q = req.query.q ?? ''
@@ -423,6 +434,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
   })
   app.delete<{ Params: { id: string } }>('/api/files/:id', async (req) => {
     const row = getFile(id(req.params.id))
+    sources.cancel(row.id)
     atomic(() => {
       db.prepare('DELETE FROM pages WHERE fileId=?').run(row.id)
       db.prepare('DELETE FROM pages_fts WHERE fileId=?').run(row.id)
@@ -434,18 +446,18 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
     return { ok: true }
   })
   app.get('/api/export', async () => {
-    const files = (db.prepare('SELECT * FROM files ORDER BY createdAt').all() as FileRow[]).map(
-      (f) => {
-        const path = join(filesDir, f.storageKey)
-        return { ...f, dataBase64: existsSync(path) ? readFileSync(path).toString('base64') : '' }
-      },
-    )
+    const files = (db.prepare('SELECT * FROM files ORDER BY createdAt').all() as FileRow[]).map((f) => {
+      const path = join(filesDir, f.storageKey)
+      return { ...f, dataBase64: existsSync(path) ? readFileSync(path).toString('base64') : '' }
+    })
     return {
       version: 1,
       exportedAt: Date.now(),
       evidence: exportEvidence(db),
       courses: db.prepare('SELECT * FROM courses').all(),
       files,
+      sourceMeta: db.prepare('SELECT * FROM source_meta').all(),
+      transcripts: db.prepare('SELECT * FROM transcripts').all(),
       pages: db.prepare('SELECT * FROM pages ORDER BY fileId,number').all(),
       blocks: db.prepare('SELECT * FROM blocks').all(),
       turns: db.prepare('SELECT * FROM turns ORDER BY blockId,ordinal').all(),
@@ -489,9 +501,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
         fail(400, 'Invalid turn status')
     }
     if (
-      db
-        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_digests'")
-        .get() &&
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_digests'").get() &&
       db.prepare("SELECT 1 FROM session_digests WHERE state='ending' LIMIT 1").get()
     )
       fail(409, 'Session compile in progress')
@@ -503,7 +513,10 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
       const insFile = db.prepare(
         'INSERT OR IGNORE INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt) VALUES(?,?,?,?,?,?,?,?,?)',
       )
+      const added = new Set<string>()
       for (const f of files) {
+        if (fileRow(String(f.id))) continue
+        added.add(String(f.id))
         const storageKey = id(f.id)
         counts.files += Number(
           insFile.run(
@@ -523,19 +536,17 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
           writeFileSync(path, Buffer.from(f.dataBase64 as string, 'base64'), { mode: 0o600 })
       }
       const insPage = db.prepare('INSERT OR IGNORE INTO pages(fileId,number,text) VALUES(?,?,?)')
-      const pageTexts = new Map<string, string[]>()
       for (const p of pages) {
-        if (!fileRow(id(p.fileId)) || !Number.isSafeInteger(p.number)) continue
+        if (!added.has(id(p.fileId)) || !Number.isSafeInteger(p.number) || Number(p.number) < 1) continue
         insPage.run(p.fileId as string, p.number as number, String(p.text ?? ''))
-        const list = pageTexts.get(p.fileId as string) ?? []
-        list[p.number as number] = String(p.text ?? '')
-        pageTexts.set(p.fileId as string, list)
       }
-      for (const [fileId, list] of pageTexts)
-        indexPages(
-          fileId,
-          list.map((t) => t ?? ''),
-        )
+      for (const m of b.sourceMeta === undefined ? [] : arr('sourceMeta', 1000)) {
+        const key = id(m.fileId)
+        if (added.has(key))
+          sources.classify(key, fileRow(key)?.role === 'solutions' ? 'solutions' : m.role, m.professor)
+      }
+      sources.restore(b.transcripts === undefined ? [] : arr('transcripts', 200000), added)
+      for (const fileId of added) indexPages(fileId)
       const insBlock = db.prepare(
         `INSERT OR IGNORE INTO blocks(id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash,assistanceUsed,archivedAt)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

@@ -75,6 +75,10 @@ Implementation decision: derive access from persisted block and attempt state fo
 
 ## MP4
 
+Implementation evidence: `src/server/{library,sources,transcribe,history}.ts`, Courses → Vision transcription and the Document viewer. Default off; local limits are cumulative, $0.17 reserved per attempted page, no conversion consent in archives. The provider/model is pinned to OpenRouter DeepSeek V4.1 Flash 1214. `tests/unit/library.test.ts` covers concurrent deduplication, cancellation, a selected page of a real 16-page PDF rasterized with a mocked HTTP response, failed/retried pages, restart, corrections, budget, solution exclusion and import. Build, 120 unit tests, 41 browser tests and 4 screenshot flows passed. Live image acceptance and price filtering remain unverified; independent 57+ review pending.
+
+Conversion decision: local opt-in only (never imported), OpenRouter vision via existing model credentials and provider-enforced price limits. Reserve worst-case input window and capped output before each single-page call against cumulative page and USD ceilings. No automatic retries, no refunds on cancellation or interrupted calls. Only newly uploaded course originals qualify for auto conversion. Guard stale results by job identity and manual state; cancel on reclassification. Raw page text and opaque originals stay separate from the effective search index.
+
 **Source library and math retrieval** — tracks 3.1–3.2, file roles from 3.4, 6.1. Extend library, history index and Courses drawer together.
 
 - Preserve opaque originals and cheap extracted text. Add page-level Markdown/LaTeX, source page, model/version, status, errors and manual correction. Original page wins when transcription disagrees. Inspect side by side, fix a sign or exponent, retry selected pages and update the index. Reprocessing must not overwrite a manual correction silently.

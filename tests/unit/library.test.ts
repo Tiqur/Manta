@@ -2,19 +2,22 @@ import Fastify from 'fastify'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
+import { visionModel } from '../../src/shared/sources.ts'
+import { visionConversion, type Convert } from '../../src/server/transcribe.ts'
 
-function makePdf(text: string) {
+function makePdf(text: string, count = 1) {
   const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>',
-    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    `<</Type/Pages/Kids[3 0 R ${Array.from({ length: count - 1 }, (_, i) => `${6 + i} 0 R`).join(' ')}]/Count ${count}>>`,
     '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
     `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`,
     '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
   ]
+  for (let i = 1; i < count; i++) objs.push(objs[2])
   let pdf = '%PDF-1.4\n'
   const offsets: number[] = []
   objs.forEach((body, i) => {
@@ -27,10 +30,10 @@ function makePdf(text: string) {
   pdf += `trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`
   return Buffer.from(pdf, 'latin1')
 }
-function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-'))) {
+function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Convert) {
   const app = Fastify()
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store)
+  const lib = registerLibrary(app, dir, store, convert)
   const upload = async (courseId: string, name: string, data: Buffer, role = 'material') => {
     const res = await app.inject({
       method: 'POST',
@@ -43,6 +46,128 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-'))) {
   }
   return { app, dir, lib, store, upload }
 }
+
+const policy = { enabled: true, provider: 'openrouter', model: visionModel, pages: 4, cents: 34 }
+test('16 pages require selection; rasterize just the selected page and never replay paid work on startup', async ({
+  onTestFinished,
+}) => {
+  const fetchStub = vi.fn(async (_url: string, init: RequestInit) => {
+    const payload = JSON.parse(String(init.body))
+    expect(payload.messages[1].content[0].image_url.url).toMatch(/^data:image\/png;base64,/)
+    expect(payload.provider.allow_fallbacks).toBe(false)
+    return Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: 'Converted $y=2x$' } }],
+    })
+  })
+  vi.stubGlobal('fetch', fetchStub)
+  vi.stubEnv('OPENROUTER_API_KEY', 'fixture')
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+  const convert = visionConversion({ read: async () => undefined } as never)
+  const a = setup(undefined, convert)
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'math', title: 'Math' })
+  await post('conversion', policy)
+  const book = await a.upload('math', 'book.pdf', makePdf('raw page', 16), 'textbook')
+  expect(book.pageCount).toBe(16)
+  expect(fetchStub).not.toHaveBeenCalled()
+  await post(`files/${book.id}/source`, { action: 'convert', pages: [13] })
+  await vi.waitFor(() => expect(a.lib.searchFiles({ query: 'y=2x' }).hits[0]?.page).toBe(13), {
+    timeout: 5000,
+  })
+  expect(fetchStub).toHaveBeenCalledTimes(1)
+  a.store.db.prepare("INSERT INTO transcripts VALUES(?,14,'running',NULL,NULL,NULL,1)").run(book.id)
+  await a.app.close()
+  const b = setup(a.dir, convert)
+  onTestFinished(() => b.app.close())
+  const source = (await b.app.inject(`/api/files/${book.id}/source`)).json()
+  expect(source.pages[13].error).toBe('Interrupted')
+  expect(source.pages[12].status).toBe('ready')
+  expect(fetchStub).toHaveBeenCalledTimes(1)
+})
+test('conversion consent, concurrent deduplication, manual math, reclassification and archive', async ({
+  onTestFinished,
+}) => {
+  const calls: number[] = []
+  const convert: Convert = async (_, kind, n) => {
+    calls.push(n)
+    return 'Scanned polynomial $x^2-1$'
+  }
+  const a = setup(undefined, convert),
+    b = setup(undefined, convert)
+  onTestFinished(async () => {
+    await a.app.close()
+    await b.app.close()
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'math', title: 'Math' })
+  const raw = await a.upload('math', 'no consent.pdf', makePdf('raw'))
+  expect(calls).toEqual([])
+  await post('conversion', policy)
+  const [x, y] = await Promise.all([1, 2].map(() => a.upload('math', 'sheet.pdf', makePdf('sheet'))))
+  expect(x.id).toBe(y.id)
+  expect(calls).toEqual([1])
+  const path = `files/${x.id}/source`
+  expect(a.lib.searchFiles({ query: 'polynomials' }).hits[0].fileId).toBe(x.id)
+  expect(a.lib.searchFiles({ query: 'polyno' }).hits[0].page).toBe(1)
+  expect((await post(path, { action: 'correct', number: 1, markdown: '$x^' })).statusCode).toBe(400)
+  expect((await post(path, { action: 'correct', number: 1, markdown: '根 $x^2+1$ ∑' })).statusCode).toBe(
+    200,
+  )
+  expect(a.lib.searchFiles({ query: 'polynomial' }).hits).toEqual([])
+  expect(a.lib.searchFiles({ query: 'x^2+1' }).hits[0].fileId).toBe(x.id)
+  expect(a.lib.searchFiles({ query: '∑' }).hits[0].page).toBe(1)
+  await post(path, { action: 'convert', pages: [1] })
+  await a.upload('math', 'unseen.pdf', makePdf('hidden'), 'solutions')
+  await a.upload('math', 'last.pdf', makePdf('last'))
+  await a.upload('math', 'limit.pdf', makePdf('over budget'))
+  expect(calls).toEqual([1, 1])
+  expect(a.lib.readPages({ fileId: raw.id, from: 1, to: 1 }).excerpts[0].text).toContain('raw')
+  const data = (await a.app.inject('/api/export')).json()
+  expect((await b.app.inject({ method: 'POST', url: '/api/import', payload: data })).statusCode).toBe(
+    200,
+  )
+  expect(b.lib.searchFiles({ query: '根' }).hits[0].fileId).toBe(x.id)
+  expect((await b.app.inject('/api/conversion')).json().enabled).toBe(false)
+  await post(path, { action: 'classify', role: 'solutions', professor: 'other' })
+  expect(a.lib.searchFiles({ query: '根' }).hits).toEqual([])
+  expect(a.lib.readPages({ fileId: x.id, from: 1, to: 1 }).excerpts).toEqual([])
+})
+
+test('cancel discards late scans; retries skip completed pages and recover malformed output', async ({
+  onTestFinished,
+}) => {
+  let resolve!: (value: string) => void
+  const calls: number[] = []
+  const a = setup(undefined, async (_, kind, n) => {
+    calls.push(n)
+    if (calls.length === 1) return new Promise<string>((r) => (resolve = r))
+    return calls.length === 2 ? '$x^{bad$' : 'valid $x$'
+  })
+  onTestFinished(async () => {
+    await a.app.close()
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'math', title: 'Math' })
+  await post('conversion', { ...policy, cents: 100 })
+  const file = await a.upload('math', 'scan.png', Buffer.from('89504e470d0a1a0a0000000000', 'hex'))
+  const path = `files/${file.id}/source`
+  await post(path, { action: 'cancel' })
+  resolve('late transcript')
+  const state = async () => (await a.app.inject('/api/' + path)).json().pages[0]
+  expect((await state()).error).toBe('Cancelled')
+  await post(path, { action: 'convert', pages: [1] })
+  expect((await state()).status).toBe('failed')
+  await post(path, { action: 'convert', pages: [1] })
+  expect((await state()).status).toBe('ready')
+  await post(path, { action: 'convert', pages: [1] })
+  expect(calls).toEqual([1, 1, 1])
+})
 
 test('library: courses, dedupe, PDF extraction, solutions secrecy, clamping, deletion', async ({
   onTestFinished,
@@ -97,16 +222,12 @@ test('library: courses, dedupe, PDF extraction, solutions secrecy, clamping, del
   const hits = lib.searchFiles({ query: 'diagonalization' }).hits
   expect(hits.some((h) => h.fileId === text.id)).toBe(true)
   expect(hits.some((h) => h.fileId === solutions.id)).toBe(false)
-  expect(lib.readPages({ fileId: solutions.id, from: 1, to: 1 }).error).toBe(
-    'solutions-not-available',
-  )
+  expect(lib.readPages({ fileId: solutions.id, from: 1, to: 1 }).error).toBe('solutions-not-available')
   expect(lib.readPages({ fileId: 'missing', from: 1, to: 1 }).error).toBe('unknown-file')
   expect(lib.searchFiles({ courseId: 'missing', query: 'x' }).error).toBe('unknown-course')
   const clamped = lib.readPages({ fileId: text.id, from: 2, to: 99 })
   expect(clamped.excerpts.map((e) => e.page)).toEqual([2, 3])
-  expect((await app.inject({ method: 'DELETE', url: `/api/files/${text.id}` })).statusCode).toBe(
-    200,
-  )
+  expect((await app.inject({ method: 'DELETE', url: `/api/files/${text.id}` })).statusCode).toBe(200)
   expect((await app.inject({ url: `/api/files/${text.id}` })).statusCode).toBe(404)
   expect(lib.searchFiles({ query: 'diagonalization' }).hits.some((h) => h.fileId === text.id)).toBe(
     false,

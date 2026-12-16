@@ -6,6 +6,7 @@ import { providers } from '../shared/chat.ts'
 import { registerChat } from './chat.ts'
 import { registerSessions } from './sessions.ts'
 import { registerLibrary } from './library.ts'
+import { visionConversion } from './transcribe.ts'
 import { registerRelay } from './relay.ts'
 import { credentialStore } from './storage.ts'
 import { tutor, tutorModels } from './runtime.ts'
@@ -31,7 +32,7 @@ app.addHook('onRequest', async (req, res) => {
 {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store)
+  const lib = registerLibrary(app, dir, store, visionConversion(credentials))
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
     models,
     run: tutor,
