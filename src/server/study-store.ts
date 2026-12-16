@@ -147,7 +147,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 9 ||
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
-      version === 16 || version === 17 || version === 18 || version === 19 || version === 20
+      version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
+      version === 21
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -197,6 +198,15 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           db.exec('ALTER TABLE tasks ADD COLUMN position INTEGER')
         db.exec('PRAGMA user_version=20')
       }
+      if (version < 21) {
+        if (
+          !db
+            .prepare("SELECT 1 FROM pragma_table_info('session_digests') WHERE name='contextJson'")
+            .get()
+        )
+          db.exec('ALTER TABLE session_digests ADD COLUMN contextJson TEXT')
+        db.exec('PRAGMA user_version=21')
+      }
       return
     }
     if (version !== 0) throw Error('Unsupported study.sqlite version')
@@ -230,7 +240,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.exec('ALTER TABLE tasks ADD COLUMN groupTitle TEXT')
     if (!db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name='position'").get())
       db.exec('ALTER TABLE tasks ADD COLUMN position INTEGER')
-    db.exec('PRAGMA user_version=20')
+    db.exec('PRAGMA user_version=21')
   })
   function makeHistoryFts(handle: typeof db) {
     try {

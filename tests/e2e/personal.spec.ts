@@ -9,9 +9,17 @@ import { registerChat } from '../../src/server/chat.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { registerRelay } from '../../src/server/relay.ts'
 import { registerSessions, type NarrativeCompileInput } from '../../src/server/sessions.ts'
+import { allSchedules } from '../../src/server/reviews.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
-async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promise<void>; holdPlan?: Promise<void>; holdPlanCall?: number } = {}) {
+async function setup(holdVisual?: Promise<void>, options: {
+  holdCompile?: Promise<void>
+  holdCompileOn?: number
+  holdPlan?: Promise<void>
+  holdPlanCall?: number
+  compileFailCount?: number
+  structuredCompile?: boolean
+} = {}) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
   app.get('/api/providers', async () => ({
@@ -383,9 +391,10 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
     models,
     run: runTutor,
-    compileNarrative: async (_input, _choice, signal) => {
-      compileCalls.push(_input)
-      if (options.holdCompile) {
+    compileNarrative: async (input, _choice, signal) => {
+      compileCalls.push(input)
+      const callIndex = compileCalls.length
+      if (options.holdCompile && callIndex === (options.holdCompileOn ?? 1)) {
         await Promise.race([
           options.holdCompile,
           new Promise<never>((_, reject) => {
@@ -394,6 +403,28 @@ async function setup(holdVisual?: Promise<void>, options: { holdCompile?: Promis
             })
           }),
         ])
+      }
+      if (callIndex <= (options.compileFailCount ?? 0)) return null
+      if (options.structuredCompile) {
+        const highlight =
+          input.highlights.find((item) => item.exchanges.length > 0) ?? input.highlights[0]
+        return {
+          title: 'Eigenvalues Review',
+          narrative: 'Worked through eigenvalues and multiplicity.',
+          openThreads: [
+            {
+              text: 'Geometric vs algebraic multiplicity',
+              ...(highlight?.blockId ? { blockId: highlight.blockId } : {}),
+              ...(highlight?.exchanges[0]
+                ? {
+                    turnId: highlight.exchanges[0].turnId,
+                    ordinal: highlight.exchanges[0].ordinal,
+                  }
+                : {}),
+            },
+          ] as unknown as string[],
+          nextCue: 'Start with a 5-minute eigenvalues Quick Check.',
+        }
       }
       return {
         title: 'Eigenvalues Review',
@@ -979,7 +1010,7 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     expect(planningToolNames.at(-1)).toEqual(['list_course_coverage', 'get_recent_sessions'])
     await expect(planWidget.locator('details.briefingTrace')).not.toHaveAttribute('open', '')
     await expect(planWidget.locator('details.briefingTrace > summary')).toContainText(
-      /Analyzed 1 target, 1 past session & 1 PDF/,
+      /Analyzed 1 target, 2 past sessions & 1 file lookup/,
     )
     await planWidget.locator('details.briefingTrace > summary').click()
     await expect(planWidget).toContainText('Checking course & section coverage')
@@ -1067,6 +1098,194 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
   } finally {
     releaseCompile()
     releasePlan()
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('failed closed-session narrative retries from saved facts without touching evidence or drafts', async ({
+  page,
+}) => {
+  let releaseRetry!: () => void
+  const holdRetry = new Promise<void>((resolve) => {
+    releaseRetry = resolve
+  })
+  const { app, url, store, compileCalls } = await setup(undefined, {
+    compileFailCount: 1,
+    holdCompile: holdRetry,
+    holdCompileOn: 2,
+    structuredCompile: true,
+  })
+  try {
+    const now = store.clock()
+    store.db
+      .prepare(
+        "INSERT INTO targets(id,courseId,kind,title,action,countsWhen,createdAt) VALUES('tgt-ui',NULL,'theorem','Uniform convergence','Prove it','Unaided',?)",
+      )
+      .run(now)
+    let res = await app.inject({
+      method: 'POST',
+      url: '/api/blocks',
+      payload: { id: 'ui-session', title: 'Study session', mode: 'learn', problem: '', draft: '' },
+    })
+    expect(res.statusCode, res.body).toBe(200)
+    store.db
+      .prepare(
+        "INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt) VALUES('ui-parent-t1','ui-session',1,'Help with convergence','Let us start.','message','complete',?)",
+      )
+      .run(now)
+    store.db
+      .prepare(
+        "INSERT INTO blocks(id,title,mode,problem,draft,status,elapsedMs,updatedAt,creationHash) VALUES('ui-child','Uniform convergence','practice','Prove uniform convergence','','paused',120000,?,'ui-child-hash')",
+      )
+      .run(now)
+    store.db
+      .prepare("INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind) VALUES('ui-child','ui-session',1,'problem')")
+      .run()
+    store.db
+      .prepare("INSERT INTO card_links VALUES('ui-child',NULL,?)")
+      .run(JSON.stringify(['tgt-ui']))
+    for (const [id, ordinal, learner, tutor] of [
+      ['ui-child-t1', 1, 'I think one N works for all x.', 'Check the order of quantifiers.'],
+      ['ui-child-t2', 2, 'The quantifier order is still confusing.', 'Keep the uniform quantifiers explicit.'],
+    ] as const) {
+      store.db
+        .prepare(
+          "INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt) VALUES(?,?,?,?,?,'message','complete',?)",
+        )
+        .run(id, 'ui-child', ordinal, learner, tutor, now)
+    }
+    store.db
+      .prepare(
+        "INSERT INTO attempts(id,blockId,promptAsShown,intended,submittedAt,mode,assessmentStatus) VALUES('ui-child-t2','ui-child','Prove uniform convergence',?,?,'practice','assessed')",
+      )
+      .run(JSON.stringify(['tgt-ui']), now)
+    store.db
+      .prepare("INSERT INTO attempt_work(turnId,attemptId,revision,files) VALUES('ui-child-t2','ui-child-t2',0,'[]')")
+      .run()
+    store.db
+      .prepare(
+        "INSERT INTO assessments(id,attemptId,turnId,source,effective,supersedesId,note,createdAt) VALUES('ui-assess','ui-child-t2','ui-child-t2','tutor',1,NULL,NULL,?)",
+      )
+      .run(now)
+    store.db
+      .prepare(
+        "INSERT INTO observations(id,attemptId,assessmentId,targetId,revision,sourceRef,outcome,help,failureMode,reason,createdAt) VALUES('ui-obs','ui-child-t2','ui-assess','tgt-ui',0,'turn:ui-child-t2','missed','independent','proof_gap','Quantifier order missing',?)",
+      )
+      .run(now)
+    res = await app.inject({
+      method: 'POST',
+      url: '/api/today',
+      payload: { action: 'add', title: 'Finish uniform convergence proof' },
+    })
+    expect(res.statusCode, res.body).toBe(200)
+
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    await page.getByRole('button', { name: 'New session' }).click()
+    const confirmDialog = page.getByRole('alertdialog', { name: 'Start a new session?' })
+    const startResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/sessions/start') &&
+        response.request().method() === 'POST',
+    )
+    await confirmDialog.getByRole('button', { name: 'End & start new' }).click()
+    await startResponse
+    expect(compileCalls).toHaveLength(1)
+    const closedItem = page.locator('aside .sideHistory .sideClosedItem')
+    await expect(closedItem).toContainText('Uniform convergence')
+    const composer = page.getByLabel('Message tutor')
+    await expect(composer).toBeEnabled()
+
+    // The new active session can hold a draft that retry/view actions must not clear.
+    await composer.fill('keep my active draft')
+    await composer.blur()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    const activeId = (
+      store.db.prepare("SELECT id FROM blocks WHERE status='active'").get() as { id: string }
+    ).id
+    const observationCount = (
+      store.db.prepare('SELECT count(*) AS n FROM observations').get() as { n: number }
+    ).n
+    const scheduleBefore = JSON.stringify([...allSchedules(store.db, store.clock()).entries()])
+
+    // Memory page surfaces the same failed state and retry affordance.
+    await page.getByRole('button', { name: 'Memory', exact: true }).click()
+    const memoryDialog = page.getByRole('dialog', { name: 'Study memory' })
+    const archiveRegion = memoryDialog.getByRole('region', { name: 'Searchable past sessions' })
+    await expect(archiveRegion).toContainText('Uniform convergence')
+    await expect(archiveRegion).toContainText('Narrative compile failed')
+    await expect(archiveRegion.getByRole('button', { name: 'Retry compile' })).toBeEnabled()
+    await memoryDialog.getByRole('button', { name: /Back to chat/ }).click()
+    await expect(memoryDialog).toBeHidden()
+
+    await closedItem.click()
+    const summary = page.getByRole('region', { name: 'Session summary' })
+    await expect(summary).toContainText('The narrative did not compile')
+    await expect(summary).toContainText('Finish uniform convergence proof')
+    const retryButton = summary.getByRole('button', { name: 'Retry compile' })
+    await expect(retryButton).toBeEnabled()
+
+    // Slow the claim response just enough to observe the disabled retry state.
+    await page.route('**/api/sessions/*/recompile', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      await route.continue()
+    })
+    await retryButton.click()
+    await expect(summary.getByRole('button', { name: 'Retrying…' })).toBeDisabled()
+    await expect(summary).not.toContainText('Worked through eigenvalues and multiplicity.')
+    releaseRetry()
+    await expect(summary).toContainText('Worked through eigenvalues and multiplicity.')
+    await expect(summary).toContainText('Geometric vs algebraic multiplicity')
+    const viewSource = summary.getByRole('button', {
+      name: 'View source for unresolved item: Geometric vs algebraic multiplicity',
+    })
+    await expect(viewSource).toBeVisible()
+
+    await page.getByRole('button', { name: 'Memory', exact: true }).click()
+    await expect(archiveRegion).toContainText('Worked through eigenvalues and multiplicity.')
+    await expect(archiveRegion).toContainText('Session Plan: 0/1 done')
+    await memoryDialog.getByRole('button', { name: /Back to chat/ }).click()
+    await expect(memoryDialog).toBeHidden()
+
+    // Reload keeps the compiled digest and the active draft.
+    await page.reload()
+    await expect(composer).toHaveValue('keep my active draft')
+    const closedAfterReload = page.locator('aside .sideHistory .sideClosedItem')
+    await expect(closedAfterReload).toContainText('Eigenvalues Review')
+    await closedAfterReload.click()
+    const summaryAfterReload = page.getByRole('region', { name: 'Session summary' })
+    await expect(summaryAfterReload).toContainText('Worked through eigenvalues and multiplicity.')
+    await summaryAfterReload
+      .getByRole('button', {
+        name: 'View source for unresolved item: Geometric vs algebraic multiplicity',
+      })
+      .click()
+    await expect(page.locator('.viewingHeader')).toContainText('Uniform convergence')
+    await expect(page.locator('.viewingHeader')).toContainText('paused')
+    await expect(composer).toBeDisabled()
+
+    expect(
+      (store.db.prepare("SELECT status FROM blocks WHERE id='ui-child'").get() as { status: string })
+        .status,
+    ).toBe('paused')
+    expect(
+      (store.db.prepare('SELECT id FROM blocks WHERE status=\'active\'').get() as { id: string }).id,
+    ).toBe(activeId)
+    expect(
+      (store.db.prepare('SELECT draft FROM blocks WHERE id=?').get(activeId) as { draft: string })
+        .draft,
+    ).toBe('keep my active draft')
+    expect(
+      (store.db.prepare('SELECT count(*) AS n FROM observations').get() as { n: number }).n,
+    ).toBe(observationCount)
+    expect(JSON.stringify([...allSchedules(store.db, store.clock()).entries()])).toBe(scheduleBefore)
+
+    await page.getByRole('button', { name: 'Back to active session' }).click()
+    await expect(composer).toBeEnabled()
+    await expect(composer).toHaveValue('keep my active draft')
+  } finally {
+    releaseRetry()
     app.server.closeAllConnections()
     await app.close()
   }

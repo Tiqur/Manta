@@ -4,7 +4,7 @@ The Orchestrator is a role, not a continuously running model. Every turn builds 
 
 ## Current contract
 
-This describes the running baseline. [MP1–MP3](milestones/semester.md#mp1) specify forthcoming close-time snapshots, bounded handoffs, source links, context inspection and note expiry. Keep this section synchronized with verified behavior as each lands. The future cold-attempt library restriction is stricter than today's history-tool gate.
+This describes the running baseline. MP1 close-time session snapshots, bounded child highlights and retry of failed narrative compiles are now implemented; [MP2–MP3](milestones/semester.md#mp2) still specify forthcoming context inspection, bounded handoffs, source links and note expiry. Keep this section synchronized with verified behavior as each lands. The future cold-attempt library restriction is stricter than today's history-tool gate.
 
 - Normal planning: up to **6** completed exchanges in this block, within **3,000 estimated tokens**. Even a relevant exchange can age out. An omission pointer gives the last omitted ordinal for `read_block`. The current request is separate. See `src/server/chat.ts` and `study-store.ts`.
 - The Orchestrator receives a rebuilt study dossier capped at `min(6000, floor(contextWindow × .15))` estimated tokens. Under pressure, on budgets of at least 2,400, prefer up to five Today tasks (open first), three carryovers, two profile notes and three recent blocks over exhaustive target detail. These are best-effort priorities, not guaranteed slots. This supersedes the earlier targets-first trimming description in `learning.md`. Course notes, recent card briefs and conversation are separate from the cap.

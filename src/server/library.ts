@@ -488,6 +488,13 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store)
       if (!['pending', 'complete', 'stopped', 'interrupted'].includes(t.status as string))
         fail(400, 'Invalid turn status')
     }
+    if (
+      db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_digests'")
+        .get() &&
+      db.prepare("SELECT 1 FROM session_digests WHERE state='ending' LIMIT 1").get()
+    )
+      fail(409, 'Session compile in progress')
     const counts = { courses: 0, files: 0, blocks: 0, turns: 0, parked: 0 }
     atomic(() => {
       const insCourse = db.prepare('INSERT OR IGNORE INTO courses(id,title) VALUES(?,?)')

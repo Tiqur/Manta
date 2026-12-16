@@ -704,6 +704,34 @@ export function buildSemesterDossier(
           handoffParts.push(`open_threads: ${lastHandoff.openThreads.map((t) => clip(t, 100)).join('; ')}`)
         if (lastHandoff.nextCue) handoffParts.push(`next_cue: ${clip(lastHandoff.nextCue, 140)}`)
         lines.push(`- Last session handoff: ${handoffParts.join(' | ')}`)
+        const highlights = lastHandoff.context?.highlights ?? []
+        if (highlights.length) {
+          const detail = highlights
+            .slice(0, 3)
+            .map((highlight) => {
+              const parts = [`[${highlight.blockId}] ${clip(highlight.title, 60)} (${highlight.status}/${highlight.outcome})`]
+              if (highlight.wrap) parts.push(`debrief: ${clip(highlight.wrap, 150)}`)
+              else {
+                const last = highlight.exchanges?.at(-1)
+                if (last)
+                  parts.push(
+                    `last_exchange: ${clip(last.learner, 110)} → ${clip(last.tutor, 130)}`,
+                  )
+              }
+              return parts.join(' ')
+            })
+            .join(' || ')
+          lines.push(`- Last session child highlights: ${detail}`)
+        }
+        const tasksAtClose = lastHandoff.summary.tasks
+        if (tasksAtClose?.open.length) {
+          lines.push(
+            `- Open tasks at last close: ${tasksAtClose.open
+              .slice(0, 6)
+              .map((task) => clip(task.title, 70))
+              .join('; ')}${tasksAtClose.omittedOpen ? ` (+${tasksAtClose.omittedOpen} more)` : ''}`,
+          )
+        }
       }
     }
 

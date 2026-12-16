@@ -36,6 +36,7 @@ import 'katex/dist/katex.min.css'
 import './style.css'
 import { Settings } from './Settings.tsx'
 import { MemoryPage } from './Memory.tsx'
+import { ClosedSessionSummary } from './ClosedSessionSummary.tsx'
 import { Today } from './Today.tsx'
 import { Geometry, Visual, VisualSkeleton } from './Geometry.tsx'
 import { CoursesPanel, DocumentViewer, tintDarkCanvas, useDarkPages } from './Courses.tsx'
@@ -2297,50 +2298,23 @@ function App() {
                           </button>
                         </div>
                         {personal.viewing.sessionDigest && (
-                          <section className="closedDigestBanner" aria-label="Session summary">
-                            {personal.viewing.sessionDigest.narrative && (
-                              <p>{personal.viewing.sessionDigest.narrative}</p>
-                            )}
-                            {personal.viewing.sessionDigest.openThreads.length > 0 && (
-                              <ul>
-                                {personal.viewing.sessionDigest.openThreads.map((t, i) => (
-                                  <li key={i}>
-                                    <span>{t}</span>
-                                    <button
-                                      type="button"
-                                      className="closedThreadBring"
-                                      aria-label={`Bring into current session: ${t}`}
-                                      disabled={busy}
-                                      onClick={() => bringIntoSession(t)}
-                                    >
-                                      Bring in
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                            {personal.viewing.sessionDigest.nextCue && (
-                              <p className="closedDigestCue">
-                                <strong>Next cue:</strong> {personal.viewing.sessionDigest.nextCue}
-                              </p>
-                            )}
-                            <div className="closedDigestActions">
-                              <button
-                                type="button"
-                                className="primary closedBring"
-                                disabled={busy}
-                                onClick={() =>
-                                  bringIntoSession(
-                                    personal.viewing!.sessionDigest!.nextCue ??
-                                      personal.viewing!.sessionDigest!.openThreads[0] ??
-                                      personal.viewing!.sessionDigest!.title,
-                                  )
-                                }
-                              >
-                                Bring into current session
-                              </button>
-                            </div>
-                          </section>
+                          <ClosedSessionSummary
+                            digest={personal.viewing.sessionDigest}
+                            busy={busy}
+                            retrying={
+                              personal.viewing.sessionDigest.state === 'ending' ||
+                              personal.compilingIds.includes(personal.viewing.id)
+                            }
+                            canRetry={roleLive('orchestrator')}
+                            onRetry={() =>
+                              personal.recompileSession(
+                                personal.viewing!.id,
+                                resolvedChoice('orchestrator'),
+                              )
+                            }
+                            onBring={bringIntoSession}
+                            onView={(id) => void personal.viewBlock(id)}
+                          />
                         )}
                         <Turns
                           messages={personal.viewing.messages}
@@ -3309,10 +3283,21 @@ function App() {
           />
         </div>
       )}
-      {!demo && memoryOpen && <MemoryPage onBack={() => {
-        window.history.replaceState(null, '', location.pathname + location.search)
-        setMemoryOpen(false)
-      }} />}
+      {!demo && memoryOpen && <MemoryPage
+        onBack={() => {
+          window.history.replaceState(null, '', location.pathname + location.search)
+          setMemoryOpen(false)
+        }}
+        canRetry={roleLive('orchestrator')}
+        onRetryDigest={async (id) => {
+          await personal.recompileSession(id, resolvedChoice('orchestrator'))
+        }}
+        onViewBlock={(id) => {
+          window.history.replaceState(null, '', location.pathname + location.search)
+          setMemoryOpen(false)
+          void personal.viewBlock(id)
+        }}
+      />}
       {panel === 'Settings' ? (
         <dialog
           ref={settings}

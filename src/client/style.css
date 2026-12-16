@@ -2814,6 +2814,109 @@ input[type='checkbox']:disabled {
 .closedBring {
   font-size: 12px;
 }
+.closedDigestFailed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--gold);
+}
+.closedDigestFailed button {
+  padding: 2px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: none;
+  color: var(--link);
+  font: 500 11.5px var(--chrome);
+}
+.closedDigestFailed button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.closedThreadActions {
+  display: inline-flex;
+  gap: 5px;
+  flex: none;
+}
+.closedDigestDetails {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.closedDigestDetails > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  list-style-position: inside;
+}
+.closedTaskList,
+.closedHighlights {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 2px;
+}
+.closedHighlights > li {
+  display: block;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+}
+.closedHighlights p {
+  margin: 4px 0 2px;
+  color: var(--text);
+}
+.closedExchange {
+  font-size: 12.5px;
+}
+.closedHighlights small {
+  color: var(--muted);
+}
+.closedDigestPending {
+  color: var(--gold);
+}
+.closedCheckpoint {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.digestThreads li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.digestPending {
+  margin: 4px 0;
+  color: var(--gold);
+  font-size: 12.5px;
+}
+.digestFailed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+  color: var(--gold);
+  font-size: 12.5px;
+}
+.retryDigest,
+.digestSourceLink {
+  padding: 1px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: none;
+  color: var(--link);
+  font: 500 10.5px var(--chrome);
+}
+.retryDigest:hover:not(:disabled),
+.digestSourceLink:hover:not(:disabled) {
+  background: var(--hover);
+}
+.digestPlan {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--text);
+}
 
 /* Nested Session Plan (Today.tsx) */
 .planEmpty {

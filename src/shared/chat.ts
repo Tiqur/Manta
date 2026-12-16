@@ -172,6 +172,66 @@ export type PlanSessionOptions = {
   minutes?: number
   energy?: 'fresh' | 'tired'
 }
+export type SessionTaskSnapshot = {
+  id: string
+  title: string
+  group: string | null
+  complete: boolean
+  // True when the credited work for this task happened in the closing session
+  // (or one of its study cards), not merely somewhere else that day.
+  completedHere: boolean
+}
+export type SessionTaskState = {
+  day: string
+  open: SessionTaskSnapshot[]
+  complete: SessionTaskSnapshot[]
+  omittedOpen: number
+  omittedComplete: number
+}
+export type SessionSourceRef = {
+  blockId?: string
+  turnId?: string
+  ordinal?: number
+  targetId?: string
+}
+export type SessionHighlightExchange = {
+  turnId: string
+  ordinal: number
+  learner: string
+  tutor: string
+  // Close-time version hash; used server-side to reject edited-away exchanges.
+  hash?: string
+}
+export type SessionChildHighlight = {
+  blockId: string
+  title: string
+  kind: string
+  status: string
+  targetIds: string[]
+  outcome: 'missed' | 'assisted' | 'independent' | 'untested'
+  failureModes: string[]
+  wrap: string | null
+  exchanges: SessionHighlightExchange[]
+  checkpoint?: string | null
+  measured?: { elapsedMs: number; measuredTime: boolean }
+  assignment?: { title: string; position: number; total: number; verified: number }
+  sourceUnavailable?: boolean
+}
+// Bounded close-time evidence kept for narrative retry and handoff context.
+// It stays out of searchable summary JSON so raw exchange text is not indexed.
+export type SessionDigestContext = {
+  highlights: SessionChildHighlight[]
+  omittedHighlights: number
+  turns: {
+    turnId: string
+    ordinal: number
+    hash: string
+    learner: string
+    tutor: string
+  }[]
+  threadSources: (SessionSourceRef | null)[]
+  compileError?: 'timeout' | 'invalid' | 'unavailable' | 'error' | 'interrupted'
+}
 export type SessionDigestSummary = {
   turnCount: number
   elapsedMs: number
@@ -189,6 +249,8 @@ export type SessionDigestSummary = {
   }
   failureModes: string[]
   parkedQuestions: string[]
+  // Absent in legacy archives: treat as unknown, not as zero completed tasks.
+  tasks?: SessionTaskState
 }
 export type SessionDigest = {
   sessionId: string
@@ -201,6 +263,7 @@ export type SessionDigest = {
   nextCue: string | null
   createdAt: number
   compiledAt: number | null
+  context?: SessionDigestContext
 }
 export type TaskOfferItem = {
   title: string

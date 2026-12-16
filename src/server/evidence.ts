@@ -180,6 +180,15 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
         if (table === 'tasks' && row.position === undefined) row.position = null
+        if (table === 'session_digests') {
+          row.contextJson = sessionContext(db, String(row.sessionId ?? ''), row.contextJson)
+          // A running provider job is never restored from an archive.
+          if (row.state === 'ending') {
+            row.state = 'failed'
+            if (row.compiledAt === null || row.compiledAt === undefined)
+              row.compiledAt = Number.isSafeInteger(row.createdAt) ? row.createdAt : 0
+          }
+        }
         if (
           table === 'tasks' &&
           row.groupTitle !== null &&
@@ -243,6 +252,144 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
   } catch {
     invalid('Invalid or conflicting evidence archive')
   }
+}
+
+// Close-time digest context is optional (pre-v21 archives); when present, keep
+// only references that resolve to imported rows so a handoff can never point at
+// a block, turn or target that does not exist.
+function sessionContext(db: DatabaseSync, sessionId: string, value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.length > 200_000) invalid('Invalid session context')
+  let parsed: Record<string, unknown>
+  try {
+    parsed = object(JSON.parse(value))
+  } catch {
+    invalid('Invalid session context')
+  }
+  const childBlock = db.prepare('SELECT 1 FROM study_cards WHERE blockId=? AND parentId=?')
+  const blockExists = db.prepare('SELECT 1 FROM blocks WHERE id=?')
+  const turnBlock = db.prepare('SELECT blockId FROM turns WHERE id=?')
+  const targetExists = db.prepare('SELECT 1 FROM targets WHERE id=?')
+  const objects = (list: unknown) =>
+    (Array.isArray(list) ? list : []).filter(
+      (item): item is Record<string, unknown> =>
+        !!item && typeof item === 'object' && !Array.isArray(item),
+    )
+  const safeId = (v: unknown): v is string =>
+    typeof v === 'string' && /^[\w-]{1,128}$/.test(v)
+  const short = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : null)
+  const highlights = objects(parsed.highlights)
+    .filter((item) => safeId(item.blockId) && !!childBlock.get(item.blockId, sessionId))
+    .slice(0, 8)
+    .map((item) => {
+      const blockId = String(item.blockId)
+      const targetIds = Array.isArray(item.targetIds)
+        ? item.targetIds.filter((id): id is string => safeId(id) && !!targetExists.get(id)).slice(0, 5)
+        : []
+      const exchanges = objects(item.exchanges)
+        .filter((exchange) => {
+          if (!safeId(exchange.turnId)) return false
+          const row = turnBlock.get(exchange.turnId) as { blockId: string } | undefined
+          return !!row && row.blockId === blockId
+        })
+        .slice(-2)
+        .map((exchange) => ({
+          turnId: String(exchange.turnId),
+          ordinal:
+            Number.isSafeInteger(exchange.ordinal) && Number(exchange.ordinal) >= 0
+              ? Number(exchange.ordinal)
+              : 0,
+          learner: short(exchange.learner, 300) ?? '',
+          tutor: short(exchange.tutor, 300) ?? '',
+          ...(typeof exchange.hash === 'string' && /^[a-f0-9]{64}$/.test(exchange.hash)
+            ? { hash: exchange.hash }
+            : {}),
+        }))
+      return {
+        blockId,
+        title: short(item.title, 80) ?? blockId,
+        kind: short(item.kind, 20) ?? 'problem',
+        status: ['active', 'paused', 'finished'].includes(String(item.status))
+          ? String(item.status)
+          : 'finished',
+        targetIds,
+        outcome: ['missed', 'assisted', 'independent', 'untested'].includes(String(item.outcome))
+          ? String(item.outcome)
+          : 'untested',
+        failureModes: Array.isArray(item.failureModes)
+          ? item.failureModes.filter((m): m is string => typeof m === 'string').slice(0, 8)
+          : [],
+        wrap: short(item.wrap, 300),
+        exchanges,
+        ...(short(item.checkpoint, 140) ? { checkpoint: short(item.checkpoint, 140) } : {}),
+        ...(item.measured && typeof item.measured === 'object' && !Array.isArray(item.measured)
+          ? {
+              measured: {
+                elapsedMs: Math.max(0, Number((item.measured as Record<string, unknown>).elapsedMs) || 0),
+                measuredTime: !!(item.measured as Record<string, unknown>).measuredTime,
+              },
+            }
+          : {}),
+        ...(item.assignment && typeof item.assignment === 'object' && !Array.isArray(item.assignment)
+          ? {
+              assignment: {
+                title: short((item.assignment as Record<string, unknown>).title, 80) ?? '',
+                position: Number((item.assignment as Record<string, unknown>).position) || 0,
+                total: Number((item.assignment as Record<string, unknown>).total) || 0,
+                verified: Number((item.assignment as Record<string, unknown>).verified) || 0,
+              },
+            }
+          : {}),
+        ...(item.sourceUnavailable === true ? { sourceUnavailable: true } : {}),
+      }
+    })
+  const turns = objects(parsed.turns)
+    .filter((item) => {
+      if (!safeId(item.turnId)) return false
+      const row = turnBlock.get(item.turnId) as { blockId: string } | undefined
+      return !!row && row.blockId === sessionId
+    })
+    .slice(0, 20)
+    .map((item) => ({
+      turnId: String(item.turnId),
+      ordinal:
+        Number.isSafeInteger(item.ordinal) && Number(item.ordinal) >= 0 ? Number(item.ordinal) : 0,
+      hash: typeof item.hash === 'string' && /^[a-f0-9]{64}$/.test(item.hash) ? item.hash : '',
+      learner: short(item.learner, 300) ?? '',
+      tutor: short(item.tutor, 350) ?? '',
+    }))
+  const threadSources = (Array.isArray(parsed.threadSources) ? parsed.threadSources : [])
+    .slice(0, 8)
+    .map((source) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) return null
+      const ref = source as Record<string, unknown>
+      const out: Record<string, unknown> = {}
+      if (safeId(ref.blockId) && blockExists.get(ref.blockId)) out.blockId = ref.blockId
+      if (safeId(ref.turnId) && turnBlock.get(ref.turnId)) out.turnId = ref.turnId
+      if (
+        Number.isSafeInteger(ref.ordinal) &&
+        Number(ref.ordinal) >= 0 &&
+        Number(ref.ordinal) <= 1_000_000
+      )
+        out.ordinal = Number(ref.ordinal)
+      if (safeId(ref.targetId) && targetExists.get(ref.targetId)) out.targetId = ref.targetId
+      return Object.keys(out).length ? out : null
+    })
+  const compileError = ['timeout', 'invalid', 'unavailable', 'error', 'interrupted'].includes(
+    String(parsed.compileError),
+  )
+    ? String(parsed.compileError)
+    : undefined
+  return JSON.stringify({
+    highlights,
+    omittedHighlights:
+      Number.isSafeInteger(parsed.omittedHighlights) && Number(parsed.omittedHighlights) >= 0
+        ? Number(parsed.omittedHighlights)
+        : 0,
+    turns,
+    threadSources,
+    ...(compileError ? { compileError } : {}),
+  })
 }
 
 function invalid(message: string): never {

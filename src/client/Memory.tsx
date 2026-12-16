@@ -12,7 +12,17 @@ type Overview = {
   estimate: number
 }
 
-export function MemoryPage({ onBack }: { onBack: () => void }) {
+export function MemoryPage({
+  onBack,
+  onRetryDigest,
+  canRetry,
+  onViewBlock,
+}: {
+  onBack: () => void
+  onRetryDigest?: (id: string) => Promise<void> | void
+  canRetry?: boolean
+  onViewBlock?: (id: string) => void
+}) {
   const page = useRef<HTMLDialogElement>(null)
   const [overview, setOverview] = useState<Overview>()
   const [failed, setFailed] = useState(false)
@@ -55,7 +65,11 @@ export function MemoryPage({ onBack }: { onBack: () => void }) {
           </>}
         </section>
       </div>
-      <SessionArchivePanel />
+      <SessionArchivePanel
+        onRetryDigest={onRetryDigest}
+        canRetry={canRetry}
+        onViewBlock={onViewBlock}
+      />
     </div>
   </dialog>
 }
@@ -131,11 +145,22 @@ function MemoryPanel() {
 }
 
 
-function SessionArchivePanel() {
+function SessionArchivePanel({
+  onRetryDigest,
+  canRetry,
+  onViewBlock,
+}: {
+  onRetryDigest?: (id: string) => Promise<void> | void
+  canRetry?: boolean
+  onViewBlock?: (id: string) => void
+}) {
   const [query, setQuery] = useState('')
   const [digests, setDigests] = useState<SessionDigest[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [tick, setTick] = useState(0)
+  const [retrying, setRetrying] = useState<string[]>([])
+  const hasPending = digests.some((d) => d.state === 'ending') || retrying.length > 0
 
   useEffect(() => {
     let active = true
@@ -159,7 +184,38 @@ function SessionArchivePanel() {
       active = false
       clearTimeout(timer)
     }
-  }, [query])
+  }, [query, tick])
+
+  useEffect(() => {
+    if (!hasPending) return
+    let active = true
+    const timer = setInterval(() => {
+      void api('sessions/status')
+        .then((res: { compilingIds?: string[] }) => {
+          if (!active) return
+          if (!(res.compilingIds ?? []).length) {
+            setRetrying([])
+            setTick((n) => n + 1)
+          }
+        })
+        .catch(() => {})
+    }, 2000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [hasPending])
+
+  const retry = async (id: string) => {
+    if (!onRetryDigest) return
+    setRetrying((list) => (list.includes(id) ? list : [...list, id]))
+    try {
+      await onRetryDigest(id)
+      setTick((n) => n + 1)
+    } catch {
+      setRetrying((list) => list.filter((item) => item !== id))
+    }
+  }
 
   return (
     <section className="memorySessions" aria-label="Searchable past sessions">
@@ -190,25 +246,82 @@ function SessionArchivePanel() {
           {digests.map((d) => {
             const mins = Math.round(d.summary.elapsedMs / 60000)
             const obs = d.summary.observations
+            const tasks = d.summary.tasks
+            const running = d.state === 'ending' || retrying.includes(d.sessionId)
+            const sources = d.context?.threadSources ?? []
+            const planTotal = tasks
+              ? tasks.complete.length + tasks.open.length + tasks.omittedOpen + tasks.omittedComplete
+              : 0
             return (
               <article key={d.sessionId} className="memoryItem sessionDigestCard">
                 <div className="row between">
                   <strong>{d.title}</strong>
                   <small className={`digestState state-${d.state}`}>
-                    {d.state === 'ending' ? 'compiling…' : d.day}
+                    {d.state === 'ending'
+                      ? 'compiling…'
+                      : d.state === 'failed'
+                        ? `narrative failed · ${d.day}`
+                        : d.day}
                   </small>
                 </div>
+                {d.state === 'ending' && (
+                  <p className="digestPending" role="status">
+                    Compiling the narrative… Saved facts below are available now.
+                  </p>
+                )}
+                {d.state === 'failed' && (
+                  <p className="digestFailed" role="status">
+                    {d.context?.compileError === 'timeout'
+                      ? 'Narrative timed out. Saved summary is complete.'
+                      : d.context?.compileError === 'unavailable'
+                        ? 'Narrative model unavailable. Saved summary is complete.'
+                        : 'Narrative compile failed. Saved summary is complete.'}
+                    {onRetryDigest && (
+                      <button
+                        type="button"
+                        className="retryDigest"
+                        disabled={!canRetry || running}
+                        onClick={() => void retry(d.sessionId)}
+                      >
+                        {running ? 'Retrying…' : 'Retry compile'}
+                      </button>
+                    )}
+                  </p>
+                )}
                 {d.narrative && <p className="digestNarrative">{d.narrative}</p>}
                 {d.openThreads.length > 0 && (
                   <ul className="digestThreads">
-                    {d.openThreads.map((t, i) => (
-                      <li key={i}>{t}</li>
-                    ))}
+                    {d.openThreads.map((t, i) => {
+                      const source = sources[i]
+                      return (
+                        <li key={i}>
+                          <span>{t}</span>
+                          {source?.blockId && onViewBlock && (
+                            <button
+                              type="button"
+                              className="digestSourceLink"
+                              aria-label={`View source for unresolved item: ${t}`}
+                              onClick={() => onViewBlock(source.blockId!)}
+                            >
+                              View source
+                            </button>
+                          )}
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
                 {d.nextCue && (
                   <p className="digestNextCue">
                     <strong>Next cue:</strong> {d.nextCue}
+                  </p>
+                )}
+                {tasks && planTotal > 0 && (
+                  <p className="digestPlan">
+                    <strong>Session Plan:</strong> {tasks.complete.length}/{planTotal} done
+                    {tasks.open.length
+                      ? ` · open: ${tasks.open.map((task) => task.title).join('; ')}`
+                      : ''}
                   </p>
                 )}
                 <small className="digestMeta">

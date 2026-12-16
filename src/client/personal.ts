@@ -100,6 +100,7 @@ export function usePersonal(
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
   const [elapsedSec, setElapsedSec] = useState(0)
   const [viewing, setViewing] = useState<Viewing>()
+  const viewingRef = useRef<Viewing | undefined>(undefined)
   const [compilingIds, setCompilingIds] = useState<string[]>([])
   const [activePlanSteps, setActivePlanSteps] = useState<PlanStepEvent[]>([])
   const [planStartedAt, setPlanStartedAt] = useState<number>()
@@ -146,6 +147,9 @@ export function usePersonal(
     if (!demo) void load().catch(() => fail('Cannot load session. Reload to try again.'))
   }, [])
   useEffect(() => {
+    viewingRef.current = viewing
+  }, [viewing])
+  useEffect(() => {
     if (demo) return
     const endingInDb = (state?.sessionDigests ?? [])
       .filter((d) => d.state === 'ending')
@@ -157,6 +161,9 @@ export function usePersonal(
         setCompilingIds(res.compilingIds ?? [])
         if (!(res.compilingIds ?? []).length) {
           await load(true)
+          const current = viewingRef.current
+          if (current?.sessionDigest && current.sessionDigest.state !== 'ready')
+            void viewBlock(current.id)
         }
       } catch {
         // Ignore transient poll errors
@@ -454,6 +461,18 @@ export function usePersonal(
       })
     } catch {
       fail('Could not open that session.')
+    }
+  }
+  async function recompileSession(id: string, choice: Choice) {
+    if (demo) return
+    setCompilingIds((ids) => (ids.includes(id) ? ids : [...ids, id]))
+    try {
+      const res = (await api(`sessions/${id}/recompile`, choice)) as { compilingIds?: string[] }
+      setCompilingIds(res.compilingIds ?? [])
+      await load()
+    } catch {
+      setCompilingIds((ids) => ids.filter((item) => item !== id))
+      fail('Could not retry compiling that session.')
     }
   }
   async function park() {
@@ -946,6 +965,7 @@ export function usePersonal(
     sessionDigests: state?.sessionDigests ?? [],
     sessionChildren: state?.sessionChildren ?? [],
     viewBlock,
+    recompileSession,
     readCard: async (id: string) => {
       const block = (await api('blocks/' + encodeURIComponent(id))) as Active & {
         turns: Turn[]
