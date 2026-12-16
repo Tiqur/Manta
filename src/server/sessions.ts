@@ -1179,7 +1179,7 @@ export function registerSessions(
     }
   }
 
-  app.post('/api/sessions/start', async (req) => {
+  app.post('/api/sessions/start', async (req,reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>
     const newId =
       typeof b.id === 'string' && /^[\w-]{1,128}$/.test(b.id) ? b.id : randomUUID()
@@ -1189,6 +1189,13 @@ export function registerSessions(
     const result = atomic(() => {
       const now = clock()
       // Flush active timer on any active block
+      if (b.rollover !== undefined) {
+        const active=db.prepare("SELECT id,revision,draft FROM blocks WHERE status='active'").get()
+        if (!active || active.id!==b.rollover || active.revision!==b.revision || active.draft ||
+          db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id) ||
+          db.prepare("SELECT 1 FROM turns WHERE status='pending'").get() ||
+          db.prepare("SELECT 1 FROM relay_receipts WHERE state='staged' AND targetBlockId=?").get(active.id)) return null
+      }
       const activeRows = db
         .prepare("SELECT id, activeSince FROM blocks WHERE status='active'")
         .all() as { id: string; activeSince: number | null }[]
@@ -1217,6 +1224,7 @@ export function registerSessions(
       const toCompile: string[] = []
 
       for (const session of openSessions) {
+        if (b.rollover!==undefined && session.id!==b.rollover) continue
         db.prepare(
           "UPDATE blocks SET status='finished', activeSince=NULL, revision=revision+1, updatedAt=? WHERE id=?",
         ).run(now, session.id)
@@ -1257,6 +1265,7 @@ export function registerSessions(
 
       return { endedSessionIds, toCompile }
     })
+    if (!result) return reply.code(409).send({error:'Session changed. Reload before rollover.'})
 
     if (choice) {
       for (const sessionId of result.toCompile) {

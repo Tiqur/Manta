@@ -1096,7 +1096,7 @@ function App() {
   const [target, setTarget] = useState('')
   const [planRevision, refreshPlan] = useState(0)
   const [planOpen, openPlan] = useState(false)
-  const [planMinutes, setPlanMinutes] = useState<25 | 45 | 90>(45)
+  const [planMinutes, setPlanMinutes] = useState(45)
   const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
   const addOfferedTasks = async (tasks: TaskOffer['tasks']) => {
@@ -2409,12 +2409,17 @@ function App() {
                               Analyze your due reviews, recent failure modes, last session handoff, and deadlines to build today&apos;s Session Plan and launch Step 1.
                             </p>
                             <div className="briefingControls">
+                              <label className="sessionDuration">Session time · {planMinutes} min
+                                <input type="range" min={15} max={720} step={1} value={planMinutes} disabled={busy}
+                                  aria-label="Session duration" aria-valuetext={`${planMinutes} minutes`} onChange={e=>setPlanMinutes(e.currentTarget.valueAsNumber)}/>
+                              </label>
                               <div className="briefingChips" role="group" aria-label="Session time">
-                                {([25, 45, 90] as const).map((m) => (
+                                {[25, 45, 90, 120, 480].map((m) => (
                                   <button
                                     key={m}
                                     type="button"
                                     className={planMinutes === m ? 'chipSelected' : ''}
+                                    aria-pressed={planMinutes===m}
                                     disabled={busy}
                                     onClick={() => setPlanMinutes(m)}
                                   >
@@ -2990,6 +2995,13 @@ function App() {
           </div>
           {!demo && (
             <Today
+              rollover={personal.staleDay ? {day:personal.staleDay,start: !busy && !draft && !personal.inCard && !personal.viewing && !activeReceiptCount && !chatUploads.length && !uploadingImages && personal.active ? async()=>{
+                const current=personal.active!
+                if (await confirm({title:'Start a new study day?',message:'Close this session and keep its work in Memory?',confirmLabel:'Start new day'})) {
+                  await personal.newSession(roleLive('orchestrator') ? resolvedChoice('orchestrator') : undefined,current)
+                  refreshPlan(n=>n+1)
+                }
+              } : undefined}:undefined}
               open={planOpen}
               close={() => openPlan(false)}
               revision={`${planRevision}:${busy}`}

@@ -23,6 +23,7 @@ type Task = {
 }
 
 export function Today({
+  rollover,
   open,
   close,
   flush,
@@ -32,6 +33,7 @@ export function Today({
   onOpenStudy,
   queueBusy = false,
 }: {
+  rollover?:{day:string;start?:()=>void}
   open: boolean
   close: () => void
   flush: () => Promise<boolean>
@@ -42,6 +44,7 @@ export function Today({
   queueBusy?: boolean
 }) {
   const [tasks, setTasks] = useState<Task[]>()
+  const [dismissed,dismiss] = useState('')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -441,6 +444,11 @@ export function Today({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {rollover && dismissed!==rollover.day && <div className="memoryItem">
+        <small>Last studied {rollover.day}. {rollover.start ? 'Start a new study day?' : 'Finish or save your current work before starting a new day.'}</small>
+        <div className="row"><button onClick={()=>dismiss(rollover.day)}>Keep going</button>
+        {rollover.start && <button onClick={rollover.start}>Start new day</button>}</div>
+      </div>}
       {tasks?.length === 0 && (
         <small className="planEmpty">No steps yet. Click Plan my session to build one.</small>
       )}

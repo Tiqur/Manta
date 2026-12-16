@@ -52,6 +52,7 @@ type Snapshot = {
   studyQueue?: StudyQueueItem[]
   blocks: Summary[]
   activeId: string | null
+  staleDay?: string
   active: Active | null
   turns: Turn[]
   parked: Parked[]
@@ -359,7 +360,7 @@ export function usePersonal(
     setViewing(undefined)
     await load()
   }
-  async function newSession(choice?: Choice) {
+  async function newSession(choice?: Choice, rollover?: {id:string;revision:number}) {
     if (demo) return
     if (!(await flush()) || conflictRef.current) {
       fail('Save first, then start a new session.')
@@ -367,6 +368,7 @@ export function usePersonal(
     }
     try {
       const res = (await api('sessions/start', {
+        ...(rollover ? {rollover:rollover.id,revision:rollover.revision} : {}),
         id: crypto.randomUUID(),
         ...(choice ? choice : {}),
       })) as { workspace: Snapshot; compilingIds?: string[] }
@@ -963,6 +965,7 @@ export function usePersonal(
     planStartedAt,
     activePlanMeta,
     sessionDigests: state?.sessionDigests ?? [],
+    staleDay:state?.staleDay,
     sessionChildren: state?.sessionChildren ?? [],
     viewBlock,
     recompileSession,

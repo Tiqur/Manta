@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
-import { registerMemory } from './memory.ts'
+import { registerMemory, detachSources } from './memory.ts'
+import { studyDayKey, studyDayStartHour } from './reviews.ts'
 import { SESSIONS_SQL, getSessionDigest } from './sessions.ts'
 import { cardLinks } from './card-links.ts'
 import { buildAssignments, buildStudyBrief } from './assignments.ts'
@@ -334,7 +335,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     const parent = activeId
       ? db.prepare('SELECT parentId, afterOrdinal FROM study_cards WHERE blockId=?').get(activeId)
       : undefined
+    const session = parent?.parentId ?? activeId
+    const last = session && db.prepare(`SELECT max(createdAt) AS at FROM turns WHERE status='complete' AND
+      (blockId=? OR blockId IN (SELECT blockId FROM study_cards WHERE parentId=?))`).get(session,session)?.at
+    const boundary = studyDayStartHour(db)
+    const lastDay = typeof last==='number' ? studyDayKey(last,boundary) : undefined
     return {
+      staleDay: lastDay && lastDay<studyDayKey(clock(),boundary) ? lastDay : undefined,
       blocks,
       activeId: activeId ?? null,
       active: activeId ? block(activeId) : null,
@@ -916,6 +923,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             now,
           )
         const ids = affected.map((row) => String(row.id))
+        detachSources(db,new Set(ids))
         if (ids.length)
           db.prepare(
             `DELETE FROM history_fts WHERE kind='turn' AND refId IN (${ids.map(() => '?').join(',')})`,

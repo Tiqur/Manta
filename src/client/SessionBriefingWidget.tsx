@@ -27,6 +27,7 @@ function joinNatural(parts: string[]) {
   return `${parts.slice(0, -1).join(', ')} & ${parts.at(-1)}`
 }
 
+import { pacing } from '../shared/pacing.ts'
 export function traceSummary(briefing: PlanBriefing) {
   const steps = briefing.steps
   const count = (name: string) => steps.filter((step) => step.toolName === name).length
@@ -138,7 +139,7 @@ export function SessionBriefingWidget({
           <span className="briefingPulse dot-ending" aria-hidden="true" />
           <div className="briefingTitleBlock">
             <strong>Planning your session…</strong>
-            <small>Deep investigation in progress</small>
+            <small>Deep investigation in progress{briefing.minutes && briefing.minutes>60 ? ` · ${pacing(briefing.minutes,briefing.energy==='tired').phases.length} phases with breaks` : ''}</small>
           </div>
           <div className="briefingPills">
             {briefing.minutes !== undefined && (

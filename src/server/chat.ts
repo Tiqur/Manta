@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assessmentFor } from './assessment.ts'
 import { access, guided } from './access.ts'
+import { pacing } from '../shared/pacing.ts'
+import { parseArtifacts } from '../shared/chat.ts'
 import { createHash } from 'node:crypto'
 import { makeHistoryTools } from './history.ts'
 import { planningMemory } from './memory.ts'
@@ -138,6 +140,18 @@ export function registerChat(
   },
 ) {
   const running = new Map<string, AbortController>()
+  function remainingPlan(id:string,now:number) {
+    const row=store.db.prepare(`SELECT createdAt,artifacts FROM turns WHERE blockId=? AND status='complete'
+      AND artifacts LIKE '%"type":"plan-trace"%' ORDER BY ordinal DESC LIMIT 1`).get(id)
+    const trace=parseArtifacts(row?.artifacts)?.find(a=>a.type==='plan-trace')
+    if (!row || !trace?.minutes) return ''
+    const elapsed=Math.max(0,(now-Number(row.createdAt))/60000)
+    const last=store.db.prepare(`SELECT b.elapsedMs,b.assistanceUsed FROM blocks b JOIN study_cards c ON b.id=c.blockId
+      WHERE c.parentId=? AND b.status='finished' AND b.updatedAt>=? ORDER BY b.updatedAt DESC LIMIT 1`).get(id,row.createdAt)
+    const slow=!!last && (last.assistanceUsed===1 || Number(last.elapsedMs)>45*60000)
+    const plan=pacing(trace.minutes,trace.energy==='tired',elapsed,slow)
+    return `\nSession timing: ${plan.remaining} minutes left including breaks. ${plan.remaining ? `Next focus ≤${plan.next} minutes, ≤${plan.steps} tasks. ${slow?'Last phase ran long or needed help; reduce scope. ':''}Adapt to latest fatigue and recorded outcomes, take breaks between phases.`:'Budget exhausted. Wrap up instead of offering more work unless learner extends the session.'}`
+  }
   function select(model: {contextWindow?:number;maxTokens?:number}, start: Parameters<typeof buildContextChat>[1],
     s: Parameters<typeof buildContextChat>[2] & {blockId:string}, images: number, policy: ReturnType<typeof access>,
     memory: ReturnType<typeof planningMemory> | undefined, now: number) {
@@ -147,7 +161,8 @@ export function registerChat(
     const problem = policy.cold ? policy.problem : start.problem
     const available = window-reserve-overhead-images*IMAGE_TOKEN_ESTIMATE-estimateDossierTokens(problem)-estimateDossierTokens(s.text)
     const limit = Math.min(dossierLimit(window),available)
-    const notes = memory && estimateDossierTokens(memory.prompt) < limit/2 ? memory.prompt : ''
+    const dynamic = memory ? memory.prompt+remainingPlan(s.blockId,now) : ''
+    const notes = estimateDossierTokens(dynamic) < limit/2 ? dynamic : ''
     const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
     const input = policy.cold ? {topic:start.topic,problem,history:[]} : {...start,dossier}
     const chat = buildContextChat(model,input,s,images)
@@ -289,7 +304,8 @@ export function registerChat(
       const now = store.clock()
       const policy = access(store.db,s.blockId,s.turnId)
       const memory = policy.planner
-        ? planningMemory(store.db, now, s.intent === 'message' && !s.followupCard && !s.openLesson ? s.text : undefined)
+        ? planningMemory(store.db, now, s.intent === 'message' && !s.followupCard && !s.openLesson ? s.text : undefined,
+            {blockId:s.blockId,turnId:s.turnId,ordinal:Number(store.db.prepare('SELECT ordinal FROM turns WHERE id=?').get(s.turnId)?.ordinal)})
         : undefined
       const {chat,dossier,report} = select(model,start,s,images.length,policy,memory,now)
       return await stream(
@@ -358,7 +374,7 @@ export function registerChat(
     const artifacts: ToolArtifact[] = []
     let usage: ToolArtifact | undefined
     const artifactLimit = 16
-    const actionCap = planSession ? artifactLimit - 4 : artifactLimit - 3
+    const actionCap = artifactLimit - (planSession ? 6 : 5)
     const onPlanStep = planSession
       ? (step: PlanStepEvent) => recordPlanStep(planSteps, step, send)
       : undefined
@@ -481,7 +497,7 @@ export function registerChat(
           durationMs: Math.max(0, Date.now() - planStartedAt),
           steps: planSteps.slice(0, 32),
         })
-      if (memory?.saved) artifacts.push({ type: 'memory', text: memory.saved })
+      for (const text of memory?.saved ?? []) artifacts.push({ type: 'memory', text })
       if (thinking.trim()) artifacts.push({ type: 'thinking', text: thinking })
       if (usage) artifacts.push(usage)
       const turn = id

@@ -2734,7 +2734,10 @@ input[type='checkbox']:disabled {
   gap: 10px;
   align-items: center;
 }
+.sessionDuration { display: grid; width: 100%; gap: 4px; font-size: 13px; }
+.sessionDuration input { width: 100%; min-height: 32px; accent-color: var(--accent); }
 .briefingChips {
+  flex-wrap: wrap;
   display: inline-flex;
   gap: 4px;
   padding: 3px;

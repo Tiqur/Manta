@@ -447,7 +447,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
         (typeof v.minutes === 'number' &&
           Number.isFinite(v.minutes) &&
           v.minutes >= 5 &&
-          v.minutes <= 240)) &&
+          v.minutes <= 720)) &&
       (v.energy === undefined || v.energy === 'fresh' || v.energy === 'tired') &&
       typeof v.durationMs === 'number' &&
       Number.isFinite(v.durationMs) &&
@@ -645,9 +645,9 @@ export function isSubmission(value: unknown): value is Submission {
       Object.keys(v.planSession).every((k) => k === 'minutes' || k === 'energy') &&
       (v.planSession.minutes === undefined ||
         (typeof v.planSession.minutes === 'number' &&
-          Number.isFinite(v.planSession.minutes) &&
-          v.planSession.minutes >= 5 &&
-          v.planSession.minutes <= 240)) &&
+          Number.isInteger(v.planSession.minutes) &&
+          v.planSession.minutes >= 15 &&
+          v.planSession.minutes <= 720)) &&
       (v.planSession.energy === undefined ||
         v.planSession.energy === 'fresh' ||
         v.planSession.energy === 'tired'))

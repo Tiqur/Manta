@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { api } from './api.ts'
 import { ArrowLeft, Plus } from 'lucide-react'
-import { maxNotes, maxNoteLength, memoryLimit, type StudyMemory } from '../shared/memory.ts'
+import { archiveLimit, maxNotes, maxNoteLength, memoryLimit, type StudyMemory } from '../shared/memory.ts'
 import type { SessionDigest } from '../shared/chat.ts'
 
 type Overview = {
@@ -42,7 +42,7 @@ export function MemoryPage({
         ] as const).map(([label, count]) => <div key={label}><small>{label}</small><strong>{count.toLocaleString()}</strong></div>)}
       </div>}
       <div className="memoryColumns">
-        <section className="settings"><MemoryPanel /></section>
+        <section className="settings"><MemoryPanel onViewBlock={onViewBlock} /></section>
         <section>
           <h2>Context</h2>
           {failed && <p role="alert">Could not load context stats.</p>}
@@ -74,7 +74,9 @@ export function MemoryPage({
   </dialog>
 }
 
-function MemoryPanel() {
+function MemoryPanel({onViewBlock}:{onViewBlock?:(id:string)=>void}) {
+  const [expiry,setExpiry] = useState('')
+  const [restoreDates,setRestoreDates] = useState<Record<number,string>>({})
   const [state, setState] = useState<StudyMemory>()
   const [editing, setEditing] = useState<number>()
   const [draft, setDraft] = useState('')
@@ -89,6 +91,8 @@ function MemoryPanel() {
   function cancel() {
     setEditing(undefined)
     setDraft('')
+    setExpiry('')
+    setRestoreDates({})
     setError('')
   }
   async function update(change: object) {
@@ -121,11 +125,12 @@ function MemoryPanel() {
       <div className="memoryItem" key={index}>
         <textarea autoFocus aria-label="Study note" placeholder="Algebra exam on May 20 covers ideals and modules."
           maxLength={maxNoteLength} value={draft} onChange={e => setDraft(e.target.value)} />
+        <label>Inactive from (optional) <input type="date" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>
         <div className="row between">
           <small>{draft.length} / {maxNoteLength} · Your edits are protected</small>
           <div className="row">
             <button disabled={busy} onClick={cancel}>Cancel</button>
-            <button className="primary" disabled={busy || !draft.trim()} onClick={() => void update({ index, text: draft })}>Save note</button>
+            <button className="primary" disabled={busy || !draft.trim()} onClick={() => void update({ index, text: draft, expected:note?.text,expiresOn:expiry||undefined })}>Save note</button>
           </div>
         </div>
       </div>
@@ -133,14 +138,25 @@ function MemoryPanel() {
       <div className="memoryItem" key={index}>
         <div>{note.text}</div>
         <div className="row between">
-          <small>{note.manual ? 'You' : 'Summary from chat'} · Saved {note.day}</small>
+          <small>{note.manual ? 'You' : 'Summary from chat'} · Saved {note.day}{note.expiresOn && ` · Inactive from ${note.expiresOn}`}
+            {note.source && onViewBlock && <button onClick={()=>onViewBlock(note.source!.blockId)}>Source · #{note.source.ordinal}</button>}
+          </small>
           <div className="row">
-            <button disabled={busy || editing !== undefined} onClick={() => { setDraft(note.text); setEditing(index) }}>Edit</button>
-            <button disabled={busy || editing !== undefined} onClick={() => void update({ index, text: null })}>Remove</button>
+            <button disabled={busy || editing !== undefined} onClick={() => { setDraft(note.text); setExpiry(note.expiresOn??''); setEditing(index) }}>Edit</button>
+            <button disabled={busy || editing !== undefined} onClick={() => void update({ index, expected:note.text,action:'archive' })}>Archive</button>
+            <button disabled={busy || editing !== undefined} onClick={() => void update({ index, expected:note.text,text: null })}>Remove</button>
           </div>
         </div>
       </div>
     ) : null)}
+    <details><summary>Archived & expired · {state.archive?.length ?? 0} / {archiveLimit}</summary>
+      {state.archive?.map((entry,index)=><div className="memoryItem" key={index}>
+        <p>{entry.text}</p>
+        {entry.expiresOn && <label>Inactive from {entry.expiresOn} · New expiry <input type="date" value={restoreDates[index]??''} onChange={e=>setRestoreDates({...restoreDates,[index]:e.target.value})}/></label>}
+        <button disabled={busy || editing!==undefined} onClick={()=>void update({index,expected:entry.text,action:'restore',expiresOn:restoreDates[index]||undefined})}>Restore</button>
+        <button disabled={busy || editing!==undefined} onClick={()=>void update({index,expected:entry.text,action:'forget'})}>Delete permanently</button>
+      </div>)}
+    </details>
   </>
 }
 

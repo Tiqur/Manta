@@ -15,6 +15,60 @@ import {
 import { buildSemesterDossier } from '../../src/server/dossier.ts'
 import { makeHistory } from '../../src/server/history.ts'
 import { isSubmission, isToolArtifact } from '../../src/shared/chat.ts'
+import { pacing } from '../../src/shared/pacing.ts'
+import { planningMemory } from '../../src/server/memory.ts'
+
+it('expires notes and offers rollover at the local boundary without racing another tab or losing drafts',async()=>{
+  const ctx=setup(undefined,{start:new Date(2026,2,8,4,59).getTime()})
+  const {app,store}=ctx
+  const post=(path:string,payload:object)=>app.inject({method:'POST',url:`/api/${path}`,payload})
+  try {
+    addBlock(ctx,'old','Old','active')
+    addBlock(ctx,'legacy','Legacy','paused')
+    addTurn(ctx,'old','t',1,'test','ok')
+    const note=await post('study-memory',{revision:'',text:'temporary note',expiresOn:'2026-03-08'})
+    expect(note.statusCode).toBe(200)
+    expect(planningMemory(store.db,store.clock()).prompt).toContain('temporary note')
+    expect(store.workspace().staleDay).toBeUndefined()
+    ctx.advance(60000)
+    expect(store.workspace().staleDay).toBe('2026-03-07')
+    expect(planningMemory(store.db,store.clock()).prompt).not.toContain('temporary note')
+    const restore={revision:note.json().revision,index:0,action:'restore'}
+    expect((await post('study-memory',restore)).statusCode).toBe(400)
+    expect((await post('study-memory',{...restore,expiresOn:'2026-03-10'})).json().entries[0].text).toBe('temporary note')
+    store.db.exec("UPDATE blocks SET draft='unsent' WHERE id='old'")
+    const roll={rollover:'old',revision:0}
+    expect((await post('sessions/start',roll)).statusCode).toBe(409)
+    expect(store.workspace().active?.draft).toBe('unsent')
+    store.db.exec("UPDATE blocks SET draft='' WHERE id='old'")
+    const tabs=await Promise.all([post('sessions/start',roll),post('sessions/start',roll)])
+    expect(tabs.map(r=>r.statusCode).sort()).toEqual([200,409])
+    expect(store.workspace().blocks.find(b=>b.id==='legacy')?.status).toBe('paused')
+  } finally {await ctx.cleanup()}
+})
+
+it('stages three notes against one revision, rejects a fourth and preserves a concurrent edit',async()=>{
+  const ctx=setup()
+  try {
+    const {store}=ctx
+    const batch=planningMemory(store.db,store.clock(),'three separate facts')
+    for (const text of ['one','two','three','four']) await batch.tool!.execute(text,{text})
+    expect(batch.saved).toEqual(['one','two','three'])
+    expect(planningMemory(store.db,store.clock()).prompt).not.toContain('three')
+    await ctx.app.inject({method:'POST',url:'/api/study-memory',payload:{revision:'',text:'manual'}})
+    expect(batch.commit).toThrow('Study memory changed')
+    expect((await ctx.app.inject('/api/study-memory')).json().entries).toMatchObject([{text:'manual'}])
+  } finally {await ctx.cleanup()}
+})
+
+it.each([15,45,120,480,720])('allocates %i minutes including breaks and adapts after a slow phase',minutes=>{
+  const full=pacing(minutes,false)
+  expect(full.phases.reduce((n,p)=>n+p.study+p.pause,0)).toBe(minutes)
+  const later=pacing(minutes,false,65,true)
+  expect(later.next).toBeLessThanOrEqual(Math.max(0,minutes-65))
+  expect(later.steps).toBeLessThan(full.steps)
+  if (minutes>60) expect(full.phases[0].pause).toBeGreaterThan(0)
+})
 
 function setup(
   compileNarrative?: NonNullable<Parameters<typeof registerSessions>[5]>['compileNarrative'],
