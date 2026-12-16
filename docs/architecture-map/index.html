@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Manta — System Architecture &amp; Runtime Map</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-row">
+          <div class="brand">
+            <div class="brand-mark">M</div>
+            <div>
+              <h1>Manta Architecture Map</h1>
+              <p>Interactive system diagram: runtime, SQLite ledger, context builder, memory &amp; user flows</p>
+            </div>
+          </div>
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="Filter files, tables, tools, routes…"
+              aria-label="Filter architecture components"
+            />
+          </div>
+        </div>
+
+        <div id="stats-bar" class="stats-bar"></div>
+
+        <nav id="tabs" class="tabs" aria-label="Architecture views">
+          <button type="button" class="tab-btn active" data-tab="architecture">System Architecture</button>
+          <button type="button" class="tab-btn" data-tab="flows">Runtime &amp; Request Flows</button>
+          <button type="button" class="tab-btn" data-tab="database">Database &amp; Storage (v21)</button>
+          <button type="button" class="tab-btn" data-tab="context">Context &amp; Memory</button>
+          <button type="button" class="tab-btn" data-tab="userflow">User &amp; UI Flows</button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="workspace" class="workspace">
+      <div id="main-view"></div>
+      <aside id="inspector" class="inspector" aria-label="Component details"></aside>
+    </main>
+
+    <footer class="footer-note">
+      <span id="footer-meta"></span>
+      <span>Data source: <code>docs/architecture-map/architecture-data.js</code></span>
+    </footer>
+
+    <script src="./architecture-data.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

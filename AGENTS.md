@@ -23,3 +23,21 @@ Personal app for one applied math student. Success = solving new problems indepe
 - Finish saves; it never grants mastery. Help matters at the step it supplied. Missing work is unknown. A graph edge alone grants no credit. Only one review algorithm.
 - No scratch transcript in durable history unless explicitly saved. A strict exam has no tutoring escape through another surface. Don't send notebook images from a preview action.
 - Keep originals and revisions. Save work before model processing; retries must not multiply credit or cost. No background agent for a problem plain code can solve.
+## Keeping the Architecture Map current
+
+`docs/architecture-map/` holds the interactive visual map of Manta's runtime, SQLite schema, context builder, memory lifecycle, Pi tools, and user flows. All diagram content lives in one structured file: `docs/architecture-map/architecture-data.js`.
+
+Update `docs/architecture-map/architecture-data.js` in the same task (before committing) whenever a feature changes any of the following:
+
+- **SQLite schema or storage**: new/altered tables, columns, FTS indexes, migrations (`PRAGMA user_version`), or blob/auth storage rules → update `schemaGroups` and `meta.schemaVersion`.
+- **Server routes or SSE events**: new Fastify endpoints, headers, or SSE frame types → update the owning node's `routes` / `summary` in `layers` and any affected trace in `flows`.
+- **Pi Agent tools or roles**: new/removed/renamed tools in `runtime.ts` or role-gating changes in `access.ts` / `chat.ts` → update `contextRoles`, `layers` (`ctx-tools`, `tool-runtime`), and `meta.stats`.
+- **Context, dossier, memory, or review budgets**: token limits, memory caps/expiry rules, pacing logic, or `reviews.ts` scheduling rules → update `layers` (`layer-context`, `evidence-engine`), `contextRoles`, and `memoryMechanics`.
+- **Major runtime or UI flows**: new learner surfaces, session compilation changes, or relay behavior → update `layers` (`layer-ui`), `flows`, or `userFlows`.
+
+Skip updating the map for purely cosmetic styling tweaks, copy edits, or internal refactors that do not change architecture boundaries, routes, schemas, tools, or flows.
+
+After editing `architecture-data.js`:
+1. Bump `meta.lastUpdated` (and `meta.schemaVersion` / `meta.stats` if counts changed).
+2. Keep every file path, route, table name, and invariant grounded in the actual code under `src/` — no speculative or unimplemented features.
+3. Verify syntax cleanly with `node --check docs/architecture-map/architecture-data.js` (and ensure `docs/architecture-map/index.html` loads without console errors if you touched layout or `app.js`).
