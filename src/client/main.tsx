@@ -944,6 +944,15 @@ function format(s: number) {
 function formatCost(usd: number) {
   return usd > 0 && usd < 0.000001 ? '<$0.000001' : `$${usd.toFixed(6)}`
 }
+function ContextReportView({report, title}: {report: import('../shared/chat.ts').ContextReport; title:string}) {
+  return <details className="contextSection" open><summary>{title} · {report.role}</summary>
+    <p>{report.model} · {report.window.toLocaleString()} tokens</p>
+    <p>Estimates: dossier {report.dossier} · messages {report.messages} (problem {report.problem}) · images {report.images*1000} · instructions & tools allowance {report.overhead} · reply reserve {report.reserve}</p>
+    <p>{report.omitted} recent exchanges omitted · {report.reason}</p>
+    {report.tools && <details><summary>Expected tools ({report.tools.length})</summary><p>{report.tools.join(', ')}</p></details>}
+  </details>
+}
+
 function App() {
   const [status, setStatus] = useState<Status>()
   const [choice, choose] = useState<Choice>(
@@ -1365,6 +1374,18 @@ function App() {
       return 'practice'
     return 'orchestrator'
   }
+  const [preview,setPreview] = useState<import('../shared/chat.ts').ContextReport | null>()
+  const previewChoice = resolvedChoice(activeRole())
+  const previewId = !demo && panel === 'Context window' ? personal.active?.id : undefined
+  useEffect(()=>{
+    setPreview(undefined)
+    if (!previewId) return
+    let disposed=false
+    const params = new URLSearchParams({model:previewChoice.model, provider:previewChoice.provider,role:activeRole()})
+    void api(`blocks/${encodeURIComponent(previewId)}/context-preview?${params}`)
+      .then(value=>{if (!disposed) setPreview(value)}).catch(()=>{if (!disposed) setPreview(null)})
+    return ()=>{disposed=true}
+  },[previewId,previewChoice.model,previewChoice.provider,personal.active?.revision])
   async function refresh() {
     try {
       const data: Status = await api('providers')
@@ -3339,6 +3360,12 @@ function App() {
                   <X />
                 </button>
               </div>
+              {previewId && <div className="contextSnapshot">
+                <p>Next ordinary message · assumes empty input, no draft or attachments.</p>
+                {preview ? <ContextReportView report={preview} title="Preview"/> : preview === null ? 'Preview unavailable' : 'Estimating…'}
+                {personal.context?.report && <ContextReportView report={personal.context.report} title="Last request"/>}
+                <p>Local dossier prefix: {preview?.prefix && personal.context?.report?.prefix ? preview.prefix === personal.context.report.prefix ? 'unchanged' : 'changed' : 'unknown'} · Provider cached / uncached: {latestUsage?.cached ? `${latestUsage.cached} / ${latestUsage.uncached}` : 'unknown'}</p>
+              </div>}
               {panel === 'Context window' && (personal.context ? (
                 <div className="contextSnapshot">
                   <div className="contextOverview">

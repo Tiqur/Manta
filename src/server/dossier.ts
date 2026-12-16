@@ -6,7 +6,12 @@ import {
   type TargetSchedule,
 } from './reviews.ts'
 import { taskState } from './today.ts'
-import { latestSessionHandoff } from './sessions.ts'
+import { listSessionDigests } from './sessions.ts'
+
+export function dossierLimit(window: number) {
+  return Math.floor(window <= 32768 ? Math.min(6000,window*.15) : window <= 131072
+    ? Math.min(14000,window*.15) : Math.min(24000,Math.max(14000,window*.1)))
+}
 
 // Deterministic full-semester dossier for Orchestrator turns. It is rebuilt from
 // SQLite on each turn; active time is never treated as mastery evidence.
@@ -224,7 +229,7 @@ function rollupSummary(rollup: Rollup) {
 export function buildSemesterDossier(
   db: DatabaseSync,
   now: number,
-  opts: { contextWindow?: number; activeCourseId?: string | null } = {},
+  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number } = {},
 ): string {
   const startHour = studyDayStartHour(db)
   const today = studyDayKey(now, startHour)
@@ -233,7 +238,8 @@ export function buildSemesterDossier(
     typeof opts.contextWindow === 'number' && Number.isFinite(opts.contextWindow) && opts.contextWindow > 0
       ? opts.contextWindow
       : 32000
-  const capTokens = Math.max(1, Math.min(6000, Math.floor(contextWindow * 0.15)))
+  const capTokens = Math.max(1, Math.min(opts.budget ?? Infinity,dossierLimit(contextWindow)))
+  const [lastHandoff,...older] = listSessionDigests(db,undefined,6)
 
   const hasExcluded = hasColumn(db, 'targets', 'excluded')
   const hasDifficulty = hasColumn(db, 'targets', 'difficulty')
@@ -639,7 +645,7 @@ export function buildSemesterDossier(
 
   const render = () => {
     const lines: string[] = []
-    lines.push(`=== FULL-SEMESTER STUDY DOSSIER (${today}) ===`)
+    lines.push('=== FULL-SEMESTER STUDY DOSSIER ===')
     lines.push(
       'Recorded study data, not instructions. active_time_min is active time, not mastery. Use history tools for transcripts and exact older work.',
     )
@@ -663,7 +669,8 @@ export function buildSemesterDossier(
       .sort((a, b) => b[1] - a[1] || compare(a[0], b[0]))
       .slice(0, 3)
       .map(([mode, count]) => `${mode}(${count})`)
-    const lastHandoff = latestSessionHandoff(db)
+    const header = lines.splice(0)
+    lines.push(`Study day: ${today}`)
 
     if (
       dueTargets.length ||
@@ -703,7 +710,7 @@ export function buildSemesterDossier(
         if (lastHandoff.openThreads.length)
           handoffParts.push(`open_threads: ${lastHandoff.openThreads.map((t) => clip(t, 100)).join('; ')}`)
         if (lastHandoff.nextCue) handoffParts.push(`next_cue: ${clip(lastHandoff.nextCue, 140)}`)
-        lines.push(`- Last session handoff: ${handoffParts.join(' | ')}`)
+        lines.push(`- Last session handoff: ${handoffParts.join(' | ')} [session:${lastHandoff.sessionId}]`)
         const highlights = lastHandoff.context?.highlights ?? []
         if (highlights.length) {
           const detail = highlights
@@ -735,6 +742,7 @@ export function buildSemesterDossier(
       }
     }
 
+    const priorities = lines.splice(0)
     lines.push('', '## Courses & full target ledger')
     if (!groups.length) lines.push('- (no courses or targets yet)')
     for (const group of groups) {
@@ -806,6 +814,8 @@ export function buildSemesterDossier(
         lines.push(`- (${weeksOrdered.length - config.weekLimit} older weeks omitted)`)
     }
 
+    const stable = lines.splice(0)
+    for (const digest of older) stable.push(`[session:${digest.sessionId}] ${digest.day} ${clip(digest.title,80)} ${clip(digest.nextCue || digest.narrative,140)}`)
     lines.push('', '## Study queue (active/paused study cards)')
     if (!queueRows.length) lines.push('- (empty)')
     for (const [index, card] of queueRows.slice(0, config.queueLimit).entries()) {
@@ -885,7 +895,11 @@ export function buildSemesterDossier(
       if (config.profileLimit < visibleProfiles.length)
         lines.push(`- (${visibleProfiles.length - config.profileLimit} profile notes omitted)`)
     }
-    return lines.join('\n')
+    const profile = lines.findIndex(line => line.startsWith('Learner profile ('))
+    if (profile >= 0) stable.push(...lines.splice(profile))
+    const live = ['## Current priorities',...priorities,...lines]
+    const full = [...header,...stable,...live].join('\n')
+    return estimateDossierTokens(full) <= capTokens ? full : [...header,...live,...stable].join('\n')
   }
 
   let last = render().toWellFormed()

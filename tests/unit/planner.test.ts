@@ -272,7 +272,7 @@ describe('agentic session planner', () => {
         )
         const query = 'Diagonalizability'
         await callTool('search_files', { query }, async () => {
-          const res = kit!.searchFiles({ courseId: 'la', query })
+          const res = kit!.searchFiles!({ courseId: 'la', query })
           kit!.onArtifact?.({
             type: 'search',
             query,
@@ -283,7 +283,7 @@ describe('agentic session planner', () => {
           return { content: [{ type: 'text', text: JSON.stringify(res) }], details: {} }
         })
         await callTool('read_pages', { fileId: file.id, from: 1, to: 1 }, async () => {
-          const res = kit!.readPages({ fileId: file.id, from: 1, to: 1 })
+          const res = kit!.readPages!({ fileId: file.id, from: 1, to: 1 })
           kit!.onArtifact?.({
             type: 'read',
             fileId: file.id,
@@ -310,7 +310,7 @@ describe('agentic session planner', () => {
           historyTool('search_history').execute('c11', { query: 'converse case' }),
         )
         await callTool('search_files', { query: 'eigenvector' }, async () => {
-          const res = kit!.searchFiles({ query: 'eigenvector' })
+          const res = kit!.searchFiles!({ query: 'eigenvector' })
           kit!.onArtifact?.({
             type: 'search',
             query: 'eigenvector',
@@ -657,7 +657,8 @@ describe('agentic session planner', () => {
         intent: 'message',
       })
       expect(normal.statusCode, normal.body).toBe(200)
-      check('regular message')
+      expect(seen[0].toolKit?.planningTools?.map(t => t.name).sort()).toEqual(['get_recent_sessions','list_course_coverage'])
+      expect(seen[0].toolKit?.planSession).toBeUndefined()
 
       const workspaceAfterNormal = await ctx.api('workspace')
       const active = workspaceAfterNormal.active as { id: string; revision: number }
@@ -702,6 +703,8 @@ describe('agentic session planner', () => {
       expect(practice.statusCode, practice.body).toBe(200)
       const coldBody = await ctx.request('POST', 'chat', planSubmission('cold-practice', 'cold-plan', 0))
       expect(coldBody.statusCode, coldBody.body).toBe(200)
+      expect(seen.at(-1)!.toolKit?.searchFiles).toBeUndefined()
+      expect(seen.at(-1)!.toolKit?.readPages).toBeUndefined()
       check('Plan my session (45m, fresh)')
       expect(seen.at(-1)!.toolKit?.planningTools).toBeUndefined()
 

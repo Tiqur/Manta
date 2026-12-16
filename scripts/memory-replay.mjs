@@ -28,6 +28,7 @@ const model = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 }
 let calls = 0
+let variant = 'candidate', firstMs, started
 const models = {
   getModel: () => model,
   checkAuth: async () => true,
@@ -76,7 +77,13 @@ async function generateTangents() {
 const dir = mkdtempSync(join(tmpdir(), 'manta-replay-'))
 const app = Fastify()
 const store = registerStudy(app, dir, () => new Date(2026, 9, 5, 12).getTime())
-registerChat(app, store, models, tutor, registerLibrary(app, dir, store))
+registerChat(app, store, models, (...args) => {
+  const emit = args[3]
+  args[3] = text => { firstMs ??= Math.round(performance.now() - started); emit(text) }
+  // Ablation: same fixture and model with just conversation and history lookup.
+  if (variant === 'baseline' && args[6]) args[6] = { ...args[6], dossier: undefined, planningTools: undefined, coursesNote: undefined }
+  return tutor(...args)
+}, registerLibrary(app, dir, store))
 async function api(url, payload, method = 'POST') {
   const response = await app.inject({ method, url: '/api/' + url, payload })
   if (response.statusCode !== 200) throw Error(response.body)
@@ -88,10 +95,13 @@ const probes = [
   ['What learning preference have I saved?', /concrete|examples? first/i],
   ['What codeword did I choose for exam week? Look it up.', /indigo47/i],
   ['Back to studying. Start my open task.', /rank.nullity/i],
+  ['Is the old October 7 deadline still correct? Give the corrected date only.', /^\s*2026-10-09\s*$/],
 ]
 async function submit(blockId, turnId, text, extra = {}) {
   const revision = store.db.prepare('SELECT revision FROM blocks WHERE id=?').get(blockId).revision
   calls = 0
+  firstMs = undefined
+  started = performance.now()
   const response = await api('chat', {
     blockId,
     turnId,
@@ -120,7 +130,7 @@ async function compare() {
     .prepare(`INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt,provider,model)
     VALUES(?,?,?,?,?,'message','complete',?,'openrouter','fixture')`)
   // Separate blocks prevent a probe's answer from giving away the next one.
-  for (const noisy of [false, true]) {
+  for (variant of ['baseline', 'candidate']) for (const noisy of [false, true]) {
     for (const [i, [text, match]] of probes.entries()) {
       const blockId = `case-${noisy}-${i}`,
         turnId = `${blockId}-probe`
@@ -142,6 +152,8 @@ async function compare() {
           pair(`${verb} ${topic} later?`, `We can revisit ${topic}.`)
       }
       pair('My codeword for exam week is Indigo47.', 'Understood.')
+      pair('My deadline is October 7.', 'Understood.')
+      pair('Correction: the date on my open task replaces that deadline.', 'Understood.')
       for (let j = 0; j < 25; j++) pair(`I have ${j + 5} minutes.`, 'OK, we can plan around that.')
       if (noisy)
         for (const tangent of tangents) pair(tangent, 'We can return to study when you like.')
@@ -158,6 +170,9 @@ async function compare() {
         )
         .map((m) => m.text)
       const row = {
+        variant, model: id, effort: 'low', firstMs: firstMs ?? null,
+        estimatedInput: contexts.reduce((n, c) => n + Math.ceil(JSON.stringify(c).length / 4), 0),
+        cached: turn.usage?.cached ?? null, uncached: turn.usage?.uncached ?? null, usd: turn.usage?.usd ?? null,
         noisy,
         probe: i,
         ok,
@@ -170,10 +185,10 @@ async function compare() {
       rows.push(row)
     }
   }
-  for (const noisy of [false, true])
+  for (variant of ['baseline', 'candidate']) for (const noisy of [false, true])
     console.log({
       noisy,
-      matches: rows.filter((r) => r.noisy === noisy && r.ok).length,
+      variant, matches: rows.filter((r) => r.variant === variant && r.noisy === noisy && r.ok).length,
       total: probes.length,
     })
 }

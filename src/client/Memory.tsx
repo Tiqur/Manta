@@ -55,7 +55,7 @@ export function MemoryPage({
               <small>{last.model} · {new Date(last.at).toLocaleString()}</small>
             </> : <p>No token usage recorded yet.</p>}
             <h3>Planning context</h3>
-            <p>The Orchestrator receives your notes, a study summary and up to 6 recent exchanges. Block tutors get up to 24 exchanges from their own block.</p>
+            <p>The Orchestrator receives active notes, a study summary and up to {overview.contextWindow <= 32768 ? 6 : 14} recent exchanges. Guided tutors get up to 24 exchanges from their own block. Cold assessments omit previous exchanges.</p>
             <p>Older conversations stay searchable. The Context button shows the actual request for this tab.</p>
             <details>
               <summary>Study summary · ~{overview.estimate.toLocaleString()} tokens</summary>

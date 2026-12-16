@@ -792,6 +792,58 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       fail(409, 'Different submission')
     return turnOut(existing as never)
   }
+  function contextRows(blockId: string, recent: boolean, now: number) {
+      const history = db
+        .prepare(
+          "SELECT ordinal,userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
+        )
+        .all(blockId)
+        .reverse()
+        .map(({ ordinal, userText, tutorText, artifacts }) => {
+          const recorded = parseArtifacts(artifacts) ?? []
+          const notes: string[] = []
+          const step = recorded.find(a => a.type === 'study-step')
+          if (step && step.type === 'study-step') notes.push(`[${step.kind}] ${step.text}`)
+          const marks = recorded.filter(a => a.type === 'marks')
+          if (marks.length) {
+            const count = marks.reduce((total, a) => total + (a.type === 'marks' ? a.marks.length : 0), 0)
+            const pages = marks.map(a => a.type === 'marks' ? a.pageId : '').join(', ')
+            notes.push(`[Manta event record: the annotate tool succeeded on this turn — ${count} mark(s) placed on page(s) ${pages} and shown to the learner in the browser. These annotations did not modify the Supernote file. They are recorded history: do not deny them or say they were not recorded because a later turn has no attached page.]`)
+          }
+          for (const artifact of recorded) {
+            if (artifact.type === 'task-offer')
+              notes.push(`[Manta event record: offer_task showed a proposal card with ${artifact.tasks.length} task(s); nothing is saved unless the learner accepts.]`)
+            else if (artifact.type === 'profile-offer')
+              notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
+            else if (artifact.type === 'task-change')
+              notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
+            else if (artifact.type === 'card-archive')
+              notes.push(`[Manta event record: offer_card_archive proposed archiving queued study card "${artifact.title}" (${artifact.blockId}); nothing archived unless the learner confirms.]`)
+            else if (artifact.type === 'study-card')
+              notes.push(`[Manta event record: offer_study_card proposed a ${artifact.kind}: ${artifact.topic}.]`)
+          }
+          return { ordinal, userText, tutorText: `${tutorText ?? ''}${notes.length ? `\n${notes.join('\n')}` : ''}` }
+        })
+      const recentRows =
+        recent
+          ? (db
+              .prepare(`
+                SELECT b.id AS blockId,b.title,c.kind,b.elapsedMs,b.assistanceUsed,
+                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.intent='hint') AS hints,
+                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.status='complete') AS completed
+                FROM study_cards c JOIN blocks b ON b.id=c.blockId
+                WHERE c.parentId=? AND b.status='finished'
+                ORDER BY b.updatedAt DESC,b.id LIMIT 10
+              `)
+              .all(blockId) as Record<string, unknown>[])
+          : []
+      return { history,
+        recentStudy: recentRows.map((row) => ({
+          ...row,
+          brief: buildStudyBrief(db, String(row.blockId), now),
+        })),
+      }
+  }
   function begin(s: Submission) {
     return atomic(() => {
       const existing = replay(s)
@@ -902,53 +954,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         now,
         s.blockId,
       )
-      const history = db
-        .prepare(
-          "SELECT ordinal,userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
-        )
-        .all(s.blockId)
-        .reverse()
-        .map(({ ordinal, userText, tutorText, artifacts }) => {
-          const recorded = parseArtifacts(artifacts) ?? []
-          const notes: string[] = []
-          const step = recorded.find(a => a.type === 'study-step')
-          if (step && step.type === 'study-step') notes.push(`[${step.kind}] ${step.text}`)
-          const marks = recorded.filter(a => a.type === 'marks')
-          if (marks.length) {
-            const count = marks.reduce((total, a) => total + (a.type === 'marks' ? a.marks.length : 0), 0)
-            const pages = marks.map(a => a.type === 'marks' ? a.pageId : '').join(', ')
-            notes.push(`[Manta event record: the annotate tool succeeded on this turn — ${count} mark(s) placed on page(s) ${pages} and shown to the learner in the browser. These annotations did not modify the Supernote file. They are recorded history: do not deny them or say they were not recorded because a later turn has no attached page.]`)
-          }
-          for (const artifact of recorded) {
-            if (artifact.type === 'task-offer')
-              notes.push(`[Manta event record: offer_task showed a proposal card with ${artifact.tasks.length} task(s); nothing is saved unless the learner accepts.]`)
-            else if (artifact.type === 'profile-offer')
-              notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
-            else if (artifact.type === 'task-change')
-              notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
-            else if (artifact.type === 'card-archive')
-              notes.push(`[Manta event record: offer_card_archive proposed archiving queued study card "${artifact.title}" (${artifact.blockId}); nothing archived unless the learner confirms.]`)
-            else if (artifact.type === 'study-card')
-              notes.push(`[Manta event record: offer_study_card proposed a ${artifact.kind}: ${artifact.topic}.]`)
-          }
-          return { ordinal, userText, tutorText: `${tutorText ?? ''}${notes.length ? `\n${notes.join('\n')}` : ''}` }
-        })
       const finishedBrief = s.followupCard ? buildStudyBrief(db, s.followupCard, now) : undefined
-      const recentRows =
-        s.intent === 'message' && !task && !automatic && s.evidence === undefined
-          ? (db
-              .prepare(`
-                SELECT b.id AS blockId,b.title,c.kind,b.elapsedMs,b.assistanceUsed,
-                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.intent='hint') AS hints,
-                  (SELECT count(*) FROM turns t WHERE t.blockId=b.id AND t.status='complete') AS completed
-                FROM study_cards c JOIN blocks b ON b.id=c.blockId
-                WHERE c.parentId=? AND b.status='finished'
-                ORDER BY b.updatedAt DESC LIMIT 3
-              `)
-              .all(s.blockId) as Record<string, unknown>[])
-          : []
       return {
-        history,
+        ...contextRows(s.blockId, s.intent === 'message' && !task && !automatic && s.evidence === undefined, now),
         topic: String(b.title),
         problem:
           typeof b.cardBrief === 'string' && b.cardBrief.trim()
@@ -978,10 +986,6 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             FROM turns WHERE blockId=? ORDER BY ordinal DESC LIMIT 4
           `).all(lessonOpening, legacyOpening, lessonOpening, legacyOpening, s.followupCard).reverse(),
         } : undefined,
-        recentStudy: recentRows.map((row) => ({
-          ...row,
-          brief: buildStudyBrief(db, String(row.blockId), now),
-        })),
         revision: s.revision + 1,
       }
     })
@@ -1158,7 +1162,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   return {
     get,
     replay,
-    begin,
+    begin, contextRows,
     beginRelay,
     armedImages,
     uploadedImages,

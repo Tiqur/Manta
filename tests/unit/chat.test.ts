@@ -590,7 +590,7 @@ test.each(['stopped', 'interrupted'])('real HTTP stream: %s after delta', async 
 
 test('tool artifacts persist with the completed turn', async () => {
   const run: typeof tutor = async (_m, chat, _signal, emit, _s, _onVisual, toolKit) => {
-    const found = toolKit!.searchFiles({ query: 'diagonalization' })
+    const found = toolKit!.searchFiles!({ query: 'diagonalization' })
     toolKit!.onArtifact?.({ type: 'search', query: 'diagonalization', hits: found.hits })
     emit('found it')
   }
@@ -623,7 +623,7 @@ test('context budget keeps the problem and newest pairs for a small model', asyn
     emit('ok')
   }
   const { app, post, store, workspace } = setup(run, undefined, {
-    contextWindow: 2000,
+    contextWindow: 8000,
     maxTokens: 500,
   })
   try {

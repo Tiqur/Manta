@@ -278,6 +278,8 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
   const run: typeof tutor = async (_m, chat, _sig, emit, _s, _v, kit, images) => {
     calls.push({ chat, images })
     if (images?.length && kit?.assessment) {
+      expect(kit.searchFiles).toBeUndefined()
+      expect(kit.readPages).toBeUndefined()
       const file = store.db.prepare('SELECT fileId FROM relay_receipts WHERE turnId IS NOT NULL').get()!
       await kit.assessment.execute('grade', { observations: [{
         targetId, sourceRef: `file:${file.fileId}`, outcome: 'correct', help: 'independent', reason: 'Correct roots',
@@ -312,6 +314,7 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
       cardKind: 'problem', parent: null, parentRevision: null, taskId: (await task()).id, format: 'written',
       mode: 'practice',
       problem: 'Find eigenvalues of A.',
+      cardBrief: 'SECRET_SOLUTION_42',
       draft: 'unsent private draft',
     },
   })
@@ -383,8 +386,8 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
   expect(nextRes.statusCode).toBe(200)
   expect(calls).toHaveLength(2)
   expect(calls[1].images).toBeUndefined()
-  expect(calls[1].chat.messages.map((m) => m.text)).toEqual([
-    'Find eigenvalues of A.',
+  expect(calls[1].chat.messages[0].text).toContain('Find eigenvalues of A.')
+  expect(calls[1].chat.messages.slice(1).map((m) => m.text)).toEqual([
     'Check my handwriting on this page.',
     'Checked your step.',
     'unsent private draft',

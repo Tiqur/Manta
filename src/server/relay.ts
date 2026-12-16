@@ -3,7 +3,6 @@ import { assessmentFor } from './assessment.ts'
 import {
   buildSemesterDossier,
   estimateDossierTokens,
-  isOrchestratorBlock,
 } from './dossier.ts'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +17,7 @@ import {
   type VisualSpec,
 } from '../shared/chat.ts'
 import { buildContextChat, IMAGE_TOKEN_ESTIMATE } from './chat.ts'
+import { access, guided } from './access.ts'
 import type { registerLibrary } from './library.ts'
 import type { tutor, tutorModels } from './runtime.ts'
 import type { registerStudy } from './study-store.ts'
@@ -298,7 +298,8 @@ export function registerRelay(
       deliveryId: common.deliveryId,
     })
     if (!started) return
-    const dossier = isOrchestratorBlock(db, target.id)
+    const policy = access(db,target.id,turnId)
+    const dossier = policy.planner
       ? buildSemesterDossier(db, store.clock(), { contextWindow: chosen.modelObj.contextWindow })
       : undefined
 
@@ -310,16 +311,16 @@ export function registerRelay(
       .prepare('SELECT fileId FROM relay_receipts WHERE room=? AND deliveryId=?')
       .get(common.room, common.deliveryId) as { fileId: string | null } | undefined
     if (primary?.fileId) notebookIds.push(primary.fileId)
-    if (common.pageKey) {
+    if (common.pageKey && !policy.cold) {
       const queued = pageQueue.get(common.pageKey)
       if (queued && queued.size > 0) {
-        const estimate = (t: string) => Math.ceil(t.length / 4)
+        const estimate = estimateDossierTokens
         const contextWindow = chosen.modelObj.contextWindow ?? 32000
         const reserve = Math.min(chosen.modelObj.maxTokens ?? 4096, 8192)
         const availableForExtras =
           contextWindow -
           reserve -
-          800 -
+          (policy.planner ? 6500 : 3500) -
           estimate(started.problem) -
           estimate(promptText) -
           estimateDossierTokens(dossier ?? '') -
@@ -346,7 +347,7 @@ export function registerRelay(
 
     const chat = buildContextChat(
       chosen.modelObj,
-      { ...started, dossier },
+      policy.cold ? {topic:started.topic,problem:policy.problem,history:[]} : { ...started, dossier },
       {
         provider: chosen.provider,
         model: chosen.model,
@@ -379,10 +380,10 @@ export function registerRelay(
           submit.lib
             ? {
                 dossier,
-                searchFiles: submit.lib.searchFiles,
+                searchFiles: policy.cold ? undefined : submit.lib.searchFiles,
                 assessment: assessment?.tool,
-                readPages: submit.lib.readPages,
-                coursesNote: submit.lib.courseNote(),
+                readPages: policy.cold ? undefined : submit.lib.readPages,
+                coursesNote: policy.cold ? undefined : submit.lib.courseNote() + (policy.planner ? '' : '\n'+guided(db,target.id)),
                 onArtifact: (artifact: ToolArtifact) => {
                   if (artifacts.length < 8) artifacts.push(artifact)
                 },

@@ -1093,7 +1093,9 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       })
       const dossier = buildSemesterDossier(ctx.store.db, ctx.store.clock())
       expect(dossier).toContain('Newer Session')
-      expect(dossier).not.toContain('Older Retry')
+      expect(dossier).toContain('Older Retry')
+      expect(dossier).toMatch(/Last session handoff: .*Newer Session/)
+      expect(dossier).not.toMatch(/Last session handoff: .*Older Retry/)
     } finally {
       await ctx.cleanup()
     }

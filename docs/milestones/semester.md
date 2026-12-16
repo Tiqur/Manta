@@ -50,6 +50,8 @@ Add coverage in `tests/unit/sessions.test.ts`, relevant archive tests and `tests
 
 ## MP2
 
+Implementation decision: derive access from persisted block and attempt state for browser, relay and preview, never from a requested role. Cold turns exclude all earlier exchanges, briefs and retrieval. Preview reports metadata only and never reads drafts. MP3 uses the existing winning-turn transaction for staged memory and offers rollover via the existing explicit session controls only.
+
 **Context isolation, tools and diagnostics** — tracks 1.2–1.4, 1.8, 5.3, 6.8. Owners: `chat.ts`, `runtime.ts`, `dossier.ts`, `study-store.ts`, `planning-tools.ts`, `relay.ts` and shared context types.
 
 1. Centralize the role/attempt policy before adding context. On ordinary personal Orchestrator turns expose read-only `get_recent_sessions` and `list_course_coverage`; reserve `planStep` and Deep Briefing for explicit planning. On guided lessons/practice only, add up to 200 tokens of linked effective failure modes and labeled course/global hypotheses. Do not include raw answer-bearing reasons or parent chat.

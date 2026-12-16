@@ -44,6 +44,8 @@ export type Message = {
   artifact?: ToolArtifact
 }
 export type TurnUsage = {
+  cached?: number
+  uncached?: number
   type: 'usage'
   input: number
   output: number
@@ -54,12 +56,14 @@ export type TurnUsage = {
   billed: boolean
 }
 export type ContextSnapshot = {
+  report?: ContextReport
   system: string
   messages: { role: 'assistant' | 'user' | 'toolResult'; text: string }[]
   tools: { name: string; description: string; parameters: unknown }[]
   images: number
   limit: number
 }
+export type ContextReport = {role:string;model:string;window:number;reserve:number;overhead:number;images:number;dossier:number;problem:number;messages:number;omitted:number;reason:string;prefix?:string;tools?:string[]}
 export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
 export type MarkKind = 'correction' | 'hint' | 'key'
 export type PageMark = {

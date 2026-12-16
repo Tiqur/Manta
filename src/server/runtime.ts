@@ -30,11 +30,11 @@ import {
 
 export type TutorToolKit = {
   assessment?: AgentTool
-  searchFiles: (args: { courseId?: string; query: string }) => {
+  searchFiles?: (args: { courseId?: string; query: string }) => {
     hits: SearchHit[]
     error?: string
   }
-  readPages: (args: { fileId: string; from: number; to: number }) => {
+  readPages?: (args: { fileId: string; from: number; to: number }) => {
     name?: string
     from?: number
     to?: number
@@ -175,6 +175,7 @@ export async function tutor(
   let reasoningSource: 'summary' | 'thinking' | undefined
   const started = performance.now()
   let input = 0, output = 0, context = 0, usd = 0, calls = 0, priced = true, billed = true
+  let cached = 0
   let stepSet = false
   let cardOffered = false
   const availableTools = [
@@ -183,7 +184,7 @@ export async function tutor(
     ...(toolKit?.historyTools ?? []).map((tool) => tool.name),
     ...(toolKit?.offerStudyCard ? ['offer_study_card'] : []),
     ...(toolKit?.offerTask ? ['offer_task'] : []),
-    ...(toolKit?.planSession && toolKit?.planningTools
+    ...(toolKit?.planningTools
       ? toolKit.planningTools.map((tool) => tool.name)
       : []),
     ...(toolKit?.taskChange ? [toolKit.taskChange.name] : []),
@@ -192,7 +193,7 @@ export async function tutor(
     ...(toolKit?.proposeProfileUpdate ? ['propose_profile_update'] : []),
     ...(generateUi ? ['generateSandboxedUi'] : []),
     ...(annotateEnabled ? ['annotate'] : []),
-    ...(toolKit ? ['search_files', 'read_pages'] : []),
+    ...(toolKit?.searchFiles && toolKit.readPages ? ['search_files', 'read_pages'] : []),
   ]
   const agent = new Agent({
     onProviderStreamEvent(raw) {
@@ -281,7 +282,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
         (generateUi
           ? '\nWhen an interactive visual helps or the learner asks for one, call generateSandboxedUi. Use a self-contained widget, and keep a text explanation available. Do not give away an unattempted solution.'
           : '') +
-        (toolKit
+        (toolKit?.searchFiles && toolKit.readPages
           ? `\n${toolKit.coursesNote ?? ''} Use search_files before answering questions about course material, then read_pages for the exact pages, and cite the document and page in your reply (e.g. notes.pdf p.3). Instructor solutions are never available through these tools.${toolKit.historyTools?.length ? " Use search_history, read_block and get_target_history to recall the student's past work when it would help; cite the block id you found. Past worked answers are for review, not for spoiling a fresh attempt." : ''}`
           : '') +
         (notebookImages && images?.length
@@ -469,7 +470,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
         ...(toolKit?.cardArchive ? [toolKit.cardArchive] : []),
         ...(toolKit?.assessment ? [toolKit.assessment] : []),
         ...(toolKit?.historyTools ?? []),
-        ...(toolKit?.planSession && toolKit?.planningTools ? toolKit.planningTools : []),
+        ...(toolKit?.planningTools ?? []),
         ...(toolKit?.saveMemory ? [toolKit.saveMemory] : []),
         ...(onVisual
           ? [
@@ -607,7 +608,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                 : []),
             ]
           : []),
-        ...(toolKit
+        ...(toolKit?.searchFiles && toolKit.readPages
           ? [
               {
                 name: 'search_files',
@@ -629,7 +630,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                 execute: async (_id: string, params: unknown) => {
                   const p = params as Record<string, unknown>
                   const query = typeof p.query === 'string' ? p.query : ''
-                  const result = await toolKit.searchFiles({
+                  const result = await toolKit.searchFiles!({
                     query,
                     ...(typeof p.courseId === 'string' && p.courseId
                       ? { courseId: p.courseId }
@@ -680,7 +681,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                 execute: async (_id: string, params: unknown) => {
                   const p = params as Record<string, unknown>
                   const fileId = typeof p.fileId === 'string' ? p.fileId : ''
-                  const result = await toolKit.readPages({
+                  const result = await toolKit.readPages!({
                     fileId,
                     from: Number(p.from) || 1,
                     to: Number(p.to) || 1,
@@ -799,6 +800,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
     if (event.type === 'message_end' && event.message.role === 'assistant') {
       const u = event.message.usage
       context = u.input + u.cacheRead + u.cacheWrite
+      cached += u.cacheRead
       input += context
       output += u.output
       usd += u.cost.total
@@ -825,7 +827,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
     const last = agent.state.messages.at(-1)
     if (agent.state.errorMessage || last?.role !== 'assistant' || last.stopReason !== 'stop')
       throw Error('Incomplete response')
-    if (calls) diagnostics?.usage({ type: 'usage', input, output, context, limit: model.contextWindow, seconds: (performance.now() - started) / 1000, usd: priced ? usd : null, billed })
+    if (calls) diagnostics?.usage({ type: 'usage', input, output, context, ...(cached > 0 ? {cached, uncached:input-cached} : {}), limit: model.contextWindow, seconds: (performance.now() - started) / 1000, usd: priced ? usd : null, billed })
   } finally {
     signal.removeEventListener('abort', abort)
   }

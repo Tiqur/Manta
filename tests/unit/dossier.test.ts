@@ -183,8 +183,8 @@ test('a year of tangents ages out of planning; the study record and a deep exact
     const dossier = a.kits.at(-1)!.dossier!
     const tangents = messages.filter(m => m.text.startsWith('Tangent ')).length
     console.log({ count, tangents, dossierEstimate: estimateDossierTokens(dossier) })
-    expect(tangents).toBe(6)
-    expect(messages.some(m => m.text.includes(`"ordinal":${count - 6}`))).toBe(true)
+    expect(tangents).toBe(count === 10000 ? 6 : 14)
+    expect(messages.some(m => m.text.includes(`"ordinal":${count - tangents}`))).toBe(true)
     expect(dossier).toContain(`[${target.id}] proof Rank nullity | independent`)
     expect(dossier).toContain('DUE')
     expect(dossier).not.toContain('Tangent')
@@ -265,6 +265,20 @@ test('planning under a large target ledger retains open tasks and the learner pr
     expect(dossier).toContain('Concrete examples first')
     if (n === 500) expect(dossier).toContain('targets omitted')
   }
+  for (const [contextWindow,cap] of [[32000,4800],[128000,14000],[200000,20000],[1000000,24000]]) {
+    const text = buildSemesterDossier(db,a.getNow(),{contextWindow})
+    expect(estimateDossierTokens(text)).toBeLessThanOrEqual(cap)
+    expect(text).toContain('Finish proofs')
+    expect(text).toContain('Concrete examples first')
+  }
+  await a.api('blocks',{id:'preview',mode:'learn',title:'Study session',problem:'',draft:'private unsent'})
+  const inspect = async () => (await a.app.inject('/api/blocks/preview/context-preview?provider=openrouter&model=test&role=orchestrator')).json()
+  const before = await inspect()
+  expect(before.prefix).toBeTruthy()
+  expect(JSON.stringify(before)).not.toContain('private unsent')
+  expect(await inspect()).toEqual(before)
+  await a.api('today',{action:'profile',scope:'*',note:'A different learning preference'})
+  expect((await inspect()).prefix).not.toBe(before.prefix)
 })
 
 test('cross-day dossier includes completed blocks, time/accuracy rollups, due targets, carryover, open loops and profile', async () => {
@@ -395,7 +409,7 @@ test('cross-day dossier includes completed blocks, time/accuracy rollups, due ta
   await a.api('today', { action: 'add', title: 'Plan the week' })
   const dossier = buildSemesterDossier(a.store.db, day2, { contextWindow: 32000 })
 
-  expect(dossier).toContain('FULL-SEMESTER STUDY DOSSIER (2026-12-02)')
+  expect(dossier).toContain('Study day: 2026-12-02')
   expect(dossier).toContain('active_time_min')
   expect(dossier).toContain('not mastery')
   // Day-1 blocks and verdicts survive the 5 AM study-day rollover.
@@ -604,7 +618,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(a.kits.at(-1)!.offerStudyCard).toBeUndefined()
   expect(a.kits.at(-1)!.offerTask).toBeUndefined()
   expect(a.kits.at(-1)!.proposeProfileUpdate).toBeUndefined()
-  expect(a.kits.at(-1)!.coursesNote).not.toContain('Profiles stay on the Orchestrator.')
+  expect(a.kits.at(-1)!.coursesNote).toContain('hypothesis *')
 
   await a.patch('blocks/lesson', {
     revision: (await a.api('blocks/lesson')).revision,
@@ -709,7 +723,7 @@ test('mixed-script token budget and safe truncation stay bounded and well-formed
   const tiny = buildSemesterDossier(a.store.db, now, { contextWindow: 500 })
   expect(estimateDossierTokens(tiny)).toBeLessThanOrEqual(Math.floor(500 * 0.15))
   expect(tiny.isWellFormed()).toBe(true)
-  expect(full === tiny || full.startsWith(tiny + '\n')).toBe(true)
+  expect(tiny.split('\n').every(line => full.split('\n').includes(line))).toBe(true)
 })
 
 test('course and section rollups reconcile for multi-section targets and mixed blocks', async () => {
@@ -848,6 +862,10 @@ test('graded main-chat turn withholds dossier and offers; a later ordinary turn 
     problem: '',
     draft: 'graded work',
   })
+  a.store.db.prepare("UPDATE blocks SET cardBrief='SECRET_SOLUTION_42' WHERE id='main'").run()
+  const preview = await a.app.inject('/api/blocks/main/context-preview?provider=openrouter&model=test&role=assessment')
+  expect(preview.json().tools).toEqual(['record_observations'])
+  expect(preview.body).not.toContain('SECRET_SOLUTION_42')
   const chat = (payload: object) =>
     a.app.inject({
       method: 'POST',
@@ -870,12 +888,15 @@ test('graded main-chat turn withholds dossier and offers; a later ordinary turn 
     })).statusCode,
   ).toBe(200)
   const graded = a.kits.at(-1)!
+  expect(JSON.stringify(a.chats.at(-1))).not.toContain('SECRET_SOLUTION_42')
   expect(graded.dossier).toBeUndefined()
   expect(graded.offerStudyCard).toBeUndefined()
   expect(graded.offerTask).toBeUndefined()
   expect(graded.proposeProfileUpdate).toBeUndefined()
   expect(graded.historyTools).toBeUndefined()
-  expect(graded.coursesNote).not.toContain('Keep profile on ordinary turns.')
+  expect(graded.coursesNote).toBeUndefined()
+  expect(graded.searchFiles).toBeUndefined()
+  expect(graded.readPages).toBeUndefined()
 
   await a.patch('blocks/main', { revision: 1, action: 'edit', draft: 'next planning turn' })
   expect(

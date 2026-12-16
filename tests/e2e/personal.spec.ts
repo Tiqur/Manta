@@ -378,7 +378,7 @@ async function setup(holdVisual?: Promise<void>, options: {
         return
       }
       if (last.includes('search my notes')) {
-        const found = toolKit!.searchFiles({ query: 'diagonalization' })
+        const found = toolKit!.searchFiles!({ query: 'diagonalization' })
         toolKit!.onArtifact?.({ type: 'search', query: 'diagonalization', hits: found.hits })
         emit('I found it in your notes.')
         return
@@ -764,6 +764,8 @@ test('response diagnostics, context, edit and retry', async ({ page }) => {
     await expect(page.getByLabel('Current chat usage')).toContainText('Block total ≈$0.002000')
     await expect(page.getByLabel('Current chat usage')).toContainText('Context 300 / 32,000')
     await page.getByRole('button', { name: 'Context window' }).click()
+    await expect(page.getByText('Preview · orchestrator')).toBeVisible()
+    await expect(page.getByText('Last request · orchestrator')).toBeVisible()
     await page.getByText('System instructions', { exact: true }).click()
     await expect(page.getByText('Fixture instructions')).toBeVisible()
     await page.getByRole('button', { name: 'Close', exact: true }).click()
