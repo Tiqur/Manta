@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest'
+import {retentionSlot} from '../../src/server/retention.ts'
 import { exerciseKey } from '../../src/server/difficulty.ts'
 import { coverage } from '../../src/server/readiness.ts'
 import {
@@ -76,6 +77,9 @@ test('exam readiness requires distinct due work, resets and recovers independent
     expect(view([one, { ...two, ...patch }])?.band).toBe('once')
   expect(view([one, two])?.band).toBe('delayed')
   const ids = [{ id: 't1' }, { id: 'other' }]
+  const easy=project([one,two,task(6,'practice exercise','foundational')],6)
+  expect(easy.get('t1')?.due).toBe(false)
+  expect(coverage(ids,easy)).toMatchObject({ready:0,overdue:1})
   expect(coverage(ids, project([one, two], 5))).toMatchObject({
     ready: 1,
     total: 2,
@@ -262,4 +266,16 @@ test('equal timestamps fold in stable attempt order', () => {
   const forward = foldSchedules([a, b], day).get('t1')!
   const reverse = foldSchedules([b, a], day).get('t1')!
   expect(forward).toEqual(reverse)
+})
+test('review budget follows the study day across sessions',()=>{
+ const list=[ev({taskKey:'A'})],targets=[{id:'t1'}]
+ const slot=(minutes:number)=>{
+   const {schedules,evidence}=retentionEvidence(list,at(2026,1,6))
+   schedules.get('t1')!.retainedDays=evidence.get('t1')?.delayed?.elapsedDays
+   return retentionSlot(targets,schedules,new Set(),'2026-01-06',5,minutes)
+ }
+ expect(slot(30)).toContain('5 min')
+ expect(slot(2)).toContain('no eligible')
+ list.push(ev({taskKey:'B',submittedAt:at(2026,1,6)}))
+ expect(slot(60)).toContain('already covered')
 })

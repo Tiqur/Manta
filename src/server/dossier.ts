@@ -7,6 +7,7 @@ import {
 } from './reviews.ts'
 import { taskState } from './today.ts'
 import { agenda } from './agenda.ts'
+import {retentionSlot} from './retention.ts'
 import {coverage,coverageLine} from './readiness.ts'
 import { listSessionDigests } from './sessions.ts'
 
@@ -280,7 +281,9 @@ export function buildSemesterDossier(
   }
 
   const { tasks: rawTasks, schedules } = taskState(db, now)
-  const milestones = agenda(db, now, opts.availableMinutes, schedules)
+  const nearScope=new Set<string>()
+  const milestones = agenda(db, now, opts.availableMinutes, schedules,nearScope)
+  const slot=opts.availableMinutes===undefined?'':retentionSlot(targets,schedules,nearScope,today,startHour,opts.availableMinutes)
   const tasks = rawTasks as unknown as TaskRow[]
   const taskOrder = new Map(tasks.map((t, i) => [t.id, i]))
   const dismissed = (task: TaskRow) => hasDismissed && Number(task.dismissed) === 1
@@ -674,6 +677,7 @@ export function buildSemesterDossier(
       .map(([mode, count]) => `${mode}(${count})`)
     const header = lines.splice(0)
     lines.push(`Study day: ${today}`)
+    if(slot)lines.push(slot)
     if (milestones) lines.push('## Upcoming milestones', fitDossier(milestones, Math.max(1, Math.floor(capTokens / 5))))
 
     if (

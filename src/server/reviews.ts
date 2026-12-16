@@ -76,7 +76,7 @@ export function foldSchedules(
   now: number,
   startHour = 5,
   credited?: Set<string>,
-  record?: (event: ScheduleEvent, decision: 'reset' | 'first' | 'due', fresh: boolean) => void,
+  record?: (event: ScheduleEvent, decision: 'reset' | 'first' | 'due', fresh: boolean, due: number) => void,
 ): Map<string, TargetSchedule> {
   const today = dayNumber(studyDayKey(now, startHour))
   const byTarget = new Map<string, ScheduleEvent[]>()
@@ -128,7 +128,7 @@ export function foldSchedules(
         state.intervalIndex = 0
         dueDay = day + GAPS[0]
         state.status = e.help === 'assisted' ? 'assisted' : 'missed'
-        record?.(e, 'reset', novel)
+        record?.(e, 'reset', novel, dueDay)
       } else if (dueDay === null) {
         // First independent success: due in 1 day.
         state.intervalIndex = 0
@@ -136,7 +136,7 @@ export function foldSchedules(
         state.status = 'independent'
         state.advances += 1
         credited?.add(JSON.stringify([e.attemptId, targetId]))
-        record?.(e, 'first', novel)
+        record?.(e, 'first', novel, dueDay)
       } else if (day >= dueDay) {
         // Independent pass on/after the due date: next interval, capped at 60.
         // (Pacing flags ride along in lastFailureMode; they never block this.)
@@ -145,7 +145,7 @@ export function foldSchedules(
         state.status = 'independent'
         state.advances += 1
         credited?.add(JSON.stringify([e.attemptId, targetId]))
-        record?.(e, 'due', novel)
+        record?.(e, 'due', novel, dueDay)
       } // Early practice cannot certify recovery or advance an interval.
     }
     state.dueKey = dueDay === null ? null : addStudyDays('1970-01-01', dueDay)
@@ -168,8 +168,8 @@ export function retentionEvidence(
     string,
     { last: Source; delayed?: { prior: Source; elapsedDays: number } }
   >()
-  const schedules = foldSchedules(events, now, startHour, credited, (event, decision, fresh) => {
-    projection.record(event, decision, fresh)
+  const schedules = foldSchedules(events, now, startHour, credited, (event, decision, fresh, due) => {
+    projection.record(event, decision, fresh, addStudyDays('1970-01-01',due))
     const { targetId, attemptId, submittedAt } = event
     if (decision === 'reset') {
       evidence.delete(targetId)
@@ -209,7 +209,7 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
     .prepare(
       `SELECT o.targetId AS targetId,g.kind AS kind,o.attemptId AS attemptId,a.submittedAt AS submittedAt,
         coalesce(f.format,CASE WHEN c.kind='check' THEN 'recall' ELSE 'written' END) format,a.promptAsShown AS taskKey,o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
-       ,cb.bases FROM observations o
+       ,CASE WHEN t.ordinal=1 THEN cb.bases END bases FROM observations o
        JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
        JOIN attempts a ON a.id=o.attemptId
         LEFT JOIN focus f ON f.blockId=a.blockId

@@ -85,6 +85,7 @@ export type Readiness = {
   lastExam?: Proof
   lastDelayedExam?: Proof
   overdue: boolean
+  examDueKey?:string
   unknownDifficulty: boolean
   asOf: number | null
 }

@@ -47,7 +47,7 @@ export function freezeCard(
     for (const id of ids)
       for (const row of lookup.iterate(id)) {
         const match = String(row.body)
-          .split(/\n\s*\n|\n(?=\s*(?:(?:problem|exercise|question|q)\s*)?\d+[.):]\s+)/i)
+          .split(/\n(?=\s*(?:problem|exercise|question|q)\s*\d+[.):]\s+)/i)
           .some((part) => clean(part) === question)
         if (!match) continue
         const recognition =

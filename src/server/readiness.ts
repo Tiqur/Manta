@@ -7,7 +7,7 @@ export function readinessFold() {
     string,
     { view: Readiness; supported: Proof[]; delayed: boolean; weak: boolean }
   >()
-  function record(e: ScheduleEvent, decision: 'first' | 'due' | 'reset', fresh: boolean) {
+  function record(e: ScheduleEvent, decision: 'first' | 'due' | 'reset', fresh: boolean, dueKey:string) {
     const s = states.get(e.targetId) ?? {
       view: { band: 'unknown', unknownDifficulty: false, overdue: false, asOf: null } as Readiness,
       supported: [] as Proof[],
@@ -27,6 +27,7 @@ export function readinessFold() {
     if (decision === 'reset') {
       s.supported = s.supported.filter((p) => basis && rank[p.level] < rank[basis.level])
       s.delayed = false
+      delete v.examDueKey
       s.weak = true
       return
     }
@@ -40,6 +41,7 @@ export function readinessFold() {
         s.supported.some((p) => p.level === 'exam' && p.key !== proof.key)
       ) {
         v.lastDelayedExam = proof
+        v.examDueKey=dueKey
         s.delayed = true
       }
     }
@@ -52,7 +54,7 @@ export function readinessFold() {
       const schedule = schedules.get(id)!
       const v = s.view
       v.current = s.supported.sort((a, b) => rank[b.level] - rank[a.level])[0]
-      v.overdue = !!schedule.dueKey && schedule.dueKey < today
+      v.overdue = (v.examDueKey??schedule.dueKey??today)<today
       v.band = s.weak
         ? 'weak'
         : s.delayed

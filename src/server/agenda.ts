@@ -96,6 +96,7 @@ export function agenda(
   now: number,
   availableMinutes?: number,
   schedules?: ReadonlyMap<string, TargetSchedule>,
+  nearScope?: Set<string>,
 ): string {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='course_plans'").get())
     return ''
@@ -148,7 +149,10 @@ export function agenda(
               event.sections.some((s) => sections.get(t.id)?.has(s))))),
     )
     if (event.kind !== 'homework')
-      for (const t of targets) count.set(t.id, (count.get(t.id) ?? 0) + 1)
+      for (const t of targets) {
+        count.set(t.id, (count.get(t.id) ?? 0) + 1)
+        if(days<=14)nearScope?.add(t.id)
+      }
     return { event, course, days, targets }
   })
   const ranked = new Map<Topic, number>()
@@ -173,6 +177,7 @@ export function agenda(
           weak++
           boost = 15
         } else if (s.due) boost = 10
+        else if(s.readiness?.overdue)boost=10
         else if (s.retainedDays && s.readiness?.band==='delayed') {
           comfortable++
           boost = -10
