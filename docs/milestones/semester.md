@@ -167,7 +167,7 @@ Measure outcomes from comparable opportunities, not chat volume. Show numerator,
 
 ## Relay
 
-**Separately assignable Supernote quick-check** — track 5.2, 35+ build / 52+ review. Full-page `ask` already accepts absent/null bbox. Validate a bounded optional prompt (e.g. “How is this so far”), preserve default prompt, origin-specific handwriting instructions, staging/ACK/dedupe and draft isolation. Keep busy, stale, retried, exam and no-vision guards. Never let mid-work help count as independent. Test `tests/unit/relay.test.ts` with stubs. External button and real-device verification are separate from server support; do not edit neighboring repositories.
+**Separately assignable Supernote quick-check** — track 5.2, 35+ build / 52+ review. Full-page `ask` accepts absent/null bbox and an optional prompt bounded to 280 whitespace-collapsed characters with the default prompt preserved; busy, stale, retried, exam and no-vision guards stay intact. **Implemented offline:** `src/server/relay.ts` prompt support with `tests/unit/relay.test.ts`, plus the external plugin's **Quick Check** button sending `"How is this so far"` from the current page without lasso or composer focus. Independent 52+ review and real-device verification remain; do not treat offline tests as device evidence. Never let mid-work help count as independent.
 
 ## Outside this queue
 

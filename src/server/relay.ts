@@ -42,6 +42,13 @@ const CAPTURE_COURSE = 'notebook-captures'
 const STALE_MS = 15_000
 const MAX_CONTEXT_PAGES = 6
 const DEFAULT_PROMPT = 'Check my handwriting on this page.'
+const MAX_PROMPT_CHARS = 280
+
+export function relayPrompt(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_PROMPT
+  const collapsed = value.replace(/\s+/g, ' ').trim()
+  return collapsed ? collapsed.slice(0, MAX_PROMPT_CHARS) : DEFAULT_PROMPT
+}
 
 type ModelLike = {
   id: string
@@ -286,7 +293,7 @@ export function registerRelay(
     // Rule 5: vision-capable authenticated model must be available server-side.
     const chosen = await selectVisionModel(target.id)
     if (!chosen) return
-    const promptText = DEFAULT_PROMPT
+    const promptText = relayPrompt(delivery.prompt)
     const turnId = `relay-${crypto.randomUUID()}`
     const started = store.beginRelay({
       turnId,

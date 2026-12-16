@@ -122,7 +122,6 @@ const ask = (
   noteName: 'Algebra',
   pageKey: 'note-alg-1',
   pageNum: 3,
-  prompt: 'why?',
   ...extra,
 })
 
@@ -393,6 +392,137 @@ test('M5c: fresh ask auto-submits once with image, preserves unsent draft, and n
     'unsent private draft',
   ])
 })
+
+test('M5c: quick-check full-page ask uses a bounded prompt, defaults empty prompt, and keeps guards', async ({
+  onTestFinished,
+}) => {
+  const stub = stubWorker()
+  const stubUrl = await stub.app.listen({ port: 0, host: '127.0.0.1' })
+  const dir = mkdtempSync(join(tmpdir(), 'manta-relay-quick-'))
+  const app = Fastify()
+  const store = registerStudy(app, dir)
+  const lib = registerLibrary(app, dir, store)
+  const models = fakeModels({
+    openrouter: {
+      connected: true,
+      models: [{ id: 'vision-1', input: ['text', 'image'], contextWindow: 32000, maxTokens: 4096 }],
+    },
+  })
+  const prompts: string[] = []
+  const hold = Promise.withResolvers<void>()
+  let holdNext = false
+  const run: typeof tutor = async (_m, chat, _s, emit) => {
+    prompts.push(chat.messages.at(-1)?.text ?? '')
+    if (holdNext) {
+      holdNext = false
+      await hold.promise
+    }
+    emit('ok')
+  }
+  registerRelay(app, dir, store, { url: stubUrl, room: 'testroom', token: 'test-token' }, fetch, {
+    models,
+    run,
+    lib,
+  })
+  onTestFinished(async () => {
+    hold.resolve()
+    await app.close()
+    await stub.app.close()
+    rmSync(dir, { recursive: true })
+  })
+
+  await app.inject({
+    method: 'POST',
+    url: '/api/blocks',
+    payload: {
+      id: 'blkq',
+      title: 'Quick check',
+      mode: 'practice',
+      problem: 'Solve x + 2 = 5.',
+      draft: 'unsent quick-check draft',
+    },
+  })
+  const receipts = async () => app.inject('/api/relay/receipts').then((r) => r.json())
+  const block = async () => app.inject('/api/blocks/blkq').then((r) => r.json())
+  const waitForTurn = async (n: number) =>
+    waitFor(async () => {
+      const b = await block()
+      return b.turns.length === n && b.turns[n - 1].status === 'complete'
+    }, `turn ${n} complete`)
+
+  // Full-page (bbox: null) ask auto-submits the chosen prompt.
+  stub.queue('delivery-quick01', {
+    ...ask('capture-quick01'),
+    bbox: null,
+    prompt: '  How   is\nthis so far?  ',
+  })
+  await waitForTurn(1)
+  expect(prompts[0]).toBe('How is this so far?')
+  expect((await block()).turns[0]).toMatchObject({
+    userText: 'How is this so far?',
+    tutorText: 'ok',
+    status: 'complete',
+  })
+
+  // Empty prompt falls back to the existing default.
+  stub.queue('delivery-quick02', { ...ask('capture-quick02'), bbox: null, prompt: ' \n\t ' })
+  await waitForTurn(2)
+  expect(prompts[1]).toBe('Check my handwriting on this page.')
+
+  // Overlong prompt collapses whitespace and clamps to 280 characters.
+  const longPrompt = 'step '.repeat(80).trim()
+  const expectedLong = longPrompt.slice(0, 280)
+  stub.queue('delivery-quick03', { ...ask('capture-quick03'), prompt: longPrompt })
+  await waitForTurn(3)
+  expect(prompts[2]).toBe(expectedLong)
+  expect(prompts[2]).toHaveLength(280)
+
+  // Stale and retried asks with prompts stay staged.
+  stub.queue('delivery-qstale1', {
+    ...ask('capture-qstale1'),
+    prompt: 'STALE_PROMPT',
+    queuedMs: 15_001,
+  })
+  stub.queue('delivery-qretry1', {
+    ...ask('capture-qretry1'),
+    prompt: 'RETRY_PROMPT',
+    attempt: 2,
+  })
+  await waitFor(async () => {
+    const rows = await receipts()
+    return ['delivery-qstale1', 'delivery-qretry1'].every((id) =>
+      rows.some((r: { deliveryId: string; state: string }) => r.deliveryId === id && r.state === 'staged'),
+    )
+  }, 'stale and retry staged')
+  expect(prompts).toHaveLength(3)
+
+  // A quick-check ask arriving while a turn is pending stays staged.
+  holdNext = true
+  stub.queue('delivery-qhold01', { ...ask('capture-qhold01'), prompt: 'HOLD_PROMPT' })
+  await waitFor(() => prompts.length === 4, 'held quick-check dispatch')
+  stub.queue('delivery-qbusy01', { ...ask('capture-qbusy01'), prompt: 'BUSY_PROMPT' })
+  await waitFor(async () => {
+    const row = (await receipts()).find(
+      (r: { deliveryId: string }) => r.deliveryId === 'delivery-qbusy01',
+    )
+    return row?.state === 'staged'
+  }, 'busy quick-check staged')
+  expect(prompts).toHaveLength(4)
+  hold.resolve()
+  await waitForTurn(4)
+
+  // Exam-mode target stages even with an otherwise valid quick-check prompt.
+  store.db.prepare("UPDATE blocks SET mode='exam' WHERE id='blkq'").run()
+  stub.queue('delivery-qexam01', { ...ask('capture-qexam01'), prompt: 'EXAM_PROMPT' })
+  await waitFor(async () => {
+    const row = (await receipts()).find(
+      (r: { deliveryId: string }) => r.deliveryId === 'delivery-qexam01',
+    )
+    return row?.state === 'staged'
+  }, 'exam quick-check staged')
+  expect(prompts).toHaveLength(4)
+  expect((await block()).draft).toBe('unsent quick-check draft')
+}, 15000)
 
 test('M5c: eligibility gates (attach, stale, retried, dryRun, no active block, busy, no vision model, provider error)', async ({
   onTestFinished,
