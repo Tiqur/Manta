@@ -188,7 +188,7 @@ export function registerChat(
     const {report} = select(model,{topic:String(b.title),problem:String(b.problem)+(b.cardBrief ? `\n\nStudy brief (objective, scope and stopping check; hidden from the learner unless opened):\n${b.cardBrief}` : ''),
       ...(policy.cold ? {history:[]} : store.contextRows(id,policy.planner,now))},
       {blockId:id,model:q.model,provider,effort:'medium',text:''},0,policy,memory,now)
-    const tools = policy.cold ? ['record_observations'] : ['search_files','read_pages','generateSandboxedUi',...makeHistoryTools(store.db,store.historyFts).map(t=>t.name)]
+    const tools = policy.cold ? ['record_observations'] : ['search_files','read_pages','present_openui',...makeHistoryTools(store.db,store.historyFts).map(t=>t.name)]
     if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),'offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : []))
     if (!policy.cold && b.mode==='practice') tools.push('record_observations')
     if (!policy.cold && store.db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'").get(id)) tools.push('set_study_step')

@@ -1,4 +1,6 @@
+@layer theme, base, openui, components, utilities;
 @import 'tailwindcss';
+@import '@openuidev/react-ui/layered/styles/index.css';
 :root,
 :root[data-theme='manta'] {
   color-scheme: dark;
@@ -2131,23 +2133,24 @@ input[type='checkbox']:disabled {
   border-top: 1px solid var(--line);
   padding-top: 0.5rem;
 }
-.generatedWidget {
-  position: relative;
-  padding: 0.75rem;
+.openuiVisual {
+  padding: 0.85rem;
   border: 1px solid var(--line);
   border-radius: 0.65rem;
   margin-block: 0.6rem;
+  background: var(--raised);
+  color: var(--text);
 }
-.generatedWidget iframe {
-  display: block;
-  width: 100%;
-  border: 0;
-  margin-top: 0.5rem;
+.openuiVisual .prose {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.generatedWidget iframe.widgetLoading {
-  position: absolute;
-  visibility: hidden;
-  width: calc(100% - 1.5rem);
+.openuiVisual .prose > :first-child { margin-top: 0; }
+.openuiVisual .prose > :last-child { margin-bottom: 0; }
+.openuiError {
+  margin: 0.5rem 0 0;
+  color: var(--danger);
+  font: 12px var(--chrome);
 }
 .visualSkeleton {
   display: grid;

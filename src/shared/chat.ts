@@ -547,23 +547,19 @@ export type EigenVisual = {
   angleDeg: number
   question?: string
 }
-export type GeneratedVisual = {
+export type OpenUIVisual = {
   version: 1
-  kind: 'generated'
-  title: string
-  html: string
-  css: string
-  script: string
+  kind: 'openui'
+  ui: string
 }
-export type VisualSpec = EigenVisual | GeneratedVisual
+export type VisualSpec = EigenVisual | OpenUIVisual
 export function isVisualSpec(value: unknown): value is VisualSpec {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
   const keys = Object.keys(v)
-  if (v.kind === 'generated') {
-    const bounded = (value: unknown, max: number) => typeof value === 'string' && value.length <= max
-    return v.version === 1 && keys.every((k) => ['version', 'kind', 'title', 'html', 'css', 'script'].includes(k)) &&
-      bounded(v.title, 120) && bounded(v.html, 16000) && bounded(v.css, 8000) && bounded(v.script, 16000)
+  if (v.kind === 'openui') {
+    return v.version === 1 && keys.every((k) => ['version', 'kind', 'ui'].includes(k)) &&
+      typeof v.ui === 'string' && v.ui.length <= 16000 && v.ui.trim().length > 0
   }
   if (!keys.every((k) => ['version', 'kind', 'matrix', 'angleDeg', 'question'].includes(k)))
     return false

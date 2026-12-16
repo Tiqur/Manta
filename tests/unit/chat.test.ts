@@ -32,6 +32,14 @@ test('visual specs are versioned and bounded', () => {
   expect(isVisualSpec({ ...eigen, angleDeg: 1000 })).toBe(false)
   expect(isVisualSpec({ ...eigen, extra: 1 })).toBe(false)
   expect(isVisualSpec({ ...eigen, question: 'x'.repeat(501) })).toBe(false)
+  const openui = { version: 1, kind: 'openui', ui: 'root = Stack([title])\ntitle = TextContent("Hello")' }
+  expect(isVisualSpec(openui)).toBe(true)
+  expect(isVisualSpec({ ...openui, version: 2 })).toBe(false)
+  expect(isVisualSpec({ ...openui, ui: '' })).toBe(false)
+  expect(isVisualSpec({ ...openui, ui: ' '.repeat(5) })).toBe(false)
+  expect(isVisualSpec({ ...openui, ui: 'x'.repeat(16001) })).toBe(false)
+  expect(isVisualSpec({ ...openui, extra: 1 })).toBe(false)
+  expect(isVisualSpec({ version: 1, kind: 'generated', title: 'Old', html: '', css: '', script: '' })).toBe(false)
 })
 
 const request: Submission = {

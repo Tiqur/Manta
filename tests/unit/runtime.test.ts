@@ -345,6 +345,81 @@ test('annotate is registered only when a notebook page is attached', async () =>
   expect(seen[1].text).toContain('remain true history')
 })
 
+test('present_openui replaces the sandbox tool when generated UI is enabled', async () => {
+  const seen: { text: string; tools: string[] }[] = []
+  const fakeModel = {
+    id: 'openui-test',
+    name: 'OpenUI Test',
+    api: 'openai-responses',
+    provider: 'openrouter',
+    baseUrl: 'https://example.invalid',
+    reasoning: false,
+    input: ['text'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 32000,
+    maxTokens: 4096,
+  }
+  const models = {
+    getModel: () => fakeModel,
+    streamSimple: (_model: unknown, context: { messages: { role: string; content: unknown; toolsAdded?: { name: string }[] }[] }) => {
+      const system = context.messages.filter((m) => m.role === 'system')
+      seen.push({
+        text: system.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n'),
+        tools: system.flatMap((m) => (m.toolsAdded ?? []).map((tool) => tool.name)),
+      })
+      const stream = createAssistantMessageEventStream()
+      const msg = {
+        role: 'assistant' as const,
+        content: [{ type: 'text' as const, text: 'Okay.' }],
+        api: fakeModel.api,
+        provider: fakeModel.provider,
+        model: fakeModel.id,
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop' as const,
+        timestamp: Date.now(),
+      }
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: msg })
+        stream.push({ type: 'text_delta', contentIndex: 0, delta: 'Okay.', partial: msg })
+        stream.push({ type: 'done', reason: 'stop', message: msg })
+        stream.end(msg)
+      })
+      return stream
+    },
+  } as unknown as ReturnType<typeof tutorModels>
+  const chat = {
+    provider: 'openrouter' as const,
+    model: 'openui-test',
+    effort: 'low' as const,
+    topic: 'Algebra',
+    scratch: false,
+    messages: [{ role: 'user' as const, text: 'show me' }],
+  }
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    () => {},
+    { allowGeneratedUi: true },
+  )
+  expect(seen[0].tools).toContain('present_openui')
+  expect(seen[0].tools).not.toContain('generateSandboxedUi')
+  expect(seen[0].text).toContain('present_openui')
+  expect(seen[0].text).toContain('Stack(children')
+  await tutor(models, chat, new AbortController().signal, () => {}, () => {}, () => {})
+  expect(seen[1].tools).not.toContain('present_openui')
+  expect(seen[1].text).not.toContain('present_openui')
+})
+
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {
   expect(
     defaultModel('openrouter', ['other/model', 'deepseek/deepseek-v4.1-flash-1214']),

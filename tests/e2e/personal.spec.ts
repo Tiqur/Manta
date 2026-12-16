@@ -158,16 +158,22 @@ async function setup(holdVisual?: Promise<void>, options: {
         emit('Response with stats.')
         return
       }
-      if (last === 'spin an Earth widget') {
+      if (last === 'show a parabola visual') {
         toolKit?.onVisualPending?.(true)
         await holdVisual
         onVisual?.({
-          version: 1, kind: 'generated', title: 'Spinning Earth',
-          html: '<div id="earth">🌍</div><button id="play">Pause</button><input aria-label="Longitude" type="range" max="360">',
-          css: '#earth{font-size:4rem;height:540px;animation:spin 3s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}',
-          script: 'const earth=document.querySelector("#earth");const play=document.querySelector("#play");play.onclick=()=>{const pause=play.textContent==="Pause";earth.style.animationPlayState=pause?"paused":"running";play.textContent=pause?"Play":"Pause"};document.querySelector("input").oninput=e=>earth.dataset.longitude=e.target.value;',
+          version: 1,
+          kind: 'openui',
+          ui: `root = Stack([title, note, xSlider, readout, reset, ask])
+title = MarkDownRenderer("**Explore a parabola**")
+note = MarkDownRenderer("Move the slider to see how $f(x)=x^2$ changes.")
+$x = [2]
+xSlider = Slider("x", "continuous", -5, 5, 0.5, [2], "x value", null, $x)
+readout = MarkDownRenderer("$f(" + @Round($x[0], 1) + ") = " + @Round($x[0] * $x[0], 2) + "$")
+reset = Button("Reset to 2", @Set($x, [2]), "secondary")
+ask = Button("Ask about this value", @ToAssistant("Why does the parabola change?"), "secondary")`,
         })
-        emit('Explore the spinning Earth.')
+        emit('Explore the parabola with the slider.')
         return
       }
       if (last.startsWith('Begin the lesson on this block')) {
@@ -803,28 +809,30 @@ test('response diagnostics, context, edit and retry', async ({ page }) => {
   }
 })
 
-test('generated visual runs in a sandbox and reloads without a model call', async ({ page }) => {
+test('OpenUI visual renders interactively and reloads without a model call', async ({ page }) => {
   const { promise, resolve } = Promise.withResolvers<void>()
   const { app, url, prompts } = await setup(promise)
   try {
     await page.goto(url)
-    await page.getByLabel('Message tutor').fill('spin an Earth widget')
-    await page.getByLabel('Message tutor').press('Enter')
+    const draft = page.getByLabel('Message tutor')
+    await draft.fill('show a parabola visual')
+    await draft.press('Enter')
     await expect(page.getByText('Generating interactive visual…')).toBeVisible()
     resolve()
-    const widget = page.getByRole('region', { name: 'Spinning Earth' })
-    await widget.getByRole('button', { name: 'Run interactive visual' }).click()
-    await expect(widget.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts')
-    await expect.poll(async () => (await widget.locator('iframe').boundingBox())?.height ?? 0).toBeGreaterThan(540)
+    const widget = page.locator('.openuiVisual')
+    await expect(widget.getByText('Explore a parabola')).toBeVisible()
+    await expect(widget.locator('iframe')).toHaveCount(0)
+    await expect(widget).toContainText('f(2) = 4')
+    await widget.locator('.openui-slider-block__input').fill('3')
+    await expect(widget).toContainText('f(3) = 9')
+    await widget.getByRole('button', { name: 'Reset to 2' }).click()
+    await expect(widget).toContainText('f(2) = 4')
+    await widget.getByRole('button', { name: 'Ask about this value' }).click()
+    await expect(draft).toHaveValue('Why does the parabola change?')
     await expect(page.getByText('Generating interactive visual…')).toHaveCount(0)
-    const frame = widget.frameLocator('iframe')
-    await frame.getByRole('button', { name: 'Pause' }).click()
-    await expect(frame.getByRole('button', { name: 'Play' })).toBeVisible()
-    await frame.getByRole('slider', { name: 'Longitude' }).fill('90')
-    await expect(frame.locator('#earth')).toHaveAttribute('data-longitude', '90')
     await page.reload()
-    await widget.getByRole('button', { name: 'Run interactive visual' }).click()
-    await expect(frame.getByRole('button', { name: 'Pause' })).toBeVisible()
+    await expect(widget.getByText('Explore a parabola')).toBeVisible()
+    await expect(widget).toContainText('f(2) = 4')
     expect(prompts).toHaveLength(1)
   } finally {
     resolve()
