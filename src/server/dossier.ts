@@ -83,7 +83,7 @@ type Tier = 'untested' | 'independent' | 'delayed' | 'assisted' | 'missed'
 
 function tierOf(schedule?: TargetSchedule): Tier {
   if (!schedule || schedule.status === 'untested') return 'untested'
-  if (schedule.status === 'independent') return schedule.advances >= 2 ? 'delayed' : 'independent'
+  if (schedule.status === 'independent') return schedule.retainedDays ? 'delayed' : 'independent'
   return schedule.status
 }
 

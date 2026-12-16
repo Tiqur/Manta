@@ -65,7 +65,7 @@ function emptyCounts(): CoverageCounts {
 
 function category(schedule?: TargetSchedule): keyof CoverageCounts {
   if (!schedule || schedule.status === 'untested') return 'untested'
-  if (schedule.status === 'independent') return schedule.advances >= 2 ? 'delayed' : 'independent'
+  if (schedule.status === 'independent') return schedule.retainedDays ? 'delayed' : 'independent'
   return schedule.status
 }
 

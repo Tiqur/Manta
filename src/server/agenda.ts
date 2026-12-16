@@ -172,7 +172,7 @@ export function agenda(
           weak++
           boost = 15
         } else if (s.due) boost = 10
-        else if (s.advances >= 2) {
+        else if (s.retainedDays) {
           comfortable++
           boost = -10
         }

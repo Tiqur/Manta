@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolArtifact } from '../shared/chat.ts'
 import { randomUUID } from 'node:crypto'
-import { foldSchedules, loadScheduleEvents, studyDayKey, studyDayStartHour } from './reviews.ts'
+import { allSchedules, studyDayKey, studyDayStartHour } from './reviews.ts'
 
 export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT, dismissed INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE IF NOT EXISTS focus(blockId TEXT PRIMARY KEY REFERENCES blocks(id), taskId TEXT NOT NULL REFERENCES tasks(id), format TEXT NOT NULL CHECK(format IN ('written','recall'))) STRICT;
@@ -35,7 +35,7 @@ function required(value: unknown, max = 200) {
 
 export function taskState(db: DatabaseSync, now: number) {
     const credited = new Set<string>()
-    const schedules = foldSchedules(loadScheduleEvents(db), now, studyDayStartHour(db), credited)
+    const schedules = allSchedules(db, now, credited)
     const completed = new Set(
       db
         .prepare('SELECT f.taskId,a.id,k.targetId FROM focus f JOIN tasks k ON k.id=f.taskId JOIN attempts a ON a.blockId=f.blockId')

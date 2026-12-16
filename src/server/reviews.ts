@@ -34,6 +34,7 @@ export type TargetSchedule = {
   lastFailureMode: string | null
   lastAt: number | null
   advances: number
+  retainedDays?: number
 }
 
 // Local study-day key (YYYY-MM-DD). Times before studyDayStartHour (default 5 AM)
@@ -142,10 +143,10 @@ export function foldSchedules(
 }
 
 // A due pass after a miss starts recovery; it cannot itself prove retention.
-export function retentionEvidence(events: ScheduleEvent[], now: number, startHour = 5) {
+export function retentionEvidence(events: ScheduleEvent[], now: number, startHour = 5, credited?: Set<string>) {
   type Source = { attemptId: string; submittedAt: number }
   const evidence = new Map<string, { last: Source; delayed?: { prior: Source; elapsedDays: number } }>()
-  const schedules = foldSchedules(events, now, startHour, undefined, (event, decision, fresh) => {
+  const schedules = foldSchedules(events, now, startHour, credited, (event, decision, fresh) => {
     const { targetId, attemptId, submittedAt } = event
     if (decision === 'reset') {
       evidence.delete(targetId)
@@ -191,6 +192,10 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
     .all() as Omit<ScheduleEvent, 'bypassed'>[]
 }
 
-export function allSchedules(db: DatabaseSync, now = Date.now()): Map<string, TargetSchedule> {
-  return foldSchedules(loadScheduleEvents(db), now, studyDayStartHour(db))
+export function allSchedules(db: DatabaseSync, now = Date.now(), credited?: Set<string>): Map<string, TargetSchedule> {
+  const {schedules,evidence}=retentionEvidence(loadScheduleEvents(db), now, studyDayStartHour(db), credited)
+  for(const [id, proof] of evidence) {
+    if(proof.delayed) schedules.get(id)!.retainedDays=proof.delayed.elapsedDays
+  }
+  return schedules
 }
