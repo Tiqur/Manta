@@ -713,11 +713,16 @@ export function listSessionDigests(
 export type NarrativeSourceAllowlist = {
   blockIds?: Iterable<string>
   turnIds?: Iterable<string>
+  sources?: SessionSourceRef[]
   targetIds?: Iterable<string>
 }
 
 export function compileSourceAllowlist(input: NarrativeCompileInput): NarrativeSourceAllowlist {
   return {
+    sources: [
+      ...input.turns.map(t=>({blockId:input.sessionId,turnId:t.turnId,ordinal:t.ordinal})),
+      ...input.highlights.flatMap(h=>h.exchanges.map(t=>({blockId:h.blockId,turnId:t.turnId,ordinal:t.ordinal}))),
+    ],
     blockIds: [
       input.sessionId,
       ...input.summary.childBlocks.map((block) => block.blockId),
@@ -787,7 +792,8 @@ export function sanitizeNarrativeOutput(
         (!targetIds ? true : targetIds.has(entry.targetId))
       )
         ref.targetId = entry.targetId
-      if (Object.keys(ref).length) source = ref
+      if (Object.keys(ref).length && (!allowed?.sources || (!ref.turnId && !ref.ordinal) ||
+        allowed.sources.some(s=>(!ref.blockId || ref.blockId===s.blockId) && (!ref.turnId || ref.turnId===s.turnId) && (ref.ordinal===undefined || ref.ordinal===s.ordinal)))) source = ref
     }
     text = clip(text, 180)
     if (!text) continue
@@ -1189,11 +1195,11 @@ export function registerSessions(
     const result = atomic(() => {
       const now = clock()
       // Flush active timer on any active block
+      if (db.prepare("SELECT 1 FROM turns t JOIN blocks b ON b.id=t.blockId WHERE t.status='pending' AND b.status='active'").get()) return null
       if (b.rollover !== undefined) {
         const active=db.prepare("SELECT id,revision,draft FROM blocks WHERE status='active'").get()
         if (!active || active.id!==b.rollover || active.revision!==b.revision || active.draft ||
           db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id) ||
-          db.prepare("SELECT 1 FROM turns WHERE status='pending'").get() ||
           db.prepare("SELECT 1 FROM relay_receipts WHERE state='staged' AND targetBlockId=?").get(active.id)) return null
       }
       const activeRows = db

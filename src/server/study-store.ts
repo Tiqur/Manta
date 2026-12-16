@@ -581,9 +581,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           ]),
         )
         .digest('hex')
-      const existing = db.prepare('SELECT hash FROM assignments WHERE id=?').get(key)
+      const existing = db.prepare('SELECT hash,parentId FROM assignments WHERE id=?').get(key)
       if (existing) {
-        if (existing.hash !== hash) fail(409, 'ID already used')
+        if (existing.hash !== hash || existing.parentId!==parentId) fail(409, 'ID already used')
         return workspace()
       }
       let courseId: string | null | undefined = rawCourse ?? undefined

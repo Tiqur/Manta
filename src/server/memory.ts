@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { type StudyMemory, type MemorySource, validDay, validMemory, maxNoteLength, archiveLimit } from '../shared/memory.ts'
@@ -13,11 +14,13 @@ function read(db: DatabaseSync, day?:string): StudyMemory {
   if (!validMemory(saved)) throw Error('Invalid study memory')
   if (day) {
     // Derive expiry on reads, including preview. Persist only on a winning write.
+    const before=saved.entries.length
     saved.entries = saved.entries.filter(entry=>{
       if (!entry.expiresOn || entry.expiresOn>day || (saved.archive?.length ?? 0)>=archiveLimit) return true
       ;(saved.archive ??= []).push(entry)
       return false
     })
+    if (before!==saved.entries.length) saved.revision=createHash('sha256').update(JSON.stringify(saved)).digest('hex')
     for (const entry of [...saved.entries,...saved.archive ?? []]) {
       const s = entry.source
       if (s && !db.prepare("SELECT 1 FROM turns WHERE id=? AND blockId=? AND ordinal=? AND status='complete'").get(s.turnId,s.blockId,s.ordinal)) delete entry.source
@@ -146,7 +149,7 @@ export function planningMemory(db: DatabaseSync, now: number, typed?: string, so
     get saved() { return [...saved.values()] },
     commit() {
       if (!saved.size) return
-      if (read(db).revision !== state.revision) throw Error('Study memory changed')
+      if (read(db,day).revision !== state.revision) throw Error('Study memory changed')
       write(db, state)
     },
   }

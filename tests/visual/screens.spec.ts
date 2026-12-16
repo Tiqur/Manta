@@ -146,6 +146,9 @@ test('desktop surfaces', async ({ page, browser }) => {
   await page.getByLabel('Context window').click()
   await expect(page.locator('.drawer')).toContainText('Window limit')
   await shot(page, 'desktop/08-context')
+  await page.setViewportSize({width:390,height:780})
+  await shot(page, 'mobile/06-context')
+  await page.setViewportSize({width:1440,height:900})
   await closeDrawer(page)
 
   // Staged Supernote page: the composer tray and relay drawer both get content.
@@ -257,6 +260,9 @@ test('session orchestration surfaces', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(orchestration.url)
     await shot(page, 'session/01-briefing-hero')
+    await page.setViewportSize({width:390,height:780})
+    await shot(page, 'mobile/07-briefing')
+    await page.setViewportSize({width:1440,height:900})
     await page.getByRole('group', { name: 'Session time' }).getByRole('button', { name: '45m' }).click()
     await page.getByRole('button', { name: 'Plan my session', exact: true }).click()
     const planWidget = page.getByRole('region', { name: 'Deep session briefing' })
@@ -304,6 +310,11 @@ test('session orchestration surfaces', async ({ page }) => {
     )
     await panel.getByRole('region', { name: 'Searchable past sessions' }).scrollIntoViewIfNeeded()
     await shot(page, 'session/05-memory-sessions')
+    await page.setViewportSize({width:390,height:780})
+    await panel.getByText('Add note').click()
+    await panel.getByLabel('Study note').fill('Revisit eigenvalues before the next exam.')
+    await panel.getByLabel('Inactive from (optional)').fill('2099-01-01')
+    await shot(page, 'mobile/08-memory')
   } finally {
     orchestration.app.server.closeAllConnections()
     await orchestration.app.close()

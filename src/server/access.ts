@@ -8,7 +8,7 @@ export function access(db: DatabaseSync, id: string, turn?: string, graded = fal
   const hint = turn && db.prepare("SELECT 1 FROM turns WHERE id=? AND intent='hint'").get(turn)
   const cold = attempt || !['learn','practice'].includes(String(block.mode)) ||
     (block.mode === 'practice' && !hint && !db.prepare("SELECT 1 FROM turns WHERE blockId=? AND status='complete' LIMIT 1").get(id))
-  const planner = !cold && isOrchestratorBlock(db, id)
+  const planner = !cold && isOrchestratorBlock(db, id) && !(turn && db.prepare('SELECT 1 FROM attempt_work WHERE turnId=?').get(turn))
   return { cold, planner, problem: String(block.problem), role: cold ? 'assessment' : planner ? 'orchestrator' : 'guided' }
 }
 

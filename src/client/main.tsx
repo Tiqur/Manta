@@ -944,13 +944,30 @@ function format(s: number) {
 function formatCost(usd: number) {
   return usd > 0 && usd < 0.000001 ? '<$0.000001' : `$${usd.toFixed(6)}`
 }
-function ContextReportView({report, title}: {report: import('../shared/chat.ts').ContextReport; title:string}) {
-  return <details className="contextSection" open><summary>{title} · {report.role}</summary>
-    <p>{report.model} · {report.window.toLocaleString()} tokens</p>
-    <p>Estimates: dossier {report.dossier} · messages {report.messages} (problem {report.problem}) · images {report.images*1000} · instructions & tools allowance {report.overhead} · reply reserve {report.reserve}</p>
-    <p>{report.omitted} recent exchanges omitted · {report.reason}</p>
-    {report.tools && <details><summary>Expected tools ({report.tools.length})</summary><p>{report.tools.join(', ')}</p></details>}
-  </details>
+type Report = import('../shared/chat.ts').ContextReport
+function ContextComparison({ preview, last }: { preview?: Report | null; last?: Report }) {
+  const columns = [preview, last].filter((r): r is Report => !!r)
+  if (!columns.length) return <p>{preview === null ? 'Preview unavailable' : 'Estimating…'}</p>
+  const rows: [string, (r: Report) => number][] = [
+    ['Messages', r => r.messages], ['Of which problem', r => r.problem],
+    ['Study dossier', r => r.dossier], ['Images', r => r.images * 1000],
+    ['Instructions & tools allowance', r => r.overhead], ['Reply reserve', r => r.reserve],
+  ]
+  return <>
+    <table className="tokenComparison">
+      <thead><tr><th>Estimated tokens</th>{columns.map(r => <th key={r === preview ? 'next' : 'last'}>
+        {r === preview ? 'Preview' : 'Last request'} · {r.role}
+      </th>)}</tr></thead>
+      <tbody>{rows.map(([name, value]) => <tr key={name}><th scope="row">{name}</th>
+        {columns.map((r,i) => <td key={i}>{value(r).toLocaleString()}</td>)}</tr>)}</tbody>
+    </table>
+    {columns.map((r,i) => <div className="contextModel" key={i}>
+      <strong>{r === preview ? 'Preview' : 'Last request'}</strong> · {r.model} · {r.window.toLocaleString()} tokens
+      {r.omitted > 0 && <div>{r.omitted} recent exchanges omitted · {r.reason}</div>}
+    </div>)}
+    {preview === null && <p>Preview unavailable</p>}
+    {preview?.tools && <details><summary>Expected tools ({preview.tools.length})</summary><p>{preview.tools.join(', ')}</p></details>}
+  </>
 }
 
 function App() {
@@ -3374,9 +3391,9 @@ function App() {
               </div>
               {previewId && <div className="contextSnapshot">
                 <p>Next ordinary message · assumes empty input, no draft or attachments.</p>
-                {preview ? <ContextReportView report={preview} title="Preview"/> : preview === null ? 'Preview unavailable' : 'Estimating…'}
-                {personal.context?.report && <ContextReportView report={personal.context.report} title="Last request"/>}
-                <p>Local dossier prefix: {preview?.prefix && personal.context?.report?.prefix ? preview.prefix === personal.context.report.prefix ? 'unchanged' : 'changed' : 'unknown'} · Provider cached / uncached: {latestUsage?.cached ? `${latestUsage.cached} / ${latestUsage.uncached}` : 'unknown'}</p>
+                <ContextComparison preview={preview} last={personal.context?.report}/>
+                {preview?.prefix && personal.context?.report?.prefix && <div>Local dossier prefix: {preview.prefix === personal.context.report.prefix ? 'unchanged' : 'changed'}</div>}
+                <p>Provider cached / uncached: {latestUsage?.cached ? `${latestUsage.cached} / ${latestUsage.uncached}` : 'unknown'}</p>
               </div>}
               {panel === 'Context window' && (personal.context ? (
                 <div className="contextSnapshot">

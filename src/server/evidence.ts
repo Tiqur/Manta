@@ -241,8 +241,8 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
               )
               OR EXISTS (
                 SELECT 1 FROM assignment_parts p
-                WHERE p.assignmentId=a.id AND p.ordinal < 0
-                   OR p.ordinal >= (SELECT count(*) FROM assignment_parts q WHERE q.assignmentId=a.id)
+                WHERE p.assignmentId=a.id AND (p.ordinal < 0
+                   OR p.ordinal >= (SELECT count(*) FROM assignment_parts q WHERE q.assignmentId=a.id))
               )
            LIMIT 1`,
         )
@@ -364,8 +364,14 @@ function sessionContext(db: DatabaseSync, sessionId: string, value: unknown): st
       if (!source || typeof source !== 'object' || Array.isArray(source)) return null
       const ref = source as Record<string, unknown>
       const out: Record<string, unknown> = {}
-      if (safeId(ref.blockId) && blockExists.get(ref.blockId)) out.blockId = ref.blockId
-      if (safeId(ref.turnId) && turnBlock.get(ref.turnId)) out.turnId = ref.turnId
+      if (safeId(ref.blockId) && (ref.blockId===sessionId || childBlock.get(ref.blockId,sessionId))) out.blockId = ref.blockId
+      else if (ref.blockId!==undefined) return null
+      if (ref.turnId!==undefined || ref.ordinal!==undefined) {
+        const pool=[...turns.map(t=>({...t,blockId:sessionId})),...highlights.flatMap(h=>h.exchanges.map(t=>({...t,blockId:h.blockId})))]
+        const selected=pool.find(t=>(!out.blockId || t.blockId===out.blockId) && (ref.turnId===undefined || ref.turnId===t.turnId) && (ref.ordinal===undefined || ref.ordinal===t.ordinal))
+        if (!selected || !db.prepare("SELECT 1 FROM turns WHERE id=? AND ordinal=? AND blockId=? AND status='complete'").get(selected.turnId,selected.ordinal,selected.blockId)) return null
+        if (ref.turnId) out.turnId=ref.turnId
+      }
       if (
         Number.isSafeInteger(ref.ordinal) &&
         Number(ref.ordinal) >= 0 &&

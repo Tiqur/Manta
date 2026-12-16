@@ -1,12 +1,12 @@
 # What to work on
 
-**Active queue — implementation first.** Owner requested MP2 and MP3 together. Independent reviews remain outstanding, including MP1, session orchestration (60+) and M11e.4 (52+). Stop before MP4.
+**MP4 in progress.** [Review findings and reproduction](review-mp1-3.md) cover session orchestration (60+), M11e.4 (52+) and MP1–3. The five reproduced blockers were corrected and rechecked.
 
 | Order | Work package | Build / independent review index | State |
 |---|---|---|---|
-| [MP1](semester.md#mp1) | Session continuity, child evidence, frozen digest inputs and retry | 41+ / 52+ | **Implemented offline — next: independent 52+ review (deferred)** |
-| [MP2](semester.md#mp2) | Context isolation, Orchestrator tools, budgets, caching and inspector | 43+ / 55+ | Implemented · independent review pending |
-| [MP3](semester.md#mp3) | Memory lifecycle, lazy rollover and adaptive study duration | 40+ / 52+ | Implemented · independent review pending |
+| [MP1](semester.md#mp1) | Session continuity, child evidence, frozen digest inputs and retry | 41+ / 52+ | Reviewed · source fixes verified |
+| [MP2](semester.md#mp2) | Context isolation, Orchestrator tools, budgets, caching and inspector | 43+ / 55+ | Reviewed · isolation fixed |
+| [MP3](semester.md#mp3) | Memory lifecycle, lazy rollover and adaptive study duration | 40+ / 52+ | Reviewed · expiry conflict fixed |
 | [MP4](semester.md#mp4) | Source library, vision transcription and search (M10e.1) | 47+ / 57+ | Planned |
 | [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Planned |
 | [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Planned |

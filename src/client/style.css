@@ -2243,6 +2243,13 @@ input[type='checkbox']:disabled {
 .contextToggle svg { width: 0.9rem; }
 @media (max-width: 600px) { .contextToggle span { display: none; } }
 .contextDrawer { width: min(540px, 100%); }
+.tokenComparison { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tokenComparison th, .tokenComparison td { padding: 6px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.tokenComparison th:first-child { text-align: left; }
+.tokenComparison tbody th, .contextModel { color: var(--muted); font-weight: 400; }
+.tokenComparison tbody tr:nth-child(2) th { padding-left: 16px; font-size: .92em; }
+.contextModel { margin-top: 8px; overflow-wrap: anywhere; }
+.contextSnapshot { min-width: 0; overflow-wrap: anywhere; }
 .contextOverview {
   display: grid;
   grid-template-columns: 1.4fr 1fr 1fr;

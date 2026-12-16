@@ -239,7 +239,7 @@ function SessionArchivePanel({
         <div>
           <h2>Past sessions (searchable)</h2>
           <p>
-            Closed sessions are compiled into searchable digests. Only the most recent session handoff enters active Orchestrator context; older sessions stay searchable on demand.
+            The Orchestrator can see the latest handoff and summaries of up to five earlier sessions. Search here for older work.
           </p>
         </div>
         <input

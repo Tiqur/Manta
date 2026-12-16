@@ -33,7 +33,7 @@ it('expires notes and offers rollover at the local boundary without racing anoth
     ctx.advance(60000)
     expect(store.workspace().staleDay).toBe('2026-03-07')
     expect(planningMemory(store.db,store.clock()).prompt).not.toContain('temporary note')
-    const restore={revision:note.json().revision,index:0,action:'restore'}
+    const restore={revision:(await app.inject('/api/study-memory')).json().revision,index:0,action:'restore'}
     expect((await post('study-memory',restore)).statusCode).toBe(400)
     expect((await post('study-memory',{...restore,expiresOn:'2026-03-10'})).json().entries[0].text).toBe('temporary note')
     store.db.exec("UPDATE blocks SET draft='unsent' WHERE id='old'")

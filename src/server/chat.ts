@@ -11,7 +11,6 @@ import {
   buildSemesterDossier,
   dossierLimit,
   estimateDossierTokens,
-  isOrchestratorBlock,
 } from './dossier.ts'
 import {
   isSubmission,
@@ -407,13 +406,13 @@ export function registerChat(
         id && lib
           ? {
               dossier,
-              planSession: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) ? planSession : undefined,
+              planSession: policy?.planner ? planSession : undefined,
               planningTools:
                 policy?.planner
                   ? makePlanningTools(store.db, store.clock)
                   : undefined,
               planStepDescriber:
-                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId) && planSession
+                policy?.planner && planSession
                   ? makePlanStepDescriber(store.db)
                   : undefined,
               saveMemory: memory?.tool,
@@ -427,14 +426,14 @@ export function registerChat(
               historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
               // Offers stay available across a block's life, but never during a cold attempt.
               offerStudyCard:
-                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                policy?.planner
                   ? (offer) => cardLinks(store.db, offer)
                   : undefined,
               offerTask:
-                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                policy?.planner
                   ? (offer) => taskLinks(store.db, offer)
                   : undefined,
-              taskChange: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+              taskChange: policy?.planner
                 ? taskChangeTool(store.db, (artifact) => {
                     if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
@@ -442,7 +441,7 @@ export function registerChat(
                     return true
                   })
                 : undefined,
-              cardArchive: accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+              cardArchive: policy?.planner
                 ? cardArchiveTool(store.db, (artifact) => {
                     if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
@@ -451,7 +450,7 @@ export function registerChat(
                   })
                 : undefined,
               proposeProfileUpdate:
-                accepted && !coldStart() && isOrchestratorBlock(store.db, accepted.blockId)
+                policy?.planner
                   ? (offer) => profileLinks(store.db, offer)
                   : undefined,
               allowGeneratedUi: !!accepted && !coldStart(),
@@ -463,8 +462,7 @@ export function registerChat(
               coursesNote: coldStart() ? undefined :
                 lib.courseNote() + (accepted && !policy?.planner ? '\n'+guided(store.db,accepted.blockId) : '') +
                 (accepted &&
-                !coldStart() &&
-                isOrchestratorBlock(store.db, accepted.blockId)
+                policy?.planner
                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
