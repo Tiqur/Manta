@@ -6,7 +6,7 @@ export type VisionSource = {
   role: string
   professor: string
   running: boolean
-  outline:{title:string;chapter:string;from:number;to:number}[]
+  outline: { title: string; chapter: string; from: number; to: number }[]
   model: string
   progress?: ConversionProgress
   pages: { number: number; status: string; model?: string; error?: string }[]
@@ -124,11 +124,20 @@ export function VisionTranscription({
           <span role="status" className="visionWorking">
             {progress?.active === false
               ? 'Stopping…'
-              : `Transcribing ${progress ? `page ${Math.min(progress.total,progress.done + progress.failed+1)} of ${progress.total}` : 'pages'}…`}
+              : `Transcribing ${progress ? `page ${Math.min(progress.total, progress.done + progress.failed + 1)} of ${progress.total}` : 'pages'}…`}
           </span>
           {progress && (
-            <div className="scanTrack" role="progressbar" aria-label="Transcription progress" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done+progress.failed}>
-              <div style={{width:`${100*(progress.done+progress.failed)/progress.total}%`}}/>
+            <div
+              className="scanTrack"
+              role="progressbar"
+              aria-label="Transcription progress"
+              aria-valuemin={0}
+              aria-valuemax={progress.total}
+              aria-valuenow={progress.done + progress.failed}
+            >
+              <div
+                style={{ width: `${(100 * (progress.done + progress.failed)) / progress.total}%` }}
+              />
             </div>
           )}
           <button disabled={busy || progress?.active === false} onClick={() => void send('cancel')}>
@@ -139,7 +148,13 @@ export function VisionTranscription({
         source &&
         total > done &&
         (quote ? (
-          <div className="visionQuote" ref={reviewPanel} tabIndex={-1} role="group" aria-label="Confirm paid transcription">
+          <div
+            className="visionQuote"
+            ref={reviewPanel}
+            tabIndex={-1}
+            role="group"
+            aria-label="Confirm paid transcription"
+          >
             <strong>Review before sending</strong>
             <small>
               {quote.pages} {quote.pages === 1 ? 'page' : 'pages'} · OpenRouter ·{' '}
@@ -176,10 +191,19 @@ export function VisionTranscription({
           </div>
         ) : (
           <>
-            {source.outline.length>1&&<label className="visionOptions">Section<select value="" disabled={!canEdit} onChange={e=>select(e.target.value)}>
-              <option value="">Fill page range…</option>
-              {source.outline.map(x=><option key={x.from} value={`${x.from}-${x.to}`}>{x.chapter} {x.title} · {x.from}–{x.to}</option>)}
-            </select></label>}
+            {source.outline.length > 1 && (
+              <label className="visionOptions">
+                Section
+                <select value="" disabled={!canEdit} onChange={(e) => select(e.target.value)}>
+                  <option value="">Fill page range…</option>
+                  {source.outline.map((x) => (
+                    <option key={x.from} value={`${x.from}-${x.to}`}>
+                      {x.chapter} {x.title} · {x.from}–{x.to}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="visionOptions">
               <label>
                 Vision model
