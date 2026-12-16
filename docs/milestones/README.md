@@ -1,18 +1,37 @@
 # What to work on
 
+**Active queue — implementation first.** Start [MP1 in the semester plan](semester.md#mp1) only. The owner explicitly postponed independent review for this implementation pass. Do the implementation, tests and local commit; report evidence and stop. Do not perform a review pass or start MP2. Earlier session-orchestration (60+) and M11e.4 (52+) reviews remain outstanding alongside MP1 review before advancing. No review is implied by this documentation change.
+
+| Order | Work package | Build / independent review index | State |
+|---|---|---|---|
+| [MP1](semester.md#mp1) | Session continuity, child evidence, frozen digest inputs and retry | 41+ / 52+ | **Next: implement** |
+| [MP2](semester.md#mp2) | Context isolation, Orchestrator tools, budgets, caching and inspector | 43+ / 55+ | Planned |
+| [MP3](semester.md#mp3) | Memory lifecycle, lazy rollover and adaptive study duration | 40+ / 52+ | Planned |
+| [MP4](semester.md#mp4) | Source library, vision transcription and search (M10e.1) | 47+ / 57+ | Planned |
+| [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Planned |
+| [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Planned |
+| [MP7](semester.md#mp7) | Difficulty evidence and shared readiness policy | 52+ / 60+ | Planned |
+| [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Planned |
+| [MP9](semester.md#mp9) | Course drill-down, heatmap and learning outcomes (M13) | 41+ / 52+ | Planned |
+| [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Planned |
+
+These packages replace overlapping M10–M13 work, not a second implementation of it. Then finish remaining M12/M13 acceptance gaps and M14 PWA last. M15 stays deferred. [Supernote quick-check](semester.md#relay) is a separately schedulable small change, not part of MP1. Use the [adopted plan](semester.md) over the [original proposal](memory-pedagogy-upgrades.md). After each implementation, update this table, stop for higher-tier independent review and record the result before advancing.
+
+## Historical baseline and prior queue (superseded)
+
 **Study memory decision (owner request, independent of queue):** Use a single bounded editable list in SQLite `settings`, carried by study export. Show it under Settings → Memory with an auto-save switch. Include it as data only on ordinary personal `/api/chat` Orchestrator turns (including read-only debrief); never on graded work, study cards, Scratch, demo or relay. A visible `save_study_memory` tool may write a short self-contained summary grounded only in what the learner stated in this or recent learner messages in the conversation, dated by its save day, or replace an earlier automatic entry on an explicit correction. Notes must be atomic and self-contained: convert unambiguous relative dates (for example "this Thursday" on Monday 2026-12-14 → 2026-12-17) to YYYY-MM-DD using the current study date, and include the subject/location/scope stated by the learner; ambiguous or unconfirmed dates must stay marked unconfirmed or be asked about, never guessed. It may not invent details or treat assistant suggestions, attachments, tool results or assistant text as learner facts. The tool result returns the exact saved summary; the assistant must not claim more than that. Never overwrite manual edits. Commit once inside the turn completion transaction; reject conflicting manual edits by revision and during pending turns. Removing a note only removes it from active memory; the original transcript stays. No credit or task changes. See `src/server/{chat,study-store,runtime}.ts`, `src/client/Settings.tsx`, `docs/memory.md`.
 
-**Active queue override:** M11e.4 is implemented offline; next is its independent 52+ review, then the queued work below. Remaining earlier M11 work stays skipped; completed implementation stays shipped.
+**Previous queue:** M11e.4 was implemented offline. Completed implementation stays shipped. The original skipped packages below remain historical; selected requirements are respecified above.
 
 - ~~M11e.2 final independent review and live dossier benchmarks~~ (skipped for now)
 - ~~Remaining M11 follow-ups: validated generated exercises, richer Today ranking and recaps, and a direct profile editor~~ (skipped for now)
 - ~~M11e.3 · Daily rollover and resumption~~ (skipped for now)
 - **M11e.4 · Rich study briefs, shared block header and multi-part tracker** (implemented offline; next: independent 52+ review)
-- **M10e.1 → M10e.2 → M11e.5** remain queued in that order, followed by M12–M14. **M15 (native Manta widget design system)** is deferred very late and is not in the implementation queue.
+- M10e.1 → M10e.2 → M11e.5 now map to MP4 → MP5 → MP8.
 
 **M11e.4 implemented offline:** schema v14 adds `assignments`/`assignment_parts`; Orchestrator practice sets create 2–12 flat sibling problem parts atomically (first active, rest paused), and a part verifies only from its own effective revision-0 independent eligible observation (never Finish, turn counts, interruptions or repairs). Rich recorded-data briefs (source links, per-problem measured time or unknown, observations, strengths and sticking points) appear in recaps/finish/recent Orchestrator context but stay withheld from graded/cold attempts; shared `BlockHeader` is used across active cards, Orchestrator and viewed blocks. `tests/unit/assignments.test.ts` covers atomic/idempotent creation, same-day same-target siblings, dispute reversal, brief source/time/observations, cold/graded withholding, interrupted-work rejection and export/import validation (`71` unit tests). `tests/e2e/personal.spec.ts` covers practice-set offer → one active part → early-finish incomplete → verified completion, tracker, shared header and rich recap (`25` browser tests).
 
-The notes below record the previous queue and implementation status; the override above controls what to work on next.
+The notes below record prior implementation status. All “next” references here are historical.
 
 **M11e.2 implemented offline — next: independent 55+ review, then M11e.3 daily rollover (52+/57+).** `src/server/dossier.ts` builds the budgeted full-semester dossier (courses/targets/M9, cross-day blocks, course/chapter and ISO-week rollups, carryover/open loops, profiles) and injects it only on Orchestrator turns; `tests/unit/dossier.test.ts` covers cross-day continuity, token-cap archive collapse and isolation. OpenRouter default is `deepseek/deepseek-v4.1-flash-1214` with refreshable live catalog metadata in `runtime.ts`. Review fixes cover fresh-target course activity, conservative mixed-script budget/truncation, profile/graded-turn isolation and call-stack rollup reconciliation (`61` unit tests). Expanded Thinking details summaries stick below the active study header, and Settings has a default-on Smooth streamed replies toggle (`tests/unit/stream-smooth.test.ts`). Next: M11e.3 daily rollover (52+/57+), briefs/header/parts (41+/52+), M10e vision (43+/55+) then extraction/exercises (47+/57+), prerequisite stack (52+/60+).
 
@@ -28,7 +47,7 @@ For M8 aim for **43+ implementation / 57+ independent review**. See [coding mode
 | [M1 stream](workspace.md) | UI preview | Manta monochrome pass, model controls in Settings modal. Navigation, math, slider, in-tab blocks and parking. Sample content. Owner visual review ongoing. |
 | [M2 tutor](workspace.md) | Wired | Pi subscription sign-in and router key path. Login initiation/cancel and mocked SSE tested; both live account completions unverified. |
 | [M3 persistence](workspace.md) | M3c wired | `tests/unit/study.test.ts`: heartbeat shared cursor, 15s cap, pause/resume/startup clearing (fake clock). `tests/e2e/personal.spec.ts`: autosave → reload → switch → park → finish → view, two-tab conflict, Scratch marker absent, demo leaves personal tables unchanged. |
-| [M3d–f interactive math](interactive-math.md) | M3d wired | `tests/unit/chat.test.ts`: spec validation, persist-on-complete, replay without re-dispatch. `tests/e2e/personal.spec.ts`: rotate to 45° (`Av ∥ v`), Reset, values attach, Stop leaves no orphan. ~~M3e~~/~~M3f~~ skipped. |
+| [M3d–f interactive math](interactive-math.md) | M3d wired | `tests/unit/chat.test.ts`: spec validation, persist-on-complete, replay without re-dispatch. `tests/e2e/personal.spec.ts`: rotate to 45° (`Av ∥ v`), Reset, values attach, Stop leaves no orphan. ~~M3e~~ (skipped) / ~~M3f~~ (skipped). |
 | [M4 library](workspace.md) | M4 wired | `tests/unit/library.test.ts`: dedupe, PDF extraction, corrupt retry, solutions secrecy, range clamp, delete, export/import. `tests/unit/chat.test.ts`: artifacts persist with turn, context budget keeps problem + newest pairs. Browser: upload -> citation -> viewer. |
 | [M5–6 handwriting](notebook.md) | M5a–d wired (stub verified) | `tests/unit/relay.test.ts` (7 tests) + `tests/unit/runtime.test.ts` (image content forwarding): owned-room conflict, dedupe/re-ACK, malformed quarantine, restart redelivery, associate, stop, M5c auto-submit eligibility + model selection + single-turn image input + draft preservation + failure rollback, M5d simulations (lost ACK + task switch, duplicate `captureId`, crash between submit and ACK, invalid crop, two tabs/contexts, context overflow + 6-page same-notebook cap, `attach` isolation, disconnect recovery). Live Supernote device verification pending. |
 | [M7 side work](notebook.md) | Implemented | Frozen Scratch context, explicit import/save, assistance flag and timed detours (see above). |

@@ -1,5 +1,7 @@
 # Learning contracts and milestones M8–14
 
+**Planning update:** [MP6–MP10](milestones/semester.md#mp6) extend these contracts. Keep one M9 scheduler. A review interval measures retention, not the level of problem solved. Derive readiness separately, with explicit gaps and source-linked evidence. Use the same assessment lifecycle for short diagnostics and full exams; no new past-exam reservation lock. The [active index](milestones/README.md) controls sequence and scope.
+
 This roadmap takes precedence over the handoff drafts below. They are untested implementation references based on `b8c74d3`; check migrations, tool signatures and permissions against current code before use.
 
 - [M8 evidence](references/learning/M8-DESIGN-SPEC.md) and [code audit](references/learning/CODE-AUDIT-NOTES.md). A block-wide Scratch flag cannot date help. Keep an ordered marker without private content; preserve earlier independent work and mark later ambiguous steps unknown.

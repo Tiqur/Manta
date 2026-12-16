@@ -2,6 +2,8 @@
 
 ## Why this product exists
 
+Manta takes responsibility for organizing a semester: deciding what to learn, revisit, test and postpone within the time available. The learner should be able to open the stream and start useful work without maintaining a dashboard. Preserve original exchanges as evidence to inspect, but let them leave the active prompt. Rebuild bounded, role-specific context from SQLite. Session narratives, editable course briefs and learner notes help explain decisions; none can certify competence. Derive retention, demonstrated difficulty and assessment readiness separately from the same effective observations. See the [semester roadmap](milestones/semester.md) for planned changes.
+
 The learner can follow advanced explanations but may lose time choosing a first move, parsing a symbol, or completing proof obligations. These are hypotheses to test. Start with purpose and types, use small examples/nonexamples and one question at a time. Preserve time for breadth. Prefer a fresh delayed check to a congratulatory mastery label. Read `STUDY-PLAN.md` sections 3–4 for pedagogy and 10–11 for help policy.
 
 ## Current executable boundary
@@ -10,7 +12,7 @@ The learner can follow advanced explanations but may lose time choosing a first 
 
 Normal SSE starts with accepted IDs and revision, then deltas and a terminal turn committed before delivery. Replay reads the existing turn as JSON. Stop commits before aborting Pi; disconnect or restart interrupts pending work. A lost upstream answer cannot be reconstructed before local commit. Server auth uses Pi provider factories, catalog and credential refresh. No model is guaranteed by name. Never silently switch providers, spend twice on retry, or expose credential values, private reasoning or raw upstream errors to tool activity. Show useful tool actions, citations and concise conclusions.
 
-## Destination, in implementation order
+## Architectural direction
 
 1. One Fastify process, one local user. Use `node:sqlite` for `data/study.sqlite` and managed files for originals. Keep auth separate from study exports. Enable foreign keys, transactional versioned migrations and a restore test before migrations touch real records. Store instants in UTC and schedule by explicit local study date. One writer works here; don't add a queue service.
 2. Treat the unified stream as **presentation**. A durable block has a goal, mode, checkpoint and budget. Its ordered messages and source references stay inspectable. Rebuild prompts from the relevant state: always preserve the problem, permitted aids and current draft/attempt before recent turns. Summaries are derived. Planning sees due targets and unfinished checkpoints, not every transcript. A detour sees its obstacle and return point. Don't put worked examples immediately ahead of cold tests.
