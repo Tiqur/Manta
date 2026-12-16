@@ -141,7 +141,7 @@ test('tutor attaches image content parts only to the single prompted turn', asyn
 
 
 test('tutor registers offer_task in the prompt and tool list only when enabled', async () => {
-  const seen: { text: string; tools: string[] }[] = []
+  const seen: { text: string; tools: string[]; descriptions: string }[] = []
   const fakeModel = {
     id: 'tools-test',
     name: 'Tools Test',
@@ -156,13 +156,14 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
   }
   const models = {
     getModel: () => fakeModel,
-    streamSimple: (_model: unknown, context: { messages: { role: string; content: unknown; toolsAdded?: { name: string }[] }[] }) => {
+    streamSimple: (_model: unknown, context: { messages: { role: string; content: unknown; toolsAdded?: { name: string; description?: string }[] }[] }) => {
       const system = context.messages.filter((m) => m.role === 'system')
       seen.push({
         text: system
           .map((m) => (typeof m.content === 'string' ? m.content : ''))
           .join('\n'),
         tools: system.flatMap((m) => (m.toolsAdded ?? []).map((tool) => tool.name)),
+        descriptions: system.flatMap((m) => (m.toolsAdded ?? []).map((tool) => tool.description ?? '')).join('\n'),
       })
       const stream = createAssistantMessageEventStream()
       const msg = {
@@ -228,6 +229,12 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
   expect(seen[0].text).toContain('call offer_study_card')
   expect(seen[0].text).toContain('NEVER put definitions')
   expect(seen[0].text).toContain('already in your context')
+  expect(seen[0].text).toContain('even when the learner explicitly asks')
+  expect(seen[0].text).toContain('draw ASCII/LaTeX art')
+  expect(seen[0].text).toContain('yield immediately by offering a lesson study card')
+  expect(seen[0].descriptions).toContain('never answers, explains, illustrates or draws these in chat')
+  expect(seen[0].text).not.toContain('When explicitly asked to teach or give a full solution, do so')
+  expect(seen[0].text).not.toContain('For worked math')
   expect(seen[0].tools).toEqual(expect.arrayContaining(['offer_task', 'propose_profile_update']))
   expect(artifacts).toEqual([])
   await tutor(
@@ -241,6 +248,7 @@ test('tutor registers offer_task in the prompt and tool list only when enabled',
   )
   expect(seen[1].text).not.toContain('offer_task')
   expect(seen[1].text).not.toContain('propose_profile_update')
+  expect(seen[1].text).toContain('When explicitly asked to teach or give a full solution, do so')
   expect(seen[1].tools).not.toContain('offer_task')
   expect(seen[1].tools).not.toContain('propose_profile_update')
 })
