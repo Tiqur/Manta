@@ -19,6 +19,7 @@ Personal app for one applied math student. Success = solving new problems indepe
 ## Invariants
 
 - Manta carries the semester's organization: the learner should be able to show up and study. Preserve the searchable record; rebuild bounded context for each role. Keep unresolved issues linked to original work rather than summarizing summaries indefinitely.
+- Plan from the [living curriculum](docs/milestones/course-intelligence.md). Uploads are evidence for scope; the learner can correct it in chat or on the course page throughout the semester. Map the outline early, detail skills near use, keep gaps visible. Lecture pace, study activity and demonstrated readiness are different. The course page explains the plan; never require dashboard upkeep to study.
 - Effective evidence outranks prose. Learner statements, tutor hypotheses and demonstrated performance are distinct. Retention, difficulty and exam readiness answer different questions; derive them from one evidence policy. See the [active roadmap](docs/milestones/README.md) for scope and review gates.
 - Finish saves; it never grants mastery. Help matters at the step it supplied. Missing work is unknown. A graph edge alone grants no credit. Only one review algorithm.
 - No scratch transcript in durable history unless explicitly saved. A strict exam has no tutoring escape through another surface. Don't send notebook images from a preview action.

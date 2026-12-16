@@ -163,11 +163,17 @@ Measure outcomes from comparable opportunities, not chat volume. Show numerator,
 
 **Pass:** filtered totals reconcile on a fixed mixed course with unknown and excluded targets, no follow-up, corrected verdict and empty chapter. Test both heatmap modes and navigation back to active study without losing drafts. A dashboard action must change what the learner can study next.
 
+## MP9a–f · Course intelligence & semester planning
+
+The [implementation handoff](course-intelligence.md) is part of this plan. MP9 measures evidence on mapped targets. It cannot tell whether the right content was mapped. Before timed diagnostics, establish an editable course outline that includes untouched sections and topics learned outside the files. Let the learner correct it naturally as lectures progress. Use that same scope to explain the next feasible study action across courses.
+
+Sequence: **a** clickable flow and owner approval → **b** manual workspace and shared scope → **c** initial build and incremental materials → **d** chat updates → **e** detailed skills near use → **f** adaptive planning. These decisions supersede the drawer, standalone Brief, per-target acceptance and sample-only setup UX of MP4–5. Retain their source, cost and confirmation safeguards, MP6 calendar semantics, MP7–9 evidence and review rules. No second planner or readiness score.
+
 ## MP10
 
 **Timed diagnostics and realistic exams** — tracks 4.3, 6.7 and [M12](../learning.md#m12--realistic-exams). One server-enforced sitting engine for 15-minute quizzes and full exams. Map the proposal's submitted state to frozen timed answers; keep optional unaided extension and assisted review separate. Never build a second mock-only grading ledger.
 
-1. Generate 2–4 fresh unlabeled problems for a short diagnostic using accepted scope and exam style. Validate source exposure, target mapping, solvability, time and supported difficulty before starting. Preserve a pre-sitting MP7 snapshot. No answer key, hidden target hints or profile sent to the sitting client. Begin time only when the set is ready.
+1. Generate 2–4 fresh unlabeled problems for a short diagnostic using accepted scope and exam style. Use the MP9f scope projection; disclose unmapped or uncertain sections and label subset diagnostics accordingly. Validate source exposure, target mapping, solvability, time and supported difficulty before starting. Preserve a pre-sitting MP7 snapshot and scope revision. No answer key, hidden target hints or profile sent to the sitting client. Begin time only when the set is ready.
 2. Persist server start/deadline and answer versions. Enforce cutoff at every read/write and on restart. Block tutoring, history, Scratch, library, solution access, relay auto-submit and other assistance paths server-side while sitting, including other tabs. Stage late paper separately as unverified. Never let late saves replace frozen work.
 3. Grade frozen originals through the shared evidence path, idempotently and atomically. No hardcoded `independent` or `exam` from timing alone. Distinguish missing, incomplete and observed pacing failure. Retry failed grading without duplicating credit. Preserve evidence through disputes. Show timed vs extension vs assisted recovery, source-linked first lost step and next checks. Connect MP9 calibration.
 

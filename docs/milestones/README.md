@@ -13,7 +13,15 @@
 | [MP7](semester.md#mp7) | Difficulty evidence and shared readiness policy | 52+ / 60+ | Reviewed · first-turn binding, question boundaries and exam expiry tightened |
 | [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Reviewed · mixed recall, one-hop diagnostic guidance, advisory briefing check; semantic plan validation pending |
 | [MP9](semester.md#mp9) | Course drill-down, heatmap and learning outcomes (M13) | 41+ / 52+ | Implemented offline · next: independent 52+ review |
+| [MP9a](course-intelligence.md#mp9a) | Course workspace · clickable semester walkthrough | 41+ / 52+ | Planned after MP9 review · owner approves flow before MP9b |
+| [MP9b](course-intelligence.md#mp9b) | Editable curriculum, course page and shared scope | 52+ / 57+ | Planned |
+| [MP9c](course-intelligence.md#mp9c) | Build course from materials and reconcile new sources | 47+ / 57+ | Planned |
+| [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Planned |
+| [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Planned |
+| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Planned · gate before timed diagnostics |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Planned |
+
+**Course intelligence & semester planning** is the next product priority after MP9 review. [Read the rationale, shared rules and assigned slice](course-intelligence.md) before work on MP9a–f. The first assignment is a prototype only. Keep MP10's number and gate; don't start it on the strength of a populated heatmap.
 
 These packages replace overlapping M10–M13 work, not a second implementation of it. Then finish remaining M12/M13 acceptance gaps and M14 PWA last. M15 stays deferred. [Supernote quick-check](semester.md#relay) is a separately schedulable small change, not part of MP1. Use the [adopted plan](semester.md) over the [original proposal](memory-pedagogy-upgrades.md). After each implementation, update this table, stop for higher-tier independent review and record the result before advancing.
 
