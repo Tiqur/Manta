@@ -239,6 +239,14 @@ async function setup(holdVisual?: Promise<void>, options: {
         emit('Confirm the task change.')
         return
       }
+      if (last.startsWith('remove test tasks: ')) {
+        for (const id of last.slice('remove test tasks: '.length).split(',')) {
+          const result = await toolKit?.taskChange?.execute('change', { id, operation: 'delete' })
+          if (!result || result.isError) throw Error('Task change rejected')
+        }
+        emit('Confirm the deletion cards to remove those tasks. Nothing has been deleted yet.')
+        return
+      }
       if (last.startsWith('remove queued lesson: ')) {
         if (!toolKit?.cardArchive) throw Error('Card archive tool not enabled')
         const result = await toolKit.cardArchive.execute('archive', {
@@ -1978,6 +1986,71 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await page.reload()
     await expect(planner.getByText('Test task 3', { exact: true })).toBeVisible()
     await expect(checkbox).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('Multiple task changes combine into one selectable confirmation card', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    const titles = ['Batch task 1', 'Batch task 2', 'Batch task 3', 'Batch task 4']
+    for (const title of titles)
+      await app.inject({ method: 'POST', url: '/api/today', payload: { action: 'add', title } })
+    const before = (await app.inject('/api/today')).json()
+    const ids = before.tasks.map((task: { id: string }) => task.id)
+    expect(ids).toHaveLength(4)
+    await page.goto(url)
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill(`remove test tasks: ${ids.join(',')}`)
+    await composer.press('Enter')
+    await expect(
+      page.getByText(
+        'Confirm the deletion cards to remove those tasks. Nothing has been deleted yet.',
+      ),
+    ).toBeVisible()
+    const card = page.getByLabel('Suggested task changes')
+    await expect(card).toBeVisible()
+    await expect(page.getByLabel('Suggested task change', { exact: true })).toHaveCount(0)
+    await expect(card.getByRole('checkbox')).toHaveCount(5)
+    const selectAll = card.getByRole('checkbox', { name: 'Select All' })
+    const boxes = titles.map((title) =>
+      card.getByRole('checkbox', { name: `Remove task ${title}` }),
+    )
+    await expect(selectAll).toBeChecked()
+    for (const box of boxes) await expect(box).toBeChecked()
+    await expect(card.getByRole('button', { name: 'Remove selected (4)' })).toBeVisible()
+
+    await boxes[1].uncheck()
+    await expect(selectAll).not.toBeChecked()
+    await expect(card.getByRole('button', { name: 'Remove selected (3)' })).toBeVisible()
+
+    await selectAll.check()
+    await expect(selectAll).toBeChecked()
+    for (const box of boxes) await expect(box).toBeChecked()
+
+    await selectAll.click()
+    await expect(selectAll).toBeChecked()
+    for (const box of boxes) await expect(box).toBeChecked()
+
+    await boxes[1].uncheck()
+    await expect(selectAll).not.toBeChecked()
+    await card.getByRole('button', { name: 'Remove selected (3)' }).click()
+    await expect(card.getByText('Applied', { exact: true })).toHaveCount(3)
+    await expect(boxes[1]).not.toBeChecked()
+    const remaining = (await app.inject('/api/today')).json()
+    expect(remaining.tasks.map((task: { title: string }) => task.title)).toEqual(['Batch task 2'])
+
+    await expect(selectAll).not.toBeChecked()
+    await selectAll.check()
+    await expect(selectAll).toBeChecked()
+    await expect(boxes[1]).toBeChecked()
+    await card.getByRole('button', { name: 'Remove selected (1)' }).click()
+    await expect(card.getByRole('button', { name: 'Applied' })).toBeDisabled()
+    expect((await app.inject('/api/today')).json().tasks).toEqual([])
   } finally {
     app.server.closeAllConnections()
     await app.close()

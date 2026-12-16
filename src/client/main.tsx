@@ -54,6 +54,7 @@ import {
   type PageMark,
   type RoleOverrides,
   type StudyQueueItem,
+  type TaskChange,
   type TaskOffer,
   type ProfileOffer,
   type TurnAttachment,
@@ -248,6 +249,144 @@ function TaskChangeCard({ change, refresh }: {
     }}>{state === 'saved' ? 'Applied' : state === 'saving' ? 'Applying…' : label}</button>
     {state === 'error' && <p role="alert">Could not update this task.</p>}
   </article>
+}
+
+function TaskChangeGroupCard({ changes, refresh }: {
+  changes: TaskChange[]
+  refresh?: () => void
+}) {
+  const [selected, setSelected] = useState<Set<number>>(
+    () => new Set(changes.map((_, i) => i)),
+  )
+  const [applied, setApplied] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const selectable = changes.map((_, i) => i).filter((i) => !applied.has(i))
+  const chosen = selectable.filter((i) => selected.has(i))
+  const allSelected = selectable.length > 0 && selectable.every((i) => selected.has(i))
+  const allApplied = applied.size === changes.length
+  const operation =
+    chosen.length > 0 && chosen.every((i) => changes[i].operation === changes[chosen[0]].operation)
+      ? changes[chosen[0]].operation
+      : undefined
+  const actionLabel =
+    operation === 'delete'
+      ? `Remove selected (${chosen.length})`
+      : operation === 'done'
+        ? `Mark selected done (${chosen.length})`
+        : operation === 'reopen'
+          ? `Reopen selected (${chosen.length})`
+          : `Apply selected (${chosen.length})`
+  async function apply() {
+    if (!refresh || busy || !chosen.length) return
+    setBusy(true)
+    setError('')
+    const targets = chosen.map((i) => ({ index: i, change: changes[i] }))
+    const results = await Promise.allSettled(
+      targets.map(({ change }) =>
+        api('today', { action: 'manage', id: change.id, operation: change.operation }),
+      ),
+    )
+    const done = results.flatMap((result, k) =>
+      result.status === 'fulfilled' ? [targets[k].index] : [],
+    )
+    const failed = results.length - done.length
+    if (done.length) {
+      setApplied((current) => new Set([...current, ...done]))
+      refresh()
+    }
+    if (failed) setError(`Could not update ${failed} selected task${failed === 1 ? '' : 's'}.`)
+    setBusy(false)
+  }
+  return (
+    <article className="studyCard taskChangeGroup" aria-label="Suggested task changes">
+      <div className="taskChangeHeader">
+        <small>Suggested task changes · {changes.length}</small>
+        <label className="taskChangeSelectAll">
+          <input
+            type="checkbox"
+            checked={allSelected}
+            disabled={!refresh || busy || !selectable.length}
+            onChange={(event) => {
+              if (!event.target.checked) {
+                // Clicking an already-checked Select All is a no-op.
+                setSelected((current) => new Set(current))
+                return
+              }
+              setSelected(new Set(selectable))
+            }}
+          />
+          <span>Select All</span>
+        </label>
+      </div>
+      <ul className="taskOfferList taskChangeList">
+        {changes.map((change, i) => {
+          const label = { done: 'Mark done', reopen: 'Reopen', delete: 'Remove task' }[
+            change.operation
+          ]
+          const isApplied = applied.has(i)
+          return (
+            <li key={`${i}-${change.id}-${change.operation}`}>
+              <label className="taskOfferItem taskChangeItem">
+                <input
+                  type="checkbox"
+                  aria-label={`${label} ${change.title}`}
+                  checked={selected.has(i)}
+                  disabled={!refresh || busy || isApplied}
+                  onChange={(event) =>
+                    setSelected((current) => {
+                      const next = new Set(current)
+                      if (event.target.checked) next.add(i)
+                      else next.delete(i)
+                      return next
+                    })
+                  }
+                />
+                <span>
+                  <small>{label}</small>
+                  <span className={isApplied ? 'taskOfferDone' : undefined}>{change.title}</span>
+                </span>
+                {isApplied && <small className="taskChangeApplied">Applied</small>}
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+      <div className="taskChangeFooter taskOfferFooter">
+        <button
+          className="primary"
+          disabled={!refresh || busy || allApplied || !chosen.length}
+          onClick={() => void apply()}
+        >
+          {allApplied ? 'Applied' : busy ? 'Applying…' : actionLabel}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </article>
+  )
+}
+
+type ArtifactGroup =
+  | { key: string; artifact: NonNullable<Message['artifact']> }
+  | { key: string; taskChanges: TaskChange[] }
+
+function groupArtifacts(
+  artifacts: NonNullable<Message['briefing']>['artifacts'],
+): ArtifactGroup[] {
+  const list = artifacts ?? []
+  const changes = list.filter((artifact): artifact is TaskChange => artifact.type === 'task-change')
+  const firstChange = changes.length
+    ? list.findIndex((artifact) => artifact.type === 'task-change')
+    : -1
+  const groups: ArtifactGroup[] = []
+  list.forEach((artifact, j) => {
+    if (artifact.type === 'task-change') {
+      if (j === firstChange) groups.push({ key: `${j}-task-change`, taskChanges: changes })
+      return
+    }
+    groups.push({ key: `${j}-${artifact.type}`, artifact })
+  })
+  return groups
 }
 
 function CardArchiveCard({ change, refresh }: {
@@ -839,25 +978,39 @@ function Turns({
             progress={m.progress}
             onStop={m.briefing.live ? onStop : undefined}
           >
-            {(m.briefing.artifacts ?? []).map((artifact, j) => (
-              <ArtifactView
-                key={`${j}-${artifact.type}`}
-                artifact={artifact}
-                onOpen={onOpenCitation}
-                onOpenNotebook={onOpenNotebook}
-                onOpenAnnotations={onOpenAnnotations}
-                onStartCard={onStartCard}
-                onAddTasks={onAddTasks}
-                onSaveProfile={onSaveProfile}
-                onTaskChanged={onTaskChanged}
-                onCardArchived={onCardArchived}
-              />
-            ))}
+            {groupArtifacts(m.briefing.artifacts).map((group) =>
+              'taskChanges' in group ? (
+                group.taskChanges.length === 1 ? (
+                  <TaskChangeCard key={group.key} change={group.taskChanges[0]} refresh={onTaskChanged} />
+                ) : (
+                  <TaskChangeGroupCard key={group.key} changes={group.taskChanges} refresh={onTaskChanged} />
+                )
+              ) : (
+                <ArtifactView
+                  key={group.key}
+                  artifact={group.artifact}
+                  onOpen={onOpenCitation}
+                  onOpenNotebook={onOpenNotebook}
+                  onOpenAnnotations={onOpenAnnotations}
+                  onStartCard={onStartCard}
+                  onAddTasks={onAddTasks}
+                  onSaveProfile={onSaveProfile}
+                  onTaskChanged={onTaskChanged}
+                  onCardArchived={onCardArchived}
+                />
+              ),
+            )}
           </SessionBriefingWidget>
         )}
         {!m.briefing && m.visual && <Visual spec={m.visual} onAsk={onVisualAsk} />}
         {!m.briefing && m.visualPending && <VisualSkeleton label="Generating interactive visual" />}
-        {!m.briefing && m.artifact && (
+        {!m.briefing && m.taskChanges?.length ? (
+          m.taskChanges.length === 1 ? (
+            <TaskChangeCard change={m.taskChanges[0]} refresh={onTaskChanged} />
+          ) : (
+            <TaskChangeGroupCard changes={m.taskChanges} refresh={onTaskChanged} />
+          )
+        ) : !m.briefing && m.artifact ? (
           <ArtifactView
             artifact={m.artifact}
             onOpen={onOpenCitation}
@@ -869,7 +1022,7 @@ function Turns({
             onTaskChanged={onTaskChanged}
             onCardArchived={onCardArchived}
           />
-        )}
+        ) : null}
         {!m.briefing && (m.summary !== undefined ? (
           <details className="reason thinkingDetails">
             <summary className={!m.text ? 'thinking' : ''}>
@@ -881,7 +1034,8 @@ function Turns({
           !m.text &&
           !m.visual &&
           !m.visualPending &&
-          !m.artifact && (
+          !m.artifact &&
+          !m.taskChanges?.length && (
             <span className="thinking" role="status">
               {m.progress || 'Thinking'}
             </span>

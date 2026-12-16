@@ -115,6 +115,14 @@ export async function fixture() {
       emit('### Diagnosis\n- Eigenvalue definition is due today and only recognition was observed so far.\n- Prior work shows active time, not independent mastery.\n\n### Today\'s strategy & what we\'re deferring\nStart with a short recall of the definition, then prove the diagonalizability criterion. Defer longer matrix computations until the definition is secure.\n\n### Step 1\nBegin with a concise eigenvalue definition warmup.')
       return
     }
+    if (last.startsWith('remove tasks: ')) {
+      for (const id of last.slice('remove tasks: '.length).split(',')) {
+        const result = await toolKit?.taskChange?.execute('change', { id, operation: 'delete' })
+        if (!result || result.isError) throw Error('Task change rejected')
+      }
+      emit('Confirm the deletion cards to remove those tasks. Nothing has been deleted yet.')
+      return
+    }
     if (last === 'Help me practice cancellation.') {
       toolKit?.onArtifact?.({
         type: 'study-card', kind: 'lesson', topic: 'Removable limits',

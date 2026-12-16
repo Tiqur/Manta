@@ -328,6 +328,57 @@ test('session orchestration surfaces', async ({ page }) => {
   }
 })
 
+test('batched task change surfaces', async ({ page }) => {
+  const batch = await fixture()
+  try {
+    const titles = [
+      'Vector spaces and subspaces: one example and two nonexamples',
+      'Groups: definition with examples and nonexamples',
+      'Span and linear independence in R^3',
+      'Real numbers and order: sup/inf proof practice',
+      'Subgroups and cosets: subgroup test proof',
+      'Bases and dimension: prove a set is a basis',
+      'Sequences: epsilon-N limit proof, one concrete example first',
+      "Lagrange's theorem: proof via cosets",
+      'Linear maps and matrices: rank-nullity on a small example',
+      'Determinants: multilinear expansion warmup',
+      'Eigenvalues: diagonalizability criterion recall',
+    ]
+    for (const title of titles)
+      await batch.app.inject({ method: 'POST', url: '/api/today', payload: { action: 'add', title } })
+    const today = (await batch.app.inject({ method: 'GET', url: '/api/today' })).json()
+    const ids = today.tasks
+      .filter((task: { title: string }) => titles.includes(task.title))
+      .map((task: { id: string }) => task.id)
+    expect(ids).toHaveLength(titles.length)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(batch.url)
+    await send(page, `remove tasks: ${ids.join(',')}`)
+    const card = page.getByLabel('Suggested task changes')
+    await expect(card).toBeVisible()
+    await card.scrollIntoViewIfNeeded()
+    await shot(page, 'batch/01-task-changes')
+    await card.getByRole('checkbox', { name: `Remove task ${titles[1]}` }).uncheck()
+    await expect(card.getByRole('checkbox', { name: 'Select All' })).not.toBeChecked()
+    await shot(page, 'batch/02-task-changes-partial')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await card.scrollIntoViewIfNeeded()
+    await shot(page, 'batch/03-task-changes-mobile')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    for (const theme of ['dracula', 'nord', 'gruvbox']) {
+      await page.evaluate((id) => localStorage.setItem('manta-theme', id), theme)
+      await page.reload()
+      await expect(page.getByLabel('Suggested task changes')).toBeVisible()
+      await page.getByLabel('Suggested task changes').scrollIntoViewIfNeeded()
+      await shot(page, `batch/04-task-changes-${theme}`)
+    }
+  } finally {
+    batch.app.server.closeAllConnections()
+    await batch.app.close()
+    rmSync(batch.dir, { recursive: true, force: true })
+  }
+})
+
 test('study loop with independent drafts and an unfinished problem', async ({ page }) => {
   const loop = await fixture()
   try {

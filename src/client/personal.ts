@@ -11,6 +11,7 @@ import type {
   StudyBrief,
   StudyQueueItem,
   Submission,
+  TaskChange,
   Turn,
   TurnAttachment,
 } from '../shared/chat.ts'
@@ -679,7 +680,14 @@ export function usePersonal(
           show((rows) => {
             let idx = -1
             rows.forEach((m, i) => {
-              if (m.role === 'assistant' && !m.visual && !m.artifact && !m.visualPending) idx = i
+              if (
+                m.role === 'assistant' &&
+                !m.visual &&
+                !m.artifact &&
+                !m.taskChanges?.length &&
+                !m.visualPending
+              )
+                idx = i
             })
             if (idx < 0)
               return [
@@ -736,6 +744,18 @@ export function usePersonal(
                   : m,
               ),
             )
+            return
+          }
+          if (artifact.type === 'task-change') {
+            show((rows) => {
+              const last = rows.at(-1)
+              if (last?.role === 'assistant' && last.taskChanges)
+                return [
+                  ...rows.slice(0, -1),
+                  { ...last, taskChanges: [...last.taskChanges, artifact] },
+                ]
+              return [...rows, { role: 'assistant', text: '', taskChanges: [artifact] }]
+            })
             return
           }
           if (artifact.type !== 'study-card')
@@ -854,6 +874,13 @@ export function usePersonal(
           ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
         ]
       }
+      const shownArtifacts = (t.artifacts ?? [])
+        .filter((artifact) => artifact.type !== 'thinking' && artifact.type !== 'usage')
+        .filter(showArtifact)
+      const taskChanges = shownArtifacts.filter(
+        (artifact): artifact is TaskChange => artifact.type === 'task-change',
+      )
+      let emittedTaskChanges = false
       return [
         ...userMessage,
         {
@@ -865,14 +892,14 @@ export function usePersonal(
           retryText,
         },
         ...(t.visuals ?? []).map<Message>((visual) => ({ role: 'assistant', text: '', visual })),
-        ...(t.artifacts ?? [])
-          .filter((artifact) => artifact.type !== 'thinking' && artifact.type !== 'usage')
-          .filter(showArtifact)
-          .map<Message>((artifact) => ({
-            role: 'assistant',
-            text: '',
-            artifact,
-          })),
+        ...shownArtifacts.flatMap<Message>((artifact) => {
+          if (artifact.type === 'task-change') {
+            if (emittedTaskChanges) return []
+            emittedTaskChanges = true
+            return [{ role: 'assistant', text: '', taskChanges }]
+          }
+          return [{ role: 'assistant', text: '', artifact }]
+        }),
       ]
     })
   const lastTurn = state?.turns.at(-1)

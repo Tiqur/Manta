@@ -42,6 +42,7 @@ export type Message = {
   visual?: VisualSpec
   visualPending?: true
   artifact?: ToolArtifact
+  taskChanges?: TaskChange[]
 }
 export type TurnUsage = {
   cached?: number
@@ -287,6 +288,12 @@ export type ProfileOffer = {
   scopeTitle?: string
   note: string
 }
+export type TaskChange = {
+  type: 'task-change'
+  id: string
+  title: string
+  operation: 'done' | 'reopen' | 'delete'
+}
 export type ToolArtifact =
   | { type: 'memory'; text: string }
   | { type: 'study-step'; kind: 'check' | 'problem' | 'wrap'; text: string }
@@ -302,7 +309,7 @@ export type ToolArtifact =
   | { type: 'marks'; pageId: string; marks: PageMark[] }
   | CardOffer
   | TaskOffer
-  | { type: 'task-change'; id: string; title: string; operation: 'done' | 'reopen' | 'delete' }
+  | TaskChange
   | { type: 'card-archive'; blockId: string; title: string }
   | ProfileOffer
   | { type: 'thinking'; text: string }

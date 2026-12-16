@@ -1762,7 +1762,8 @@ input[type='checkbox']:disabled {
   opacity: 0.7;
 }
 .studyCard.taskOffer,
-.studyCard.profileOffer {
+.studyCard.profileOffer,
+.studyCard.taskChangeGroup {
   display: block;
 }
 .profileOffer .profileOfferNote {
@@ -1795,7 +1796,8 @@ input[type='checkbox']:disabled {
   color: var(--muted);
 }
 .taskOffer > div > p[role='alert'],
-.taskOfferFooter p[role='alert'] {
+.taskOfferFooter p[role='alert'],
+.taskChangeFooter p[role='alert'] {
   margin: 8px 0 0;
   color: var(--danger);
   font-size: 13px;
@@ -1839,6 +1841,35 @@ input[type='checkbox']:disabled {
 .taskOfferDone {
   color: var(--muted);
   text-decoration: line-through;
+}
+.taskChangeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.taskChangeSelectAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+.taskChangeSelectAll input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.taskChangeApplied {
+  margin-left: auto;
+  align-self: center;
+  white-space: nowrap;
+}
+.studyCard .taskChangeApplied {
+  opacity: 1;
+  color: var(--green);
 }
 .studyCard[aria-label^="Study recap:"] {
   display: block;
