@@ -164,6 +164,7 @@ async function setup(holdVisual?: Promise<void>, options: {
         return
       }
       if (last === 'show a parabola visual') {
+        if (!toolKit?.allowGeneratedUi) throw Error('OpenUI tool not enabled outside Guided Tutor')
         toolKit?.onVisualPending?.(true)
         await holdVisual
         onVisual?.({
@@ -820,6 +821,12 @@ test('OpenUI visual renders interactively and reloads without a model call', asy
   try {
     await page.goto(url)
     const draft = page.getByLabel('Message tutor')
+    await draft.fill('start lesson: Parabolas')
+    await draft.press('Enter')
+    const offer = page.getByRole('article', { name: 'Suggested lesson: Parabolas' })
+    await offer.getByRole('button', { name: 'Start lesson' }).click()
+    await expect(page.locator('.activeStudyCard')).toContainText('Lesson opener')
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
     await draft.fill('show a parabola visual')
     await draft.press('Enter')
     await expect(page.getByText('Generating interactive visual…')).toBeVisible()
@@ -835,10 +842,11 @@ test('OpenUI visual renders interactively and reloads without a model call', asy
     await widget.getByRole('button', { name: 'Ask about this value' }).click()
     await expect(draft).toHaveValue('Why does the parabola change?')
     await expect(page.getByText('Generating interactive visual…')).toHaveCount(0)
+    const promptCount = prompts.length
     await page.reload()
     await expect(widget.getByText('Explore a parabola')).toBeVisible()
     await expect(widget).toContainText('f(2) = 4')
-    expect(prompts).toHaveLength(1)
+    expect(prompts).toHaveLength(promptCount)
   } finally {
     resolve()
     app.server.closeAllConnections()

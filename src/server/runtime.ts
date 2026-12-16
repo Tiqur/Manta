@@ -173,7 +173,8 @@ export async function tutor(
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
   const turns = chat.messages.slice(0, -1)
-  const generateUi = toolKit?.allowGeneratedUi ? onVisual : undefined
+  const orchestrator = !!toolKit?.offerStudyCard
+  const generateUi = toolKit?.allowGeneratedUi && !orchestrator ? onVisual : undefined
   const annotateEnabled = !!(onVisual && notebookImages && toolKit?.onArtifact && notebookPageIds?.length)
   let reasoningSource: 'summary' | 'thinking' | undefined
   const started = performance.now()

@@ -358,7 +358,6 @@ export function makePlanStepDescriber(db: DatabaseSync): PlanStepDescriber {
       if (toolName === 'save_study_memory') return 'Recording study memory'
       if (toolName === 'offer_task_change') return 'Preparing task change'
       if (toolName === 'offer_card_archive') return 'Checking study queue archive'
-      if (toolName === 'present_openui') return 'Building interactive visual'
       return toolName.replaceAll('_', ' ')
     },
     detail(toolName, rawArgs, rawResult, isError) {

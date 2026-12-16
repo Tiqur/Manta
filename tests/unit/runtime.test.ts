@@ -418,6 +418,18 @@ test('present_openui replaces the sandbox tool when generated UI is enabled', as
   await tutor(models, chat, new AbortController().signal, () => {}, () => {}, () => {})
   expect(seen[1].tools).not.toContain('present_openui')
   expect(seen[1].text).not.toContain('present_openui')
+  await tutor(
+    models,
+    chat,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    () => {},
+    { allowGeneratedUi: true, offerStudyCard: () => {} },
+  )
+  expect(seen[2].tools).not.toContain('present_openui')
+  expect(seen[2].text).not.toContain('present_openui')
+  expect(seen[2].text).not.toContain('Stack(children')
 })
 
 test('OpenRouter default prefers DeepSeek V4.1 Flash 1214 when available', () => {

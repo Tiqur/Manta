@@ -599,6 +599,11 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(mainKit.coursesNote).toContain('Profiles stay on the Orchestrator.')
   expect(mainKit.offerTask).toBeDefined()
   expect(mainKit.proposeProfileUpdate).toBeDefined()
+  expect(mainKit.allowGeneratedUi).toBe(false)
+  const mainPreview = await a.app.inject(
+    '/api/blocks/main/context-preview?provider=openrouter&model=test&role=orchestrator',
+  )
+  expect(mainPreview.json().tools).not.toContain('present_openui')
 
   const activeMain = await a.api('workspace')
   await a.api('blocks', {
@@ -618,7 +623,12 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(a.kits.at(-1)!.offerStudyCard).toBeUndefined()
   expect(a.kits.at(-1)!.offerTask).toBeUndefined()
   expect(a.kits.at(-1)!.proposeProfileUpdate).toBeUndefined()
+  expect(a.kits.at(-1)!.allowGeneratedUi).toBe(true)
   expect(a.kits.at(-1)!.coursesNote).toContain('hypothesis *')
+  const lessonPreview = await a.app.inject(
+    '/api/blocks/lesson/context-preview?provider=openrouter&model=test&role=guided',
+  )
+  expect(lessonPreview.json().tools).toContain('present_openui')
 
   await a.patch('blocks/lesson', {
     revision: (await a.api('blocks/lesson')).revision,
@@ -644,6 +654,7 @@ test('dossier is injected only on Orchestrator turns, not lesson cards or cold p
   expect(coldKit.offerStudyCard).toBeUndefined()
   expect(coldKit.offerTask).toBeUndefined()
   expect(coldKit.proposeProfileUpdate).toBeUndefined()
+  expect(coldKit.allowGeneratedUi).toBe(false)
 })
 
 
