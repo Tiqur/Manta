@@ -26,7 +26,13 @@ export async function fixture() {
   }))
   const dir = mkdtempSync(join(tmpdir(), 'manta-shots-'))
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store,undefined,async (_choice,prompt)=>{
+  const lib = registerLibrary(app, dir, store,async (_bytes,_kind,_page,signal)=>{
+    await new Promise<void>((resolve,reject)=>{
+      const timer=setTimeout(resolve,1600)
+      signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason)},{once:true})
+    })
+    return 'Diagonalization: $AV=VD$.'
+  },async (_choice,prompt)=>{
     const file=JSON.parse(prompt.split('\n').at(-1)!).pages[0].file
     const source={file,page:1}
     return JSON.stringify({brief:'Eigenvalues, eigenspaces and diagonalization.',style:'No past exams supplied.',refs:[source],events:[{source,title:'Quiz 1',kind:'quiz',date:'2030-01-14',weight:null,notes:''}],targets:[{...source,kind:'proof',section:'2.1',title:'Cayley–Hamilton',prerequisite:''}]})

@@ -341,7 +341,6 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
         sources.classify(row.id, category, 'unknown')
         replacePages(row.id, extracted.pages)
       })
-      sources.start(row.id)
       return { ...row, pageCount: extracted.pages.length }
     },
   )
@@ -427,6 +426,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   })
   app.post<{ Params: { id: string } }>('/api/files/:id/retry', async (req) => {
     const row = getFile(id(req.params.id))
+    if(row.status!=='failed')fail(409,'Only failed extraction can be retried')
     const path = join(filesDir, row.storageKey)
     if (!existsSync(path)) fail(404, 'Original missing')
     const extracted = await extract(row.kind, readFileSync(path))

@@ -101,14 +101,14 @@ test('course PDF beyond old 32 MB cap extracts and indexes',async()=>{
  }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
 })
 
-const policy = { enabled: true, provider: 'openrouter', model: visionModel, pages: 4, cents: 34 }
-test('16 pages require selection; rasterize just the selected page and never replay paid work on startup', async ({
+test('all 16 pages can be quoted with no dispatch; rasterize only confirmed pages and never resume on restart', async ({
   onTestFinished,
 }) => {
   const fetchStub = vi.fn(async (_url: string, init: RequestInit) => {
     const payload = JSON.parse(String(init.body))
     expect(payload.messages[1].content[0].image_url.url).toMatch(/^data:image\/png;base64,/)
     expect(payload.provider.allow_fallbacks).toBe(false)
+    expect(payload.model).toBe('openai/gpt-4.1-mini')
     return Response.json({
       choices: [{ finish_reason: 'stop', message: { content: 'Converted $y=2x$' } }],
     })
@@ -124,11 +124,16 @@ test('16 pages require selection; rasterize just the selected page and never rep
   const post = (url: string, payload: object) =>
     a.app.inject({ method: 'POST', url: '/api/' + url, payload })
   await post('courses', { id: 'math', title: 'Math' })
-  await post('conversion', policy)
   const book = await a.upload('math', 'book.pdf', makePdf('raw page', 16), 'textbook')
   expect(book.pageCount).toBe(16)
+  const path=`files/${book.id}/source`
+  expect((await post(path,{action:'estimate'})).json()).toMatchObject({pages:16,model:visionModel,measured:0})
+  const selected=(await post(path,{action:'estimate',model:'openai/gpt-4.1-mini',pages:[13]})).json()
+  expect(selected).toMatchObject({pages:1,ceilingUsd:0.43})
+  expect((await post(path,{action:'convert',pages:[13]})).statusCode).toBe(409)
   expect(fetchStub).not.toHaveBeenCalled()
-  await post(`files/${book.id}/source`, { action: 'convert', pages: [13] })
+  expect((await post(path,{action:'convert',token:selected.token,model:visionModel,pages:[1,2]})).statusCode).toBe(200)
+  expect((await post(path,{action:'convert',token:selected.token})).statusCode).toBe(409)
   await vi.waitFor(() => expect(a.lib.searchFiles({ query: 'y=2x' }).hits[0]?.page).toBe(13), {
     timeout: 5000,
   })
@@ -161,11 +166,17 @@ test('conversion consent, concurrent deduplication, manual math, reclassificatio
   await post('courses', { id: 'math', title: 'Math' })
   const raw = await a.upload('math', 'no consent.pdf', makePdf('raw'))
   expect(calls).toEqual([])
-  await post('conversion', policy)
   const [x, y] = await Promise.all([1, 2].map(() => a.upload('math', 'sheet.pdf', makePdf('sheet'))))
   expect(x.id).toBe(y.id)
-  expect(calls).toEqual([1])
+  expect(calls).toEqual([])
   const path = `files/${x.id}/source`
+  const stale=(await post(path,{action:'estimate'})).json()
+  await post(path,{action:'classify',role:'solutions',professor:'other'})
+  await post(path,{action:'classify',role:'material',professor:'other'})
+  expect((await post(path,{action:'convert',token:stale.token})).statusCode).toBe(409)
+  const quote=(await post(path,{action:'estimate'})).json()
+  expect((await post(path,{action:'convert',token:quote.token})).statusCode).toBe(200)
+  await vi.waitFor(()=>expect(calls).toEqual([1]))
   expect(a.lib.searchFiles({ query: 'polynomials' }).hits[0].fileId).toBe(x.id)
   expect(a.lib.searchFiles({ query: 'polyno' }).hits[0].page).toBe(1)
   expect((await post(path, { action: 'correct', number: 1, markdown: '$x^' })).statusCode).toBe(400)
@@ -175,18 +186,16 @@ test('conversion consent, concurrent deduplication, manual math, reclassificatio
   expect(a.lib.searchFiles({ query: 'polynomial' }).hits).toEqual([])
   expect(a.lib.searchFiles({ query: 'x^2+1' }).hits[0].fileId).toBe(x.id)
   expect(a.lib.searchFiles({ query: '∑' }).hits[0].page).toBe(1)
-  await post(path, { action: 'convert', pages: [1] })
-  await a.upload('math', 'unseen.pdf', makePdf('hidden'), 'solutions')
-  await a.upload('math', 'last.pdf', makePdf('last'))
-  await a.upload('math', 'limit.pdf', makePdf('over budget'))
-  expect(calls).toEqual([1, 1])
+  expect((await post(path,{action:'estimate'})).statusCode).toBe(409)
+  const hidden=await a.upload('math', 'unseen.pdf', makePdf('hidden'), 'solutions')
+  expect((await post(`files/${hidden.id}/source`,{action:'estimate'})).statusCode).toBe(400)
+  expect(calls).toEqual([1])
   expect(a.lib.readPages({ fileId: raw.id, from: 1, to: 1 }).excerpts[0].text).toContain('raw')
   const data = (await a.app.inject('/api/export')).json()
   expect((await b.app.inject({ method: 'POST', url: '/api/import', payload: data })).statusCode).toBe(
     200,
   )
   expect(b.lib.searchFiles({ query: '根' }).hits[0].fileId).toBe(x.id)
-  expect((await b.app.inject('/api/conversion')).json().enabled).toBe(false)
   await post(path, { action: 'classify', role: 'solutions', professor: 'other' })
   expect(a.lib.searchFiles({ query: '根' }).hits).toEqual([])
   expect(a.lib.readPages({ fileId: x.id, from: 1, to: 1 }).excerpts).toEqual([])
@@ -208,18 +217,27 @@ test('cancel discards late scans; retries skip completed pages and recover malfo
   const post = (url: string, payload: object) =>
     a.app.inject({ method: 'POST', url: '/api/' + url, payload })
   await post('courses', { id: 'math', title: 'Math' })
-  await post('conversion', { ...policy, cents: 100 })
   const file = await a.upload('math', 'scan.png', Buffer.from('89504e470d0a1a0a0000000000', 'hex'))
   const path = `files/${file.id}/source`
+  async function start(){
+    const q=await post(path,{action:'estimate'})
+    expect(q.statusCode,q.body).toBe(200)
+    expect((await post(path,{action:'convert',token:q.json().token})).statusCode).toBe(200)
+  }
+  await start()
+  await vi.waitFor(()=>expect(calls).toHaveLength(1))
   await post(path, { action: 'cancel' })
+  expect((await post(path,{action:'estimate'})).statusCode).toBe(409)
+  expect(calls).toHaveLength(1)
   resolve('late transcript')
   const state = async () => (await a.app.inject('/api/' + path)).json().pages[0]
   expect((await state()).error).toBe('Cancelled')
-  await post(path, { action: 'convert', pages: [1] })
-  expect((await state()).status).toBe('failed')
-  await post(path, { action: 'convert', pages: [1] })
-  expect((await state()).status).toBe('ready')
-  await post(path, { action: 'convert', pages: [1] })
+  await vi.waitFor(async()=>expect((await a.app.inject('/api/'+path)).json().running).toBe(false))
+  await start()
+  await vi.waitFor(async()=>expect((await state()).status).toBe('failed'))
+  await start()
+  await vi.waitFor(async()=>expect((await state()).status).toBe('ready'))
+  expect((await post(path,{action:'estimate'})).statusCode).toBe(409)
   expect(calls).toEqual([1, 1, 1])
 })
 

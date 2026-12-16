@@ -1,10 +1,18 @@
 import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CHAT_UPLOADS_COURSE } from '../shared/chat.ts'
-import { roles, reserveCents, visionModel, type Conversion } from '../shared/sources.ts'
-import { validTranscript, type Convert } from './transcribe.ts'
+import {
+  roles,
+  visionModel,
+  visionModels,
+  transcriptOutputLimit,
+  type VisionModel,
+  type ConversionQuote,
+  type ConversionProgress,
+} from '../shared/sources.ts'
+import { rasterSession, validTranscript, type Convert } from './transcribe.ts'
 
 function reject(message: string, statusCode = 400): never {
   throw Object.assign(Error(message), { statusCode })
@@ -27,13 +35,18 @@ export function registerSources(
       status TEXT NOT NULL,markdown TEXT,model TEXT,error TEXT,version INTEGER NOT NULL,PRIMARY KEY(fileId,number)) STRICT;
     CREATE TABLE IF NOT EXISTS conversion_policy(id INTEGER PRIMARY KEY CHECK(id=1),config TEXT NOT NULL) STRICT;
     UPDATE transcripts SET status='failed',error='Interrupted' WHERE status='running'`)
-  const jobs = new Map<string, AbortController>()
-  const policy = (): Conversion =>
-    JSON.parse(
-      String(db.prepare('SELECT config FROM conversion_policy WHERE id=1').get()?.config ?? 'null'),
-    ) ?? { enabled: false, provider: 'openrouter', model: visionModel, pages: 15, cents: 300, used: 0 }
-  const save = (p: Conversion) =>
-    db.prepare('INSERT OR REPLACE INTO conversion_policy VALUES(1,?)').run(JSON.stringify(p))
+  const jobs = new Map<string, { controller: AbortController; progress: ConversionProgress }>()
+  const offers = new Map<
+    string,
+    { quote: ConversionQuote; numbers: number[]; expires: number; rate: VisionModel }
+  >()
+  const timings = new Map<string, number[]>()
+  const preferred = () => {
+    const config = JSON.parse(
+      String(db.prepare('SELECT config FROM conversion_policy WHERE id=1').get()?.config ?? '{}'),
+    )
+    return visionModels.find((m) => m.id === config.model)?.id ?? visionModel
+  }
   const get = (id: string) => {
     const row = db
       .prepare(
@@ -45,10 +58,11 @@ export function registerSources(
     return row
   }
   function cancel(id: string) {
+    offers.delete(id)
     const job = jobs.get(id)
     if (!job) return
-    jobs.delete(id)
-    job.abort()
+    job.progress.active = false
+    job.controller.abort()
     db.prepare(
       "UPDATE transcripts SET status='failed',error='Cancelled' WHERE fileId=? AND status='running'",
     ).run(id)
@@ -76,63 +90,115 @@ export function registerSources(
     FROM pages p LEFT JOIN transcripts t USING(fileId,number) WHERE p.fileId=? ORDER BY p.number`,
       )
       .all(id)
-  function start(id: string, range?: number[]) {
-    const f = get(id),
-      config = policy()
+  function eligible(id: string) {
+    const f = get(id)
     if (
-      !convert ||
-      !config.enabled ||
       f.role === 'solutions' ||
-      f.kind === 'text' ||
+      !['pdf', 'image'].includes(String(f.kind)) ||
       f.status !== 'ready'
     )
-      return false
-    if (jobs.has(id)) reject('Conversion already running', 409)
-    const all = list(id)
-    if (!range && all.length > 15) return false
-    const selected = all.filter((p) => !range || range.includes(Number(p.number)))
-    if (range && selected.length !== range.length) reject('Invalid page selection')
-    const todo = selected.filter((p) => p.status === 'raw' || p.status === 'failed')
-    if (!todo.length || config.used >= Math.min(config.pages, Math.floor(config.cents / reserveCents)))
-      return false
-    const job = new AbortController()
+      reject('This file is not eligible for vision transcription')
+    return f
+  }
+  async function connected() {
+    if (!convert || (convert.connected && !(await convert.connected())))
+      reject('Connect OpenRouter in Settings to use vision transcription.', 409)
+  }
+  function unfinished(id: string, pages: unknown) {
+    if (
+      pages !== undefined &&
+      (!Array.isArray(pages) || !pages.length || !pages.every(Number.isSafeInteger))
+    )
+      reject('Select valid pages')
+    const range = pages === undefined ? undefined : new Set(pages as number[])
+    const selected = list(id).filter((p) => !range || range.has(Number(p.number)))
+    if (range && selected.length !== range.size) reject('Invalid page selection')
+    return selected
+      .filter((p) => p.status === 'raw' || p.status === 'failed')
+      .map((p) => Number(p.number))
+  }
+  async function estimate(id: string, model: unknown, range: unknown) {
+    await connected()
+    eligible(id)
+    if (jobs.size) reject('Wait for the current transcription to finish.', 409)
+    const rate =
+      visionModels.find((m) => m.id === (model ?? preferred())) ??
+      reject('Unsupported vision model')
+    const numbers = unfinished(id, range)
+    if (!numbers.length) reject('No unfinished pages in this selection', 409)
+    const samples = timings.get(rate.id) ?? []
+    const seconds = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : 20
+    const pages = numbers.length
+    const quote = {
+      token: crypto.randomUUID(),
+      model: rate.id,
+      pages,
+      estimateUsd: Math.ceil((pages * (3000 * rate.prompt + 1800 * rate.completion)) / 10000) / 100,
+      ceilingUsd:
+        Math.ceil(
+          (pages * (rate.context * rate.prompt + transcriptOutputLimit * rate.completion)) / 10000,
+        ) / 100,
+      seconds: Math.ceil(pages * seconds),
+      measured: samples.length,
+    }
+    offers.delete(id)
+    if (offers.size >= 64) offers.delete(offers.keys().next().value!)
+    offers.set(id, { quote, numbers, rate, expires: Date.now() + 5 * 60_000 })
+    return quote
+  }
+  async function start(id: string, token: unknown) {
+    await connected()
+    const f = eligible(id)
+    const offer = offers.get(id)
+    if (!offer || offer.quote.token !== token || offer.expires < Date.now())
+      reject('Estimate expired or changed. Review a new estimate.', 409)
+    if (jobs.size) reject('Wait for the current transcription to finish.', 409)
+    const { numbers, rate } = offer
+    if (unfinished(id, numbers).length !== numbers.length)
+      reject('Pages changed. Review a new estimate.', 409)
+    offers.delete(id)
+    db.prepare('INSERT OR REPLACE INTO conversion_policy VALUES(1,?)').run(
+      JSON.stringify({ model: rate.id }),
+    )
+    const job = {
+      controller: new AbortController(),
+      progress: { active: true, total: numbers.length, done: 0, failed: 0 },
+    }
     jobs.set(id, job)
     async function run() {
-      for (const p of todo) {
-        if (jobs.get(id) !== job) break
-        const n = Number(p.number)
-        const claimed = atomic(() => {
-          const limit = policy()
-          if (
-            !limit.enabled ||
-            limit.used >= limit.pages ||
-            (limit.used + 1) * reserveCents > limit.cents ||
-            get(id).role === 'solutions'
-          )
-            return false
-          save({ ...limit, used: limit.used + 1 })
-          write.run(id, n, 'running', null, visionModel, null)
-          return true
-        })
-        if (!claimed) break
-        try {
-          const signal = AbortSignal.any([job.signal, AbortSignal.timeout(90000)])
-          const result = await convert!(
-            readFileSync(join(filesDir, String(f.storageKey))),
-            String(f.kind),
-            n,
-            signal,
-          )
-          signal.throwIfAborted()
-          if (!validTranscript(result)) throw Error('Invalid math')
-          atomic(() => {
-            write.run(id, n, 'ready', result, visionModel, null)
-            index(id)
-          })
-        } catch {
-          if (jobs.get(id) === job)
-            write.run(id, n, 'failed', null, visionModel, 'Conversion failed or invalid math')
+      let bytes: Buffer | undefined, doc: ReturnType<typeof rasterSession> | undefined
+      try {
+        for (const n of numbers) {
+          if (jobs.get(id) !== job || job.controller.signal.aborted) break
+          write.run(id, n, 'running', null, rate.id, null)
+          try {
+            const at = performance.now()
+            const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(90000)])
+            bytes ??= await readFile(join(filesDir, String(f.storageKey)), { signal })
+            signal.throwIfAborted()
+            doc ??= rasterSession(bytes, String(f.kind))
+            const result = await convert!(bytes, String(f.kind), n, signal, rate, doc)
+            signal.throwIfAborted()
+            if (!validTranscript(result)) throw Error('Invalid math')
+            atomic(() => {
+              write.run(id, n, 'ready', result, rate.id, null)
+              index(id)
+            })
+            timings.set(rate.id, [
+              ...(timings.get(rate.id) ?? []).slice(-11),
+              (performance.now() - at) / 1000,
+            ])
+            job.progress.done++
+          } catch (error) {
+            if (jobs.get(id) !== job || job.controller.signal.aborted) break
+            write.run(id, n, 'failed', null, rate.id, 'Conversion failed or invalid math')
+            job.progress.failed++
+            // Don't run an entire book against a disconnected or unsupported route.
+            if (!(error instanceof Error) || error.message !== 'Invalid math') break
+          }
         }
+      } finally {
+        await doc?.close()
       }
     }
     void run()
@@ -140,32 +206,19 @@ export function registerSources(
       .finally(() => {
         if (jobs.get(id) === job) jobs.delete(id)
       })
-    return true
   }
-  app.get('/api/conversion', async () => policy())
-  app.post('/api/conversion', async (req) => {
-    const p = req.body as Conversion
-    if (
-      typeof p?.enabled !== 'boolean' ||
-      p.provider !== 'openrouter' ||
-      p.model !== visionModel ||
-      !Number.isSafeInteger(p.pages) ||
-      p.pages < 0 ||
-      p.pages > 10000 ||
-      !Number.isSafeInteger(p.cents) ||
-      p.cents < 0 ||
-      p.cents > 100000
-    )
-      reject('Invalid limits')
-    for (const id of jobs.keys()) cancel(id)
-    save({ ...policy(), enabled: p.enabled, pages: p.pages, cents: p.cents })
-    return policy()
-  })
   type Params = { Params: { id: string } }
   app.get<Params>('/api/files/:id/source', async (req) => {
     const { id } = req.params,
       f = get(id)
-    return { role: f.category, professor: f.professor, pages: list(id), running: jobs.has(id) }
+    return {
+      role: f.category,
+      professor: f.professor,
+      pages: list(id),
+      running: jobs.has(id),
+      progress: jobs.get(id)?.progress,
+      model: preferred(),
+    }
   })
   app.post<Params>('/api/files/:id/source', async (req) => {
     const { id } = req.params
@@ -177,6 +230,8 @@ export function registerSources(
       pages: number[]
       number: number
       markdown: string
+      model?: string
+      token?: string
     }
     switch (b?.action) {
       case 'classify':
@@ -199,16 +254,10 @@ export function registerSources(
           index(id)
         })
         break
+      case 'estimate':
+        return estimate(id, b.model, b.pages)
       case 'convert':
-        if (
-          !Array.isArray(b.pages) ||
-          !b.pages.length ||
-          b.pages.length > 1000 ||
-          !b.pages.every(Number.isSafeInteger) ||
-          f.role === 'solutions'
-        )
-          reject('Select eligible pages')
-        if (!start(id, b.pages)) reject('Check opt-in, remaining budget and unfinished pages', 409)
+        await start(id, b.token)
         break
       default:
         reject('Unknown action')
@@ -239,5 +288,5 @@ export function registerSources(
       } else write.run(id, n, 'failed', null, null, 'Incomplete conversion')
     }
   }
-  return { cancel, classify, start, restore, page }
+  return { cancel, classify, restore, page }
 }

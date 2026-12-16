@@ -11,6 +11,7 @@ import { registerRelay } from '../../src/server/relay.ts'
 import { registerSessions, type NarrativeCompileInput } from '../../src/server/sessions.ts'
 import { allSchedules } from '../../src/server/reviews.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
+import type { Convert } from '../../src/server/transcribe.ts'
 
 async function setup(holdVisual?: Promise<void>, options: {
   holdCompile?: Promise<void>
@@ -19,6 +20,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   holdPlanCall?: number
   compileFailCount?: number
   structuredCompile?: boolean
+  convert?: Convert
 } = {}) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
@@ -38,7 +40,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   let planCallCount = 0
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store)
+  const lib = registerLibrary(app, dir, store, options.convert)
   let grading:
     | {
         targetId: string
@@ -2572,6 +2574,63 @@ test('library: upload in Courses, tutor citation opens the document viewer', asy
     await page.reload()
     await expect(page.getByText(/Searched “diagonalization”/)).toBeVisible()
   } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('course vision: switch courses, review without spending, confirm, stop and resume', async ({page}, info) => {
+  const calls:string[]=[]
+  let finish!:()=>void
+  const holder=new Promise<void>(resolve=>{finish=resolve})
+  const {app,url}=await setup(undefined,{convert:async (_bytes,_kind,_n,signal,model)=>{
+    calls.push(model.id)
+    if(calls.length===1)await Promise.race([holder,new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))])
+    return 'Lecture notes $x^2$'
+  }})
+  try{
+    await page.setViewportSize({width:390,height:844})
+    await page.goto(url)
+    await page.getByRole('button',{name:'Toggle sidebar'}).click()
+    await page.getByRole('button',{name:'Courses',exact:true}).click()
+    const panel=page.getByRole('dialog',{name:'Courses'})
+    const button=(name:string)=>panel.getByRole('button',{name,exact:true})
+    await panel.getByLabel('Course title').fill('Linear Algebra')
+    await button('Add course').click()
+    await expect(panel.getByLabel('Current course')).toContainText('Linear Algebra')
+    await button('New course').click()
+    await panel.getByLabel('Course title').fill('Real Analysis')
+    await button('Add course').click()
+    await expect(panel.getByLabel('Current course')).toContainText('Real Analysis')
+    await panel.getByLabel('Current course').selectOption({label:'Linear Algebra'})
+    await panel.locator('input[type=file]').first().setInputFiles({name:'Lecture 01 — eigenspaces and diagonalization.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')})
+    const vision=panel.getByRole('region',{name:'Vision transcription'})
+    await vision.getByLabel('Vision model').selectOption('openai/gpt-4.1-mini')
+    expect(calls).toEqual([])
+    await button('Review estimate').click()
+    await expect(vision.getByText('Estimated cost')).toBeVisible()
+    await expect(vision.getByText('Estimated time')).toBeVisible()
+    await expect(vision.getByText('GPT-4.1 Mini')).toBeVisible()
+    await expect(button('Start paid transcription')).toBeInViewport()
+    for(const theme of ['dracula','nord','gruvbox','manta']){
+      await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+      await page.screenshot({path:info.outputPath(`vision-${theme}.png`),animations:'disabled'})
+      expect(await panel.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true)
+    }
+    await button('Back').click()
+    expect(calls).toEqual([])
+    await button('Review estimate').click()
+    await button('Start paid transcription').click()
+    await expect(vision.getByRole('progressbar')).toBeVisible()
+    await vision.screenshot({path:info.outputPath('vision-progress.png'),animations:'disabled'})
+    await button('Stop transcription').click()
+    await expect(vision.getByText(/1 not completed/)).toBeVisible()
+    await button('Review estimate').click()
+    await button('Start paid transcription').click()
+    await expect(vision.getByText('1 of 1 pages transcribed')).toBeVisible()
+    expect(calls).toEqual(['openai/gpt-4.1-mini','openai/gpt-4.1-mini'])
+  }finally{
+    finish()
     app.server.closeAllConnections()
     await app.close()
   }

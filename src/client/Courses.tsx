@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
-import { ConversionSettings, PageEditor } from './Sources.tsx'
+import { PageEditor } from './Sources.tsx'
+import { VisionTranscription } from './VisionTranscription.tsx'
 import type { Choice, SearchHit } from '../shared/chat.ts'
 import {CoursePlan} from './CoursePlan.tsx'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -162,6 +163,8 @@ export function CoursesPanel({
   const latest=useRef('')
   latest.current=selected
   const [title, setTitle] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [vision,setVision] = useState<string>()
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   async function loadCourses(preferred?: string) {
@@ -185,6 +188,7 @@ export function CoursesPanel({
   }, [])
   useEffect(() => {
     setFiles([]);setHits([]);setQuery('')
+    setVision(undefined)
     void loadFiles(selected).catch(() => fail('Could not load files.'))
   }, [selected])
   async function addCourse() {
@@ -195,6 +199,7 @@ export function CoursesPanel({
         title: title.trim(),
       })) as Course
       setTitle('')
+      setCreating(false)
       await loadCourses(course.id)
       setView('Materials')
     } catch {
@@ -205,12 +210,16 @@ export function CoursesPanel({
     if (!file || !selected) return
     setBusy(true)
     try {
-      await upload(selected, file, role)
+      const saved = await upload(selected, file, role) as FileMeta
       await loadFiles(selected)
       await loadCourses(selected)
+      if(latest.current===selected&&canTranscribe(saved))setVision(saved.id)
     } catch {
       fail('Upload failed. PDFs up to 256 MB; text and PNG/JPEG up to 32 MB.')
     }finally{setBusy(false)}
+  }
+  function canTranscribe(f:FileMeta) {
+    return f.role!=='solutions'&&f.category!=='solutions'&&f.status==='ready'&&['pdf','image'].includes(f.kind)
   }
   async function search() {
     try {
@@ -230,35 +239,28 @@ export function CoursesPanel({
       </div>
       {view==='Messages'?<><p>Chat and notebook attachments stay out of course search and course updates.</p>
       {messages.map(f=><button key={f.id} className="topic courseFile" onClick={()=>openViewer(f.id,1)}><span>{f.courseId==='chat-uploads'?'Chat':'Supernote'}</span>{f.name}</button>)}{!messages.length&&<p>No attachments yet.</p>}</>:<>
-      <p>Upload course material. The tutor can search and cite these pages.</p>
-      <ConversionSettings/>
+      <div className="coursePicker">
+        {courses.length>0&&<label>Current course<select value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);inspect(undefined)}}>
+          {courses.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
+        </select></label>}
+        <button disabled={busy} onClick={()=>setCreating(v=>!v)}>{creating?'Cancel':'New course'}</button>
+      </div>
+      {(creating||!courses.length)&&
       <form
-        className="row"
+        className="coursePicker"
         onSubmit={(e) => {
           e.preventDefault()
           void addCourse()
         }}
       >
-        <input
+        <label>Course title<input
           aria-label="Course title"
           placeholder="Course title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-        />
+        /></label>
         <button disabled={busy||!title.trim()}>Add course</button>
-      </form>
-      {courses.map((c) => (
-        <button
-          key={c.id}
-          className="topic courseFile"
-          disabled={busy}
-          aria-current={c.id === selected ? 'page' : undefined}
-          onClick={() => setSelected(c.id)}
-        >
-          <span>{c.fileCount} {c.fileCount === 1 ? 'file' : 'files'}</span>
-          {c.title}
-        </button>
-      ))}
+      </form>}
       {selected && (
         <>
           <div className="settingsTabs courseTabs" role="group" aria-label="Course view">
@@ -268,11 +270,12 @@ export function CoursesPanel({
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
           </>:view==='Coverage' ? <CoveragePanel courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} /> : <>
-          <form className="row" onSubmit={(e) => {
+          <div className="courseMaterials">
+          <form className="coursePicker" onSubmit={(e) => {
             e.preventDefault()
             void search()
           }}>
-            <input aria-label="Search course files" placeholder="Search this course…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <label>Find material<input aria-label="Search course files" placeholder="Search this course…" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
             <button disabled={!query.trim()}>Search</button>
           </form>
           {hits.map((h, i) => (
@@ -298,9 +301,11 @@ export function CoursesPanel({
               />
             </label>
           </div>
-          <small>{busy?'Uploading and indexing…':'PDF ≤ 256 MB · Text or image ≤ 32 MB'}</small>
+          <small role="status" className={busy?'visionWorking':undefined}>{busy?'Uploading and indexing…':'PDF ≤ 256 MB · Text or image ≤ 32 MB'}</small>
+          <h3>Files <small>{files.length}</small></h3>
           {files.map((f) => (
-            <div className="row between" key={f.id}>
+            <article className="courseFileCard" key={f.id}>
+            <div className="row between">
               <button className="topic courseFile" onClick={() => openViewer(f.id, f.pageNumbers?.[0] ?? 1)}>
                 <span>
                   {f.kind} · p.{f.pageCount ?? 0}
@@ -336,8 +341,13 @@ export function CoursesPanel({
               >
                 Delete
               </button>
-            </div>
+              </div>
+              {canTranscribe(f)&&<><button className="courseVisionToggle" aria-expanded={vision===f.id} onClick={()=>setVision(vision===f.id?undefined:f.id)}>Vision transcription</button>
+                {vision===f.id&&<VisionTranscription key={f.id} id={f.id}/>}</>}
+            </article>
           ))}
+          {!files.length&&<small>No course files yet.</small>}
+          </div>
           </>}
         </>
       )}
