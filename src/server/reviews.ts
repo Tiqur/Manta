@@ -72,6 +72,7 @@ export function foldSchedules(
   now: number,
   startHour = 5,
   credited?: Set<string>,
+  record?: (event: ScheduleEvent, decision: 'reset' | 'first' | 'due', fresh: boolean) => void,
 ): Map<string, TargetSchedule> {
   const today = dayNumber(studyDayKey(now, startHour))
   const byTarget = new Map<string, ScheduleEvent[]>()
@@ -113,6 +114,7 @@ export function foldSchedules(
         state.intervalIndex = 0
         dueDay = day + GAPS[0]
         state.status = e.help === 'assisted' ? 'assisted' : 'missed'
+        record?.(e, 'reset', fresh)
       } else if (dueDay === null) {
         // First independent success: due in 1 day.
         state.intervalIndex = 0
@@ -120,6 +122,7 @@ export function foldSchedules(
         state.status = 'independent'
         state.advances += 1
         credited?.add(JSON.stringify([e.attemptId, targetId]))
+        record?.(e, 'first', fresh)
       } else if (day >= dueDay) {
         // Independent pass on/after the due date: next interval, capped at 60.
         // (Pacing flags ride along in lastFailureMode; they never block this.)
@@ -128,6 +131,7 @@ export function foldSchedules(
         state.status = 'independent'
         state.advances += 1
         credited?.add(JSON.stringify([e.attemptId, targetId]))
+        record?.(e, 'due', fresh)
       } // Early practice cannot certify recovery or advance an interval.
     }
     state.dueKey = dueDay === null ? null : addStudyDays('1970-01-01', dueDay)
@@ -135,6 +139,27 @@ export function foldSchedules(
     out.set(targetId, state)
   }
   return out
+}
+
+// A due pass after a miss starts recovery; it cannot itself prove retention.
+export function retentionEvidence(events: ScheduleEvent[], now: number, startHour = 5) {
+  type Source = { attemptId: string; submittedAt: number }
+  const evidence = new Map<string, { last: Source; delayed?: { prior: Source; elapsedDays: number } }>()
+  const schedules = foldSchedules(events, now, startHour, undefined, (event, decision, fresh) => {
+    const { targetId, attemptId, submittedAt } = event
+    if (decision === 'reset') {
+      evidence.delete(targetId)
+      return
+    }
+    if (!fresh || !event.taskKey?.trim()) return
+    const prior = evidence.get(targetId)?.last
+    const last = { attemptId, submittedAt }
+    if (prior && decision === 'due') {
+      const elapsedDays = dayNumber(studyDayKey(submittedAt, startHour)) - dayNumber(studyDayKey(prior.submittedAt, startHour))
+      evidence.set(targetId, { last, delayed: { prior, elapsedDays } })
+    } else evidence.set(targetId, { last })
+  })
+  return { schedules, evidence }
 }
 
 export function studyDayStartHour(db: DatabaseSync): number {

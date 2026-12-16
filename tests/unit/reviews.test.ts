@@ -1,6 +1,7 @@
 import { test, expect } from 'vitest'
 import {
   foldSchedules,
+  retentionEvidence,
   studyDayKey,
   addStudyDays,
   retires,
@@ -25,6 +26,23 @@ function ev(partial: Partial<ScheduleEvent>): ScheduleEvent {
     ...partial,
   }
 }
+
+test('retention reports observed gaps, resets after misses and replays disputes without changing credit', () => {
+  const pass=(day:number,key:string)=>ev({submittedAt:at(2026,1,day),taskKey:key})
+  const first=pass(1,'A'), delayed=pass(5,'B'), miss={...pass(6,'C'),outcome:'incorrect'}
+  const events=[first, delayed, miss, pass(7,'D'), pass(8,'E'), pass(11,'D')]
+  const project=(list:ScheduleEvent[])=>{
+    const now=at(2026,1,12)
+    const result=retentionEvidence(list,now)
+    expect(result.schedules).toEqual(foldSchedules(list,now))
+    return result.evidence.get('t1')
+  }
+  expect(project([first,delayed])?.delayed?.elapsedDays).toBe(4)
+  expect(project(events)?.delayed).toBeUndefined()
+  expect(project([...events,pass(12,'F')])?.delayed?.elapsedDays).toBe(5)
+  expect(project([first,delayed,{...miss,outcome:'unclear'}])?.delayed?.elapsedDays).toBe(4)
+  expect(project([pass(1,''),delayed])?.delayed).toBeUndefined()
+})
 
 test('study day rolls over at 5 AM, and day addition crosses months', () => {
   expect(studyDayKey(at(2026, 1, 6, 4, 30))).toBe('2026-01-05')
