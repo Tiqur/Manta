@@ -1,4 +1,3 @@
-// Opt-in, synthetic only. Run with ./scripts/study exec -- node scripts/memory-replay.mjs LOCAL_OLLAMA_TAG
 import Fastify from 'fastify'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,72 +6,42 @@ import { stream } from '@earendil-works/pi-ai/api/openai-completions'
 import { registerStudy } from '../src/server/study-store.ts'
 import { registerLibrary } from '../src/server/library.ts'
 import { registerChat } from '../src/server/chat.ts'
-import { tutor } from '../src/server/runtime.ts'
+import { tutor, openrouterProviderWithLatest } from '../src/server/runtime.ts'
 import { lessonOpening } from '../src/shared/chat.ts'
 
-const id = process.argv[2]
-const host = 'http://127.0.0.1:11434'
-const local = await (await fetch(`${host}/api/tags`)).json()
-if (!local.models.some((m) => m.name === id && !m.remote_model && !m.remote_host))
-  throw Error('Pass an installed local Ollama model tag from ollama list')
-const model = {
-  id,
-  name: id,
-  api: 'openai-completions',
-  provider: 'ollama',
-  baseUrl: `${host}/v1`,
-  reasoning: false,
-  input: ['text'],
-  contextWindow: 16384,
-  maxTokens: 256,
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-}
-let calls = 0
+// Paid synthetic replay: ./scripts/study exec -- node --env-file=.env scripts/memory-replay.mjs --deepseek
+if (process.argv[2] !== '--deepseek') throw Error('Pass --deepseek to opt in to paid synthetic replay')
+const id = 'deepseek/deepseek-v4.1-flash-1214'
+if (!process.env.OPENROUTER_API_KEY) throw Error('OPENROUTER_API_KEY required')
+const selected = openrouterProviderWithLatest().getModels().find(m => m.id === id)
+if (!selected) throw Error('Replay model unavailable')
+const model = { ...selected, maxTokens: 1024 }
+let calls = 0, spent = 0
 let variant = 'candidate', firstMs, started
 const models = {
   getModel: () => model,
   checkAuth: async () => true,
   streamSimple: (selected, context, opts) => {
-    if (++calls > 4) throw Error('Tool loop limit')
-    return stream(selected, context, {
+    if (++calls > 4 || spent >= 0.25) throw Error('Replay budget reached')
+    const response = stream(selected, context, {
       ...opts,
-      apiKey: 'local',
+      apiKey: process.env.OPENROUTER_API_KEY,
       temperature: 0,
-      maxTokens: 256,
+      maxTokens: model.maxTokens,
       maxRetries: 0,
-      onPayload: (p) => ({ ...p, reasoning_effort: 'none', seed: 17 }),
+      onPayload: (p) => ({ ...p, reasoning: { effort: 'low' } }),
     })
+    void response.result().then(m=>{
+      spent+=m.usage.cost.total
+      console.log(JSON.stringify({variant,stop:m.stopReason,error:m.errorMessage?.slice(0,3),usage:m.usage}))
+    })
+    return response
   },
 }
 
-async function generateTangents() {
-  const generated = await (
-    await fetch(`${host}/api/chat`, {
-      method: 'POST',
-      body: JSON.stringify({
-        model: id,
-        stream: false,
-        think: false,
-        messages: [
-          {
-            role: 'user',
-            content:
-              'Write 24 short casual off-topic questions about pizza, camping, dogs and bicycles. No school, math or studying. One per line, no preamble.',
-          },
-        ],
-        options: { seed: 17, temperature: 0, num_ctx: 16384, num_predict: 600 },
-      }),
-    })
-  ).json()
-  const tangents = generated.message.content
-    .split('\n')
-    .filter((t) => t.includes('?'))
-    .map((t) => t.replace(/^\d+[.)]\s*/, ''))
-    .slice(0, 24)
-  if (tangents.length < 12) throw Error('Too few generated distractions')
-  console.log({ model: id, tangents })
-  return tangents
-}
+const tangents = ['pizza', 'camping', 'dogs', 'bicycles'].flatMap(topic =>
+  ['Tell me about', 'What is interesting about', 'What is the history of', 'What is popular about', 'What is unusual about', 'What do you like about'].map(q => `${q} ${topic}?`),
+)
 
 const dir = mkdtempSync(join(tmpdir(), 'manta-replay-'))
 const app = Fastify()
@@ -125,12 +94,12 @@ async function submit(blockId, turnId, text, extra = {}) {
 
 async function compare() {
   const rows = []
-  const tangents = await generateTangents()
   const seed = store.db
     .prepare(`INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt,provider,model)
     VALUES(?,?,?,?,?,'message','complete',?,'openrouter','fixture')`)
   // Separate blocks prevent a probe's answer from giving away the next one.
   for (variant of ['baseline', 'candidate']) for (const noisy of [false, true]) {
+    if (process.argv.includes('--diagnose') && (variant==='baseline'||noisy)) continue
     for (const [i, [text, match]] of probes.entries()) {
       const blockId = `case-${noisy}-${i}`,
         turnId = `${blockId}-probe`
@@ -169,10 +138,11 @@ async function compare() {
             /(?:search_history|read_block|offer_study_card)\(\{/.test(m.text),
         )
         .map((m) => m.text)
+      const usage = turn.artifacts?.find(a=>a.type==='usage')
       const row = {
         variant, model: id, effort: 'low', firstMs: firstMs ?? null,
         estimatedInput: contexts.reduce((n, c) => n + Math.ceil(JSON.stringify(c).length / 4), 0),
-        cached: turn.usage?.cached ?? null, uncached: turn.usage?.uncached ?? null, usd: turn.usage?.usd ?? null,
+        cached: usage?.cached ?? null, uncached: usage?.uncached ?? null, usd: usage?.usd ?? null,
         noisy,
         probe: i,
         ok,
@@ -181,8 +151,9 @@ async function compare() {
         answer,
         tools: [...new Set(tools)],
       }
-      console.log(row)
+      console.log(JSON.stringify(row))
       rows.push(row)
+      if (process.argv.includes('--diagnose')) return
     }
   }
   for (variant of ['baseline', 'candidate']) for (const noisy of [false, true])
