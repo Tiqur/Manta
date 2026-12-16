@@ -108,7 +108,7 @@ export function VisionTranscription({
   const canEdit = !busy && !disabled
   return (
     <section className="visionJob" aria-label="Vision transcription">
-      {source && (
+      {source && !source.running && (
         <small>
           {done} of {total} pages transcribed{failed > 0 && ` · ${failed} not completed`}
         </small>
@@ -123,14 +123,12 @@ export function VisionTranscription({
           <span role="status" className="visionWorking">
             {progress?.active === false
               ? 'Stopping…'
-              : `Transcribing ${progress ? `${progress.done + progress.failed} of ${progress.total} selected pages` : 'pages'}…`}
+              : `Transcribing ${progress ? `page ${Math.min(progress.total,progress.done + progress.failed+1)} of ${progress.total}` : 'pages'}…`}
           </span>
           {progress && (
-            <progress
-              aria-label="Transcription progress"
-              max={progress.total}
-              value={progress.done + progress.failed}
-            />
+            <div className="scanTrack" role="progressbar" aria-label="Transcription progress" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done+progress.failed}>
+              <div style={{width:`${100*(progress.done+progress.failed)/progress.total}%`}}/>
+            </div>
           )}
           <button disabled={busy || progress?.active === false} onClick={() => void send('cancel')}>
             Stop transcription

@@ -613,7 +613,16 @@ strong {
 .visionQuote dt { color: var(--sub); font-size: .82rem; }
 .visionQuote dd { margin: 3px 0 0; font-weight: 600; }
 .visionQuote .row { gap: 5px; flex-wrap: wrap; justify-content: end; }
-.visionJob progress { width: 100%; accent-color: var(--accent); }
+.autoVision { display:flex; align-items:center; gap:8px; cursor:pointer; font-size:.92rem; }
+.autoVision input { accent-color:var(--accent); width:16px; height:16px; }
+.scanMath { min-width:0; overflow:auto; max-height:62vh; }
+.pageEditor { grid-template-columns:minmax(0,1fr); }
+.pageEditor details[open] summary { margin-bottom:10px; }
+.scanTrack { height:5px; border-radius:10px; background:var(--edge); overflow:hidden; position:relative; }
+.scanTrack div { background:var(--accent); height:100%; transition:width .35s; border-radius:inherit; }
+.scanTrack::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent,var(--accent),transparent); opacity:.6; animation:scanSweep 1.8s infinite; }
+@keyframes scanSweep { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
+@media(prefers-reduced-motion:reduce){.scanTrack::after{display:none}}
 .visionWorking { display: inline-flex; align-items: center; gap: 7px; }
 .visionWorking::before { content: ''; width: .9em; height: .9em; flex: none; border: 2px solid var(--edge); border-top-color: var(--accent); border-radius: 50%; animation: visionSpin .8s linear infinite; }
 @keyframes visionSpin { to { transform: rotate(360deg); } }

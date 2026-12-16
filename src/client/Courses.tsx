@@ -165,6 +165,7 @@ export function CoursesPanel({
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
   const [vision,setVision] = useState<string>()
+  const [auto,setAuto]=useState(()=>localStorage.getItem('manta-auto-vision')!=='off')
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   async function loadCourses(preferred?: string) {
@@ -210,7 +211,14 @@ export function CoursesPanel({
     if (!file || !selected) return
     setBusy(true)
     try {
-      const saved = await upload(selected, file, role) as FileMeta
+      const saved = await upload(selected, file, role) as FileMeta & {duplicate?:boolean}
+      if(auto && role==='material' && !saved.duplicate && canTranscribe(saved)) {
+        const path=`files/${saved.id}/source`
+        try {
+          const quote=await api(path,{action:'estimate'})
+          if(localStorage.getItem('manta-auto-vision')!=='off')await api(path,{action:'convert',token:quote.token})
+        } catch {fail('File saved. Check vision status before retrying; another job may be active.')}
+      }
       await loadFiles(selected)
       await loadCourses(selected)
       if(latest.current===selected&&canTranscribe(saved))setVision(saved.id)
@@ -283,6 +291,8 @@ export function CoursesPanel({
               {h.name} p.{h.page} — {h.snippet.replaceAll(/<\/?mark>/g, '')}
             </button>
           ))}
+          <label className="autoVision"><input type="checkbox" checked={auto} disabled={busy} onChange={e=>{localStorage.setItem('manta-auto-vision',e.target.checked?'on':'off');setAuto(e.target.checked)}}/>Auto-accept paid vision on upload</label>
+          {auto&&<small>New material PDFs and images send all pages to OpenRouter using your last vision model.</small>}
           <div className="row">
             <label className="file">
               Add material

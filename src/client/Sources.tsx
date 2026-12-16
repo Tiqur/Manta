@@ -96,11 +96,13 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
           <strong>
             Transcription · p.{page} · {current?.status}
           </strong>
-          <small>
-            Check signs and exponents against the original. Manual corrections are protected.
-          </small>
-          {current?.model && <small>{current.model} · v1</small>}
+          {draft && kind !== 'text' && <Prose className="scanMath" text={draft
+            .replace(/\\\[([\s\S]*?)\\\]/g, (_, body:string)=>`\n\n$$\n${body.trim()}\n$$\n\n`)
+            .replace(/\\\((.*?)\\\)/g, (_, body:string)=>`$${body.trim()}$`)}/>}
           {current?.error && <span role="alert">{current.error}</span>}
+          <details open={kind==='text'||!draft||dirty}>
+          <summary>Edit transcription</summary>
+          {current?.model && <small>{current.model} · v1</small>}
           <textarea
             aria-label="Page Markdown"
             value={draft}
@@ -118,6 +120,7 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
           >
             Save correction
           </button>
+          </details>
           {source.role === 'solutions' ? (
             <small>Excluded from tutor search and conversion.</small>
           ) : (
@@ -134,12 +137,6 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
         </>
       )}
       <span role="status">{message}</span>
-      {draft && (
-        <details>
-          <summary>Preview math</summary>
-          <Prose text={draft} />
-        </details>
-      )}
     </section>
   )
 }

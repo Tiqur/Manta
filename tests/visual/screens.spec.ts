@@ -203,6 +203,7 @@ test('desktop surfaces', async ({ page, browser }) => {
   }
   await themes('messages')
   await tab('Course files')
+  await drawer.getByLabel('Auto-accept paid vision on upload').uncheck()
   await drawer.locator('input[type=file]').first().setInputFiles({name:'Lecture scan with a long name.png',mimeType:'image/png',buffer:await notebookPage(browser)})
   const vision=drawer.getByRole('region',{name:'Vision transcription'})
   await vision.getByLabel('Vision model').selectOption('openai/gpt-4.1-mini')
@@ -244,9 +245,7 @@ test('desktop surfaces', async ({ page, browser }) => {
   await tab('Update course')
   await expect(drawer.getByText('Suggested update')).toBeVisible()
   await tab('Materials')
-  await page.getByText(/Vision transcription/).click()
   await shot(page,'desktop/11-conversion')
-  await page.getByText(/Vision transcription/).click()
   await page.getByRole('button', { name: 'Coverage', exact: true }).click()
   await expect(page.locator('.drawer')).toContainText('3 total targets')
   await shot(page, 'desktop/11-coverage')

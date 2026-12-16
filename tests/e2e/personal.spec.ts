@@ -2586,7 +2586,7 @@ test('course vision: switch courses, review without spending, confirm, stop and 
   const {app,url}=await setup(undefined,{convert:async (_bytes,_kind,_n,signal,model)=>{
     calls.push(model.id)
     if(calls.length===1)await Promise.race([holder,new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))])
-    return 'Lecture notes $x^2$'
+    return String.raw`Lecture notes \[\begin{aligned}x_1+x_2 &= 2 \\ x_1 &= 1\end{aligned}\]`
   }})
   try{
     await page.setViewportSize({width:390,height:844})
@@ -2603,6 +2603,9 @@ test('course vision: switch courses, review without spending, confirm, stop and 
     await button('Add course').click()
     await expect(panel.getByLabel('Current course')).toContainText('Real Analysis')
     await panel.getByLabel('Current course').selectOption({label:'Linear Algebra'})
+    const auto=panel.getByLabel('Auto-accept paid vision on upload')
+    await expect(auto).toBeChecked()
+    await auto.uncheck()
     await panel.locator('input[type=file]').first().setInputFiles({name:'Lecture 01 — eigenspaces and diagonalization.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')})
     const vision=panel.getByRole('region',{name:'Vision transcription'})
     await vision.getByLabel('Vision model').selectOption('openai/gpt-4.1-mini')
@@ -2629,6 +2632,20 @@ test('course vision: switch courses, review without spending, confirm, stop and 
     await button('Start paid transcription').click()
     await expect(vision.getByText('1 of 1 pages transcribed')).toBeVisible()
     expect(calls).toEqual(['openai/gpt-4.1-mini','openai/gpt-4.1-mini'])
+    await auto.check()
+    const image={name:'automatic.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')}
+    await panel.locator('input[type=file]').first().setInputFiles(image)
+    await expect.poll(()=>calls.length).toBe(3)
+    await expect(auto).toBeEnabled()
+    const requests:string[]=[]
+    page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/source'))requests.push(r.url())})
+    await panel.locator('input[type=file]').first().setInputFiles({...image,name:'duplicate.png'})
+    await expect(auto).toBeEnabled()
+    expect(requests).toEqual([])
+    await page.setViewportSize({width:1440,height:900})
+    await panel.getByText('automatic.png').click()
+    await expect(page.locator('.scanMath .katex-display')).toBeVisible()
+    await page.screenshot({path:info.outputPath('rendered.png')})
   }finally{
     finish()
     app.server.closeAllConnections()
