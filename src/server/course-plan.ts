@@ -86,7 +86,7 @@ export function registerPlans(
     }
     const existing = db
       .prepare(
-        'SELECT t.id,t.title,s.section FROM targets t LEFT JOIN section_targets s ON s.targetId=t.id WHERE t.courseId=? ORDER BY t.createdAt,t.rowid,s.section',
+        `SELECT t.id,t.title,s.section FROM targets t LEFT JOIN section_targets s ON s.targetId=t.id WHERE t.courseId=? AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=t.sourceFileId AND f.role='solutions') ORDER BY t.createdAt,t.rowid,s.section`,
       )
       .all(id) as Snapshot['existing']
     return {
@@ -174,6 +174,14 @@ export function registerPlans(
           names.has(norm(t.prerequisite)) && norm(t.prerequisite) !== norm(t.title),
           'Choose an existing prerequisite or a selected target',
         )
+    const parents = new Map(targets.map(t=>[norm(t.title),norm(t.prerequisite)]))
+    for(const start of parents.keys()) {
+      const path=new Set<string>()
+      for(let key=start;key;key=parents.get(key)??'') {
+        check(!path.has(key),'Circular prerequisite: '+key)
+        path.add(key)
+      }
+    }
     return names
   }
   const path = '/api/courses/:id/plan'

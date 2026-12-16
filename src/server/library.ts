@@ -182,7 +182,10 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       ${base} AND instr(lower(p.text),lower(?))>0 ORDER BY p.fileId,p.number LIMIT ?`,
       )
       .all(q, courseId, courseId, q, cap) as SearchHit[]
-    if (literal.length || !terms.length || /[\p{Sm}_\\^]/u.test(q)) return literal
+    if (!terms.length || /[\p{Sm}_\\^]/u.test(q)) return literal
+    const boundary=new RegExp(`(?<![\\p{L}\\p{N}])${q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?![\\p{L}\\p{N}])`,'iu')
+    const exact=literal.filter(h=>boundary.test(h.snippet))
+    if(exact.length)return exact
     if (!store.fts) {
       const patterns = terms.map((t) => t.slice(1, -1).toLowerCase())
       return db

@@ -1,15 +1,15 @@
 # What to work on
 
-**MP4–6 independent reviews on hold by request.** [Review findings and reproduction](review-mp1-3.md) cover session orchestration (60+), M11e.4 (52+) and MP1–3. The five reproduced blockers were corrected and rechecked.
+**MP4–6 independently reviewed (2026-12-16).** Fixed solution-derived target exposure in proposals and planning, partial-word search precedence, circular prerequisites, unconfirmed draft replacement and crowded-calendar feasibility truncation. Verified with unit and browser regressions; providers mocked. [Earlier reviews](review-mp1-3.md) cover session orchestration, M11e.4 and MP1–3.
 
 | Order | Work package | Build / independent review index | State |
 |---|---|---|---|
 | [MP1](semester.md#mp1) | Session continuity, child evidence, frozen digest inputs and retry | 41+ / 52+ | Reviewed · source fixes verified |
 | [MP2](semester.md#mp2) | Context isolation, Orchestrator tools, budgets, caching and inspector | 43+ / 55+ | Reviewed · isolation fixed |
 | [MP3](semester.md#mp3) | Memory lifecycle, lazy rollover and adaptive study duration | 40+ / 52+ | Reviewed · expiry conflict fixed |
-| [MP4](semester.md#mp4) | Source library, vision transcription and search (M10e.1) | 47+ / 57+ | Implemented · vision provider mocked, review pending |
-| [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Implemented · provider mocked |
-| [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Implemented · review pending |
+| [MP4](semester.md#mp4) | Source library, vision transcription and search (M10e.1) | 47+ / 57+ | Reviewed · fixes verified offline |
+| [MP5](semester.md#mp5) | Course and exam grounding, target proposals (M10e.2) | 43+ / 55+ | Reviewed · heading-based outline and focused builds |
+| [MP6](semester.md#mp6) | Calendar, competing deadlines and feasible plans | 41+ / 52+ | Reviewed · feasibility fix verified |
 | [MP7](semester.md#mp7) | Difficulty evidence and shared readiness policy | 52+ / 60+ | Planned |
 | [MP8](semester.md#mp8) | Retention, recall, transfer and prerequisites (M11e.5) | 43+ / 57+ | Planned |
 | [MP9](semester.md#mp9) | Course drill-down, heatmap and learning outcomes (M13) | 41+ / 52+ | Planned |

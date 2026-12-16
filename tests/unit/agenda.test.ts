@@ -29,6 +29,15 @@ function fixture() {
   return { db, save, schedules, show: (minutes?: number) => agenda(db, now, minutes, schedules) }
 }
 
+test('busy calendars retain time tradeoffs in a bounded prompt',()=>{
+ const {db,save,show}=fixture()
+ db.exec(`INSERT INTO blocks VALUES('a','finished',1200000,NULL),('b','finished',1200000,NULL);
+ INSERT INTO card_links VALUES('a','["1"]'),('b','["1"]');`)
+ save(Array.from({length:40},(_,i)=>({title:`Quiz ${i}`,scope:'cumulative' as const})))
+ expect(show(20).slice(0,550)).toContain('Shortfall: 25–25')
+ expect(show(20).slice(0,550)).toContain('Deferred for time: Series')
+})
+
 test('calendar ramps across spring DST before the study day starts, edits and archives', () => {
   const { save, show } = fixture()
   for (const kind of ['midterm', 'final', 'quiz'] as const) {

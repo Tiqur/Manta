@@ -116,10 +116,12 @@ export function agenda(
     .prepare('PRAGMA table_info(targets)')
     .all()
     .some((c) => c.name === 'excluded')
+  const visible = db.prepare('PRAGMA table_info(targets)').all().some(c=>c.name==='sourceFileId')
+    ? `NOT EXISTS (SELECT 1 FROM files f WHERE f.id=targets.sourceFileId AND f.role='solutions')` : '1'
   const topics = db
     .prepare(
       `SELECT id,courseId,title,kind FROM targets
-    ${excluded ? 'WHERE coalesce(excluded,0)=0' : ''} ORDER BY id`,
+    WHERE ${visible} ${excluded ? 'AND coalesce(excluded,0)=0' : ''} ORDER BY id`,
     )
     .all() as Topic[]
   const sections = new Map<string, Set<string>>()
@@ -191,7 +193,7 @@ export function agenda(
   const order = [...ranked].sort((a, b) => b[1] - a[1]).map(([topic]) => topic)
   return [
     'Proposed priorities: nearer dates, weight (unknown neutral), weak or shared topics first; ease off delayed successes. Keep brief old-material retention daily.',
-    ...lines.map((l) => l.text),
     ...fit(db, order, availableMinutes),
+    ...lines.map((l) => l.text),
   ].join('\n')
 }

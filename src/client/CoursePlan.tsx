@@ -29,6 +29,7 @@ export function CoursePlan({
   const [s, load] = useState<Snapshot>()
   const [p, set] = useState<Plan>()
   const [proposal, show] = useState<Proposal>()
+  const [replaceDraft, allowReplace] = useState(false)
   const [focus, focusOn] = useState<Ref>()
   const [targets, pick] = useState<Candidate[]>([])
   const [busy, wait] = useState(false)
@@ -49,6 +50,7 @@ export function CoursePlan({
     }
   }, [s])
   function reset(next: Snapshot) {
+    allowReplace(false)
     load(next)
     set(next.plan)
     show(undefined)
@@ -81,6 +83,7 @@ export function CoursePlan({
     say(propose ? 'Reading course excerpts…' : 'Saving…')
     try {
       if (propose) {
+        allowReplace(false)
         show(
           await api(url + '/propose', { ...choice, revision: s.revision, notes: p.notes, focus }),
         )
@@ -333,7 +336,8 @@ export function CoursePlan({
               {proposal.refs.map((r, i) => (
                 <div key={i}>{ref(r)}</div>
               ))}
-              <button
+              {(p.brief!==s.plan.brief||p.style!==s.plan.style)&&<label><input type="checkbox" checked={replaceDraft} onChange={e=>allowReplace(e.target.checked)}/> Replace my unsaved brief and style</label>}
+              <button disabled={!replaceDraft&&(p.brief!==s.plan.brief||p.style!==s.plan.style)}
                 onClick={() =>
                   change({
                     brief: proposal.brief,
@@ -416,7 +420,7 @@ export function CoursePlan({
               rows={5}
               maxLength={2000}
               value={p.brief}
-              onChange={(a) => change({ brief: a.target.value })}
+              onChange={(a) => {allowReplace(false); change({ brief: a.target.value })}}
             />
           </label>
           <label>
@@ -425,7 +429,7 @@ export function CoursePlan({
               rows={3}
               maxLength={2500}
               value={p.style}
-              onChange={(a) => change({ style: a.target.value })}
+              onChange={(a) => {allowReplace(false); change({ style: a.target.value })}}
             />
           </label>
           {p.refs.map((r, i) => (

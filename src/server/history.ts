@@ -121,7 +121,7 @@ export function makeHistory(db: DatabaseSync, fts: boolean) {
 
   function getTargetHistory(args: { targetId?: unknown }, forTutor = false) {
     if (!validId(args.targetId)) return { error: 'invalid-target' }
-    const target = db.prepare('SELECT * FROM targets WHERE id=?').get(args.targetId)
+    const target = db.prepare(`SELECT * FROM targets WHERE id=? AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=targets.sourceFileId AND f.role='solutions')`).get(args.targetId)
     if (!target) return { error: 'unknown-target' }
     const attempts = db
       .prepare(

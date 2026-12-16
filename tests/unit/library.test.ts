@@ -96,6 +96,8 @@ test('course proposal is scoped, revision checked and only saved with confirmati
  const payload={revision:snap.revision,targets:[target],plan:{...snap.plan,brief:proposal.brief,refs:[source],events:[event]}}
  expect((await post({...payload,targets:[{...target,page:2}]})).statusCode).toBe(400)
  expect((await post({...payload,targets:[target,target]})).statusCode).toBe(400)
+ expect((await post({...payload,targets:[{...target,prerequisite:'Rank'},{...target,title:'Rank',prerequisite:'Basis'}]})).statusCode).toBe(400)
+ expect((await app.inject(url)).json().existing).toEqual([])
  expect((await post({...payload,plan:{...payload.plan,events:[event,event]}})).statusCode).toBe(400)
  const accepted=await post(payload)
  expect(accepted.statusCode,accepted.body).toBe(200)
@@ -110,6 +112,13 @@ test('course proposal is scoped, revision checked and only saved with confirmati
  expect(courseContext(copy.store.db)).toContain(proposal.brief)
  }finally{await copy.app.close();rmSync(copy.dir,{recursive:true,force:true})}
  await upload('c','added.txt',Buffer.from('Next chapter'))
+ await post({action:'classify',role:'solutions',professor:'unknown'},`/api/files/${f.id}/source`)
+ const hidden=(await app.inject(url)).json()
+ expect(hidden.existing).toEqual([])
+ await post({...req,revision:hidden.revision},url+'/propose')
+ expect(prompt).not.toContain('Basis')
+ await upload('c','tokens.txt',Buffer.from('separate\frating'))
+ expect((await app.inject('/api/search?q=rate')).json().hits.map((h:any)=>h.page)).toEqual([2])
  expect(courseContext(store.db)).not.toContain(proposal.brief)
  }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
 })

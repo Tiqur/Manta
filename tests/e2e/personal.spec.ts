@@ -40,7 +40,10 @@ async function setup(holdVisual?: Promise<void>, options: {
   let planCallCount = 0
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store, options.convert)
+  const lib = registerLibrary(app, dir, store, options.convert,async(_,prompt)=>{
+    const {file,page}=JSON.parse(prompt.split('\n').at(-1)!).pages[0]
+    return JSON.stringify({brief:'Proposed brief',style:'Unknown',refs:[{file,page}],targets:[],events:[]})
+  })
   let grading:
     | {
         targetId: string
@@ -2566,6 +2569,14 @@ test('library: upload in Courses, tutor citation opens the document viewer', asy
     await page.getByRole('button',{name:/Unsectioned · pp/}).click()
     await expect(page.getByLabel('Page Markdown')).toBeVisible()
     await page.getByRole('button',{name:'Back to draft'}).click()
+    await page.getByLabel('Course brief').fill('My correction')
+    await page.getByRole('button',{name:'Update course'}).click()
+    const apply=page.getByRole('button',{name:'Use suggested brief and style'})
+    await expect(apply).toBeDisabled()
+    await expect(page.getByLabel('Course brief')).toHaveValue('My correction')
+    await page.getByLabel('Replace my unsaved brief and style').check()
+    await apply.click()
+    await expect(page.getByLabel('Course brief')).toHaveValue('Proposed brief')
     await page.keyboard.press('Escape')
     const draft = page.getByLabel('Message tutor')
     await draft.fill('search my notes for diagonalization')

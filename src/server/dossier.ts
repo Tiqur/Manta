@@ -255,7 +255,7 @@ export function buildSemesterDossier(
   const targets = db
     .prepare(
       `SELECT id,courseId,kind,title,createdAt${hasDifficulty ? ',difficulty' : ''}
-       FROM targets${hasExcluded ? ' WHERE coalesce(excluded,0)=0' : ''}
+       FROM targets WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=targets.sourceFileId AND f.role='solutions')${hasExcluded ? ' AND coalesce(excluded,0)=0' : ''}
        ORDER BY coalesce(courseId,''), kind, title, id`,
     )
     .all() as TargetRow[]
