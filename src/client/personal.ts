@@ -15,6 +15,7 @@ import type {
   TurnAttachment,
 } from '../shared/chat.ts'
 import { lessonOpening, legacyOpening } from '../shared/chat.ts'
+import { formatMinutes } from '../shared/pacing.ts'
 
 const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
 
@@ -940,7 +941,7 @@ export function usePersonal(
       submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
     planSession: (choice: Choice, opts: PlanSessionOptions) => {
       const details = [
-        opts.minutes ? `${opts.minutes}m` : '',
+        opts.minutes ? formatMinutes(opts.minutes) : '',
         opts.energy ?? '',
       ].filter(Boolean)
       const label = `Plan my session${details.length ? ` (${details.join(', ')})` : ''}`

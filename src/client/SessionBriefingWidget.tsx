@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, CircleAlert, LoaderCircle, Square } from 'lucide-react'
 import type { PlanBriefing, PlanStepEvent } from '../shared/chat.ts'
 import { Prose } from './Prose.tsx'
+import { formatMinutes } from '../shared/pacing.ts'
 
 function clockTime(ms: number) {
   const d = new Date(ms)
@@ -143,7 +144,7 @@ export function SessionBriefingWidget({
           </div>
           <div className="briefingPills">
             {briefing.minutes !== undefined && (
-              <span className="briefingPill">{briefing.minutes}m</span>
+              <span className="briefingPill">{formatMinutes(briefing.minutes)}</span>
             )}
             {briefing.energy && (
               <span className="briefingPill">

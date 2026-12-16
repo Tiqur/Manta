@@ -2440,6 +2440,22 @@ test('coverage: course panel lists targets by section with untested status', asy
   }
 })
 
+test('session duration switches to hours and minutes', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByRole('button', { name: '8h', exact: true }).click()
+    const slider = page.getByRole('slider', { name: 'Session duration' })
+    await slider.press('End')
+    await slider.press('ArrowLeft')
+    await expect(page.locator('.sessionDuration')).toHaveText('Session time · 11h59m')
+    await expect(slider).toHaveAttribute('aria-valuetext', '11 hours 59 minutes')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('library: upload in Courses, tutor citation opens the document viewer', async ({ page }) => {
   const { app, url } = await setup()
   try {

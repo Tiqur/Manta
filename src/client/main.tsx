@@ -45,6 +45,7 @@ import { AssignmentTracker, BlockHeader, StudyBriefView } from './StudyBlocks.ts
 import { lessons, general } from './lessons.ts'
 import { applyTheme, readTheme } from './theme.ts'
 import { api, defaultModel, stream, type Status } from './api.ts'
+import { formatMinutes, formatMinutesLong } from '../shared/pacing.ts'
 import {
   DEFAULT_OPENROUTER_MODEL,
   type Choice,
@@ -2426,9 +2427,9 @@ function App() {
                               Analyze your due reviews, recent failure modes, last session handoff, and deadlines to build today&apos;s Session Plan and launch Step 1.
                             </p>
                             <div className="briefingControls">
-                              <label className="sessionDuration">Session time · {planMinutes} min
+                              <label className="sessionDuration">Session time · {formatMinutes(planMinutes)}
                                 <input type="range" min={15} max={720} step={1} value={planMinutes} disabled={busy}
-                                  aria-label="Session duration" aria-valuetext={`${planMinutes} minutes`} onChange={e=>setPlanMinutes(e.currentTarget.valueAsNumber)}/>
+                                  aria-label="Session duration" aria-valuetext={formatMinutesLong(planMinutes)} onChange={e=>setPlanMinutes(e.currentTarget.valueAsNumber)}/>
                               </label>
                               <div className="briefingChips" role="group" aria-label="Session time">
                                 {[25, 45, 90, 120, 480].map((m) => (
@@ -2440,7 +2441,7 @@ function App() {
                                     disabled={busy}
                                     onClick={() => setPlanMinutes(m)}
                                   >
-                                    {m}m
+                                    {formatMinutes(m)}
                                   </button>
                                 ))}
                               </div>
