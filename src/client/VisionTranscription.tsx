@@ -6,6 +6,7 @@ export type VisionSource = {
   role: string
   professor: string
   running: boolean
+  outline:{title:string;chapter:string;from:number;to:number}[]
   model: string
   progress?: ConversionProgress
   pages: { number: number; status: string; model?: string; error?: string }[]
@@ -175,6 +176,10 @@ export function VisionTranscription({
           </div>
         ) : (
           <>
+            {source.outline.length>1&&<label className="visionOptions">Section<select value="" disabled={!canEdit} onChange={e=>select(e.target.value)}>
+              <option value="">Fill page range…</option>
+              {source.outline.map(x=><option key={x.from} value={`${x.from}-${x.to}`}>{x.chapter} {x.title} · {x.from}–{x.to}</option>)}
+            </select></label>}
             <div className="visionOptions">
               <label>
                 Vision model

@@ -1,4 +1,5 @@
 import { registerSources, sourceRole } from './sources.ts'
+import {outline} from './outline.ts'
 import type { Convert } from './transcribe.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
@@ -210,7 +211,12 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       const course = db.prepare('SELECT id FROM courses WHERE id=?').get(args.courseId)
       if (!course) return { error: 'unknown-course', hits: [] as SearchHit[] }
     }
-    return { hits: searchDb(args.courseId ?? null, args.query, args.limit) }
+    const cache=new Map<string,ReturnType<typeof outline>>()
+    return { hits: searchDb(args.courseId ?? null, args.query, args.limit).map(h=>{
+      if(!cache.has(h.fileId))cache.set(h.fileId,outline(db,h.fileId))
+      const part=cache.get(h.fileId)?.find(p=>p.from<=h.page&&p.to>=h.page)
+      return part&&part.title!=='Unsectioned'?{...h,snippet:`${part.chapter} ${part.title} pp.${part.from}–${part.to}: ${h.snippet}`}:h
+    }) }
   }
   function readPages(args: { fileId: string; from: number; to: number }) {
     const row = typeof args.fileId === 'string' ? fileRow(args.fileId) : undefined

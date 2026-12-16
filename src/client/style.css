@@ -3610,3 +3610,8 @@ input[type='checkbox']:disabled {
   background: var(--danger);
   color: var(--text);
 }
+.bookOutline { overflow-wrap:anywhere; }
+.bookOutline summary { cursor:pointer; padding:6px 0; }
+.bookOutline details>div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; margin:5px 0; }
+.bookOutline button { text-align:left; overflow-wrap:anywhere; }
+.bookOutline button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }

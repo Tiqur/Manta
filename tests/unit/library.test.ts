@@ -49,6 +49,29 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Co
   return { app, dir, lib, store, upload }
 }
 
+test('late chapters, unsectioned pages, focused proposals and bounded tutor reads',async()=>{
+ let input:any
+ const {app,dir,upload,lib}=setup(undefined,undefined,async(_,prompt)=>{
+ input=JSON.parse(prompt.split('\n').at(-1)!)
+ return JSON.stringify({brief:'Test',style:'Unknown',refs:[input.pages.at(-1)],events:[],targets:[]})
+ })
+ try{
+ await app.inject({method:'POST',url:'/api/courses',payload:{id:'c',title:'Math'}})
+ const pages=['Contents\n1.1 Fake ..... 3','Chapter 1 Algebra',...Array(72).fill('1.1 Spaces\nSample'),'Chapter 2 Maps','2.1 Kernels','subspace']
+ const f=await upload('c','book.txt',Buffer.from(pages.join('\f')),'textbook')
+ const url='/api/courses/c/plan'
+ const snap=(await app.inject(url)).json()
+ expect(snap.files[0].outline.map((x:any)=>x.title)).toEqual(['Unsectioned','Chapter 1 Algebra','1.1 Spaces','Chapter 2 Maps','2.1 Kernels'])
+ const propose=(page?:number)=>app.inject({method:'POST',url:url+'/propose',payload:{provider:'openrouter',model:'mock',notes:'',revision:snap.revision,focus:page?{file:f.id,page}:undefined}})
+ expect((await propose()).statusCode).toBe(200)
+ expect(input.pages.some((x:any)=>x.page===76)).toBe(true)
+ expect((await propose(76)).statusCode).toBe(200)
+ expect(input.pages.map((x:any)=>x.page)).toEqual([76,77])
+ expect((await propose(77)).statusCode).toBe(400)
+ expect(lib.searchFiles({query:'subspace'}).hits[0].snippet).toContain('2.1 Kernels pp.76–77')
+ }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
+})
+
 test('course proposal is scoped, revision checked and only saved with confirmation',async()=>{
  let response='',prompt=''
  const {app,store,dir,upload}=setup(undefined,undefined,async(_,p)=>{prompt=p;return response})

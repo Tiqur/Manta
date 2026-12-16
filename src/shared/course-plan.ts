@@ -45,7 +45,7 @@ export type Snapshot = {
   revision: string
   stamp: string
   agenda: string
-  files: { id: string; name: string; professor: string }[]
+  files: { id: string; name: string; professor: string; outline:{title:string;chapter:string;from:number;to:number}[] }[]
   existing: { id: string; title: string; section: string | null }[]
 }
 export type Proposal = Pick<Plan, 'brief' | 'style' | 'refs' | 'events'> & { targets: Candidate[] }

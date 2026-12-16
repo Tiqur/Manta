@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CHAT_UPLOADS_COURSE } from '../shared/chat.ts'
+import {outline} from './outline.ts'
 import {
   roles,
   visionModel,
@@ -216,6 +217,7 @@ export function registerSources(
       professor: f.professor,
       pages: list(id),
       running: jobs.has(id),
+      outline: jobs.has(id)||f.role==='solutions'?[]:outline(db,id),
       progress: jobs.get(id)?.progress,
       model: preferred(),
     }

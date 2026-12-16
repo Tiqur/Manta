@@ -660,7 +660,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                           ? result.hits
                               .map(
                                 (h) =>
-                                  `${h.name} p.${h.page}: ${h.snippet.replaceAll(/<\/?mark>/g, '').slice(0, 220)}`,
+                                  `${h.name} fileId=${h.fileId} p.${h.page}: ${h.snippet.replaceAll(/<\/?mark>/g, '').slice(0, 300)}`,
                               )
                               .join('\n')
                           : 'No matching pages.',

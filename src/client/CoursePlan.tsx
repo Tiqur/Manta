@@ -29,6 +29,7 @@ export function CoursePlan({
   const [s, load] = useState<Snapshot>()
   const [p, set] = useState<Plan>()
   const [proposal, show] = useState<Proposal>()
+  const [focus,focusOn]=useState<Ref>()
   const [targets, pick] = useState<Candidate[]>([])
   const [busy, wait] = useState(false)
   const [status, say] = useState('')
@@ -80,7 +81,7 @@ export function CoursePlan({
     say(propose ? 'Reading course excerpts…' : 'Saving…')
     try {
       if (propose) {
-        show(await api(url + '/propose', { ...choice, revision: s.revision, notes: p.notes }))
+        show(await api(url + '/propose', { ...choice, revision: s.revision, notes: p.notes,focus }))
         say('Review the suggestions below. Nothing has been saved.')
       } else {
         reset(
@@ -269,8 +270,18 @@ export function CoursePlan({
               onChange={(a) => change({ notes: a.target.value })}
             />
           </label>
+          <details className="bookOutline"><summary>Course outline · {s.files.length} {s.files.length===1?'source':'sources'}</summary>
+          <small>Detected from page headings. Ranges are approximate.</small>
+          {s.files.map(f=><details key={f.id}><summary>{f.name}</summary>
+            {f.outline.map(x=><div key={x.from}>
+              <button type="button" onClick={()=>open(f.id,x.from)}>{x.chapter&&`${x.chapter} › `}{x.title} · pp. {x.from}–{x.to}</button>
+              <button type="button" aria-pressed={focus?.file===f.id&&focus.page===x.from} onClick={()=>{show(undefined);focusOn({file:f.id,page:x.from})}}>Focus</button>
+            </div>)}
+          </details>)}
+          </details>
+          {focus&&<div>Focused excerpts: {ref(focus)} <button type="button" onClick={()=>{focusOn(undefined);show(undefined)}}>Use all sources</button></div>}
           <small>
-            Build sends text excerpts from up to 30 recent materials and your notes to{' '}
+            Build sends sampled text from {focus?'this range':'across the course'} and your notes to{' '}
             {choice.model}. Scans need transcription first.
           </small>
           <button disabled={!s.files.length} onClick={() => void submit(true)}>
