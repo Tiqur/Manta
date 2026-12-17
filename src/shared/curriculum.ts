@@ -17,7 +17,7 @@ export type Change =
   | {op:'boundaries'; known:boolean}
   | {op:'undo'; key:string}
 export type CourseWrite = {key:string; revision:string; changes:Change[]}
-export type Recommendation = {courseId:string; id:string; title:string; why:string; minutes:number; target?:string; card?:string}
+export type Recommendation = {courseId:string; id:string; title:string; why:string; minutes:number; target?:string; card?:string; range?:{low:number;high:number}; priority:number}
 export type CourseView = {
   files:{id:string;name:string;role:string;pages:number;stamp:string}[]
   nextEvent?:{title:string;date:string}

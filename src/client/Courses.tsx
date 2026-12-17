@@ -35,6 +35,7 @@ async function upload(courseId: string, file: File, role: string) {
 
 export function CoursesPanel({
   choice,
+  resume,
   fail,
   openViewer,
   openBlock,
@@ -42,6 +43,7 @@ export function CoursesPanel({
   onTodayChange,
 }: {
   choice:Choice
+  resume?:(id:string)=>Promise<void>
   fail: (s: string) => void
   openViewer: (fileId: string, page: number) => void
   openBlock?: (blockId: string) => void
@@ -189,7 +191,7 @@ export function CoursesPanel({
           </div>
           {view==='Overview'||view==='Curriculum'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to course</button><DocumentViewer {...citation} fail={fail}/></>}
-            <div hidden={!!citation}><Curriculum key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock}/></div>
+            <div hidden={!!citation}><Curriculum key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
           </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>

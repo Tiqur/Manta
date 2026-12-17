@@ -1,5 +1,24 @@
 import { test, expect } from '@playwright/test'
 
+test('course walkthrough: first visit and week six are interactive without API requests',async({page})=>{
+  const calls:string[]=[]
+  page.on('request',req=>{if(req.url().includes('/api/'))calls.push(req.url())})
+  await page.goto('/?course-walkthrough')
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  await click('Courses');await click('Use sample materials');await click('Build course')
+  await page.locator('.courseTopic summary').first().click();await click('Exclude');await click('Accept outline')
+  await expect(page.getByText(/6 included/)).toBeVisible()
+  await click('Week six');await click('Tell Manta “We’re skipping chapter 6”')
+  await click('Undo');await click('Start studying')
+  await expect(page.getByLabel('Draft')).toHaveValue('Can I prove this by contradiction?')
+  await page.setViewportSize({width:390,height:780});await click('Real Analysis II')
+  await expect(page.locator('.drawer')).toContainText('recorded practice through 3')
+  expect(await page.locator('.drawer').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await page.screenshot({path:'test-results/mp9a-week-six.png'})
+  await click('Reset');await expect(page.getByText('Study stream')).toBeVisible()
+  expect(calls).toEqual([])
+})
+
 test('preview, math, sidebar navigation and finish preserve the prior block', async ({ page }) => {
   await page.goto('/?demo')
   await expect(page.locator('article .katex').first()).toBeVisible()

@@ -7,6 +7,7 @@ import {
 } from './reviews.ts'
 import { taskState } from './today.ts'
 import { agenda } from './agenda.ts'
+import {semesterContext} from './semester.ts'
 import {retentionSlot} from './retention.ts'
 import {coverage,coverageLine} from './readiness.ts'
 import { listSessionDigests } from './sessions.ts'
@@ -282,7 +283,7 @@ export function buildSemesterDossier(
 
   const { tasks: rawTasks, schedules } = taskState(db, now)
   const nearScope=new Set<string>()
-  const milestones = agenda(db, now, opts.availableMinutes, schedules,nearScope)
+  const milestones = [semesterContext(db,now,schedules,opts.availableMinutes),agenda(db, now, opts.availableMinutes, schedules,nearScope)].filter(Boolean).join('\n')
   const slot=opts.availableMinutes===undefined?'':retentionSlot(targets,schedules,nearScope,today,startHour,opts.availableMinutes)
   const probes:string[]=[]
   for(const link of db.prepare(`SELECT fromId,toId FROM target_links WHERE relation='prerequisite' AND fromId<>toId ORDER BY fromId,toId`).all()){

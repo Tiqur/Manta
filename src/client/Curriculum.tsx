@@ -9,7 +9,7 @@ type Item=CourseView['topics'][number]
 const scopes:Scope[]=['included','uncertain','excluded']
 const errorText=(e:unknown)=>(e as {body?:{message?:string}})?.body?.message??'Could not save. Refresh and check your changes.'
 
-export function Curriculum({id,overview,choice,go,open,start,block}:{id:string;overview:boolean;choice:Choice;go:(tab:string)=>void;open:(file:string,page:number)=>void;start?:(offer:CardOffer)=>Promise<boolean>;block?:(id:string)=>void}){
+export function Curriculum({id,overview,choice,go,open,start,block,resume}:{id:string;overview:boolean;choice:Choice;go:(tab:string)=>void;open:(file:string,page:number)=>void;start?:(offer:CardOffer)=>Promise<boolean>;block?:(id:string)=>void;resume?:(id:string)=>Promise<void>}){
   const [data,set]=useState<CourseView>(),[busy,wait]=useState(false),[error,fail]=useState('')
   const [primary,select]=useState(''),[notes,note]=useState(''),[proposal,review]=useState<Analysis>()
   const path=`courses/${encodeURIComponent(id)}/curriculum`
@@ -26,6 +26,11 @@ export function Curriculum({id,overview,choice,go,open,start,block}:{id:string;o
   const unplaced=view.skills.filter(s=>!view.topics.some(t=>t.targets.includes(s.id)))
   function change(c:Change){return run(async()=>{set(await api(path,{key:crypto.randomUUID(),revision:view.revision,changes:[c]}));review(undefined)})}
   async function study(t:Item,skill=active(t)[0]){
+    const current:CourseView=await api(path)
+    const item=current.topics.find(x=>x.id===t.id)
+    if(!item||item.effective!=='included'||item.title!==t.title||skill&&(!item.targets.includes(skill.id)||!current.skills.some(x=>x.id===skill.id&&x.active))){set(current);throw Error('Scope changed')}
+    const card=current.recommendations.find(c=>c.id===t.id&&c.target===skill?.id)?.card
+    if(card&&resume)return resume(card)
     if(!start||!await start({type:'study-card',courseId:id,kind:skill?'problem':'lesson',topic:(skill?.title??t.title).slice(0,200),targetIds:skill?[skill.id]:[]}))throw Error('Could not start study')
   }
   function analyze(section?:string,local=false){void run(async()=>{
@@ -76,6 +81,11 @@ export function Curriculum({id,overview,choice,go,open,start,block}:{id:string;o
       {skills.map(s=><button key={s.id} disabled={!start||t.effective!=='included'} onClick={()=>void run(()=>study(t,s))}><Prose text={s.title}/></button>)}
       {t.history.map((h,i)=><button key={i} onClick={()=>block?.(h.blockId)}>View attempt · {h.title}</button>)}
       <details><summary>Edit section & skills</summary>
+        {!!view.files.length&&<form className="row" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget),file=view.files.find(x=>x.id===f.get('file'));if(file)void edit({source:{file:file.id,stamp:file.stamp,from:Number(f.get('from')),to:Number(f.get('to'))}})}}>
+          <select aria-label="Source file" name="file" defaultValue={t.source?.file}>{view.files.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
+          <label>From <input type="number" min="1" name="from" defaultValue={t.source?.from??1} required/></label>
+          <label>To <input type="number" min="1" name="to" defaultValue={t.source?.to??1} required/></label><button>Link pages</button>
+        </form>}
         <form className="row" onSubmit={e=>{e.preventDefault();void edit({title:String(new FormData(e.currentTarget).get('title'))})}}><input aria-label="Section name" name="title" defaultValue={t.title} required maxLength={200}/><button>Rename</button></form>
         <div className="row"><button disabled={!index} onClick={()=>void edit({move:index-1})}>Move up</button><button disabled={index===view.topics.length-1} onClick={()=>void edit({move:index+1})}>Move down</button>{t.locked&&<button onClick={()=>void edit({release:true})}>Release override</button>}</div>
         <form className="row" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void change({op:'skill',id:t.id,skill:{title:String(f.get('title')),kind:f.get('kind') as typeof targetKinds[number]}})}}><input name="title" aria-label="New skill" placeholder="New skill" required maxLength={200}/><select name="kind" aria-label="Skill type">{targetKinds.map(k=><option key={k}>{k}</option>)}</select><button>Add skill</button></form>
@@ -88,7 +98,7 @@ export function Curriculum({id,overview,choice,go,open,start,block}:{id:string;o
     {preview}
     {overview?<>
       <h2>{view.title}</h2>
-      {next?<div className="courseBox"><small>Next study block</small><Prose text={next.title}/><p>{rec?.why??'Included in your course outline.'}</p><button className="primary" disabled={!start} onClick={()=>void run(()=>study(next,active(next).find(s=>s.id===rec?.target)))}>Start studying</button></div>:!proposal&&build}
+      {next?<div className="courseBox"><small>Next study block{rec?` · ${rec.minutes} min ${rec.range?'estimate':'time box'}`:''}</small><Prose text={rec?.title??next.title}/><p>{rec?.why??'Included in your course outline.'}</p><button className="primary" disabled={!start} onClick={()=>void run(()=>study(next,active(next).find(s=>s.id===rec?.target)))}>Start studying</button></div>:!proposal&&build}
       <div className="courseFacts"><section><h3>Required</h3>{included.length} included · {view.topics.filter(t=>t.effective==='uncertain').length} uncertain<p>{view.known?'Confirmed scope':'Course boundaries unknown'}</p><button onClick={()=>go('Curriculum')}>Review curriculum</button></section>
       <section><h3>Keeping up</h3>{included.filter(t=>t.attempts).length}/{included.length} sections with practice<p>Lectures: {included.filter(t=>t.pace).map(t=>`${t.pace} ${t.title} (${t.reported})`).join(', ')||'unknown'}</p><small>{included.filter(t=>!active(t).length).length} sections without skills · workload unknown</small></section>
       <section><h3>Upcoming</h3>{view.nextEvent?`${view.nextEvent.title} · ${view.nextEvent.date}`:'No confirmed date'}<p><button onClick={()=>go('Calendar')}>Open calendar</button></p></section></div>

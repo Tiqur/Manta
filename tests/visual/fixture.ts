@@ -293,6 +293,9 @@ async function seed(app: FastifyInstance) {
       })) as { id: string },
   )
   const [first, second, third] = await Promise.all(targets)
+  const path=`/api/courses/${course.id}/curriculum`
+  const curriculum=await inject(app,'GET',path) as {revision:string}
+  await inject(app,'POST',path,{key:'visual-outline',revision:curriculum.revision,changes:[{op:'edit',id:'Eigenvalues',pace:'partial'}]})
 
   await inject(app, 'POST', '/api/today', {
     action: 'add',

@@ -93,6 +93,32 @@ test('course outline sees late chapters, gates paid retries and maps just one ac
   }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
 })
 
+test('solution classification invalidates an in flight build and deletion cannot launder a skill on import',async()=>{
+  let release!:()=>void,started!:()=>void,calls=0
+  const pending=new Promise<void>(resolve=>{release=resolve}),sent=new Promise<void>(resolve=>{started=resolve})
+  const {app,dir,upload}=setup(undefined,undefined,async()=>{calls++;started();await pending;return '{"topics":[]}'})
+  const other=setup()
+  try{
+    const post=(url:string,payload:object)=>app.inject({method:'POST',url:'/api/'+url,payload})
+    await post('courses',{id:'ra',title:'Analysis'})
+    const f=await upload('ra','script.txt',Buffer.from('Chapter 1 Convergence'))
+    const skill=await post('targets',{courseId:'ra',kind:'proof',title:'Convergence test',action:'Prove',countsWhen:'Independent',sourceFileId:f.id,sourcePage:1})
+    expect(skill.statusCode,skill.body).toBe(200)
+    const path='courses/ra/curriculum',revision=(await app.inject('/api/'+path)).json().revision
+    const work=post(path+'/analyze',{revision,key:'one',model:'stub',provider:'openrouter',notes:''}).then(r=>r)
+    await sent
+    const classified=await post(`files/${f.id}/source`,{action:'classify',role:'solutions',professor:'same'})
+    expect(classified.statusCode,classified.body).toBe(200)
+    release();expect((await work).statusCode).toBe(409);expect(calls).toBe(1)
+    expect((await app.inject({method:'DELETE',url:'/api/files/'+f.id})).statusCode).toBe(200)
+    const archive=(await app.inject('/api/export')).json()
+    const restored=await other.app.inject({method:'POST',url:'/api/import',payload:archive})
+    expect(restored.statusCode,restored.body).toBe(200)
+    expect((await other.app.inject('/api/courses/ra/readiness')).json().total).toBe(0)
+    expect((await other.app.inject('/api/'+path)).json().skills).toEqual([])
+  }finally{release();await app.close();await other.app.close();for(const d of [dir,other.dir])rmSync(d,{recursive:true,force:true})}
+})
+
 test('late chapters, unsectioned pages, focused proposals and bounded tutor reads',async()=>{
  let input:any
  const {app,dir,upload,lib}=setup(undefined,undefined,async(_,prompt)=>{

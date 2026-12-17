@@ -83,12 +83,13 @@ async function analyze(db:DatabaseSync,id:string,b:Request,compile?:Compile):Pro
     const original=view.topics.find(t=>t.source?.file===main.id&&t.source.from===h.from)
     if(original||view.topics.some(t=>norm(t.title)===norm(title))){result.gaps.push(`Existing section preserved: ${title}. Check proposed scope ${d?.scope??'uncertain'}.`);continue}
     const reason=d?`${d.reason} · ${files.find(f=>f.id===d.file)?.name} p. ${d.page}`:'Heading only · confirm scope'
-    result.topics.push({id:randomUUID(),title,scope:d?.scope??'uncertain',reason:reason.slice(0,200),source:{file:main.id,from:h.from,to:h.to,stamp:main.stamp}})
+    const dependencies=d?[{file:d.file,from:d.page,to:d.page,stamp:files.find(f=>f.id===d.file)!.stamp}]:[]
+    result.topics.push({id:randomUUID(),title,scope:d?.scope??'uncertain',reason:reason.slice(0,200),source:{file:main.id,from:h.from,to:h.to,stamp:main.stamp},dependencies})
   }
   return result
 }
 
-export function registerBuild(app:FastifyInstance,db:DatabaseSync,atomic:<T>(fn:()=>T)=>T,compile?:Compile){
+export function registerBuild(app:FastifyInstance,db:DatabaseSync,atomic:<T>(fn:()=>T)=>T,compile?:Compile,clock=Date.now){
   const path='/api/courses/:id/curriculum/'
   type Params={id:string}
   app.post<{Params:Params;Body:Request}>(path+'analyze',async req=>{
@@ -123,8 +124,8 @@ export function registerBuild(app:FastifyInstance,db:DatabaseSync,atomic:<T>(fn:
       const original=saved.topics.find(x=>x.id===t.id);check(original)
       return {op:'add',title:t.title,scope:t.scope,source:original.source,reason:original.reason}
     })
-    applyCourse(db,id,{revision:saved.revision,key:b.key,changes},Date.now())
+    applyCourse(db,id,{revision:saved.revision,key:b.key,changes},clock(),undefined,saved)
     db.prepare("UPDATE course_jobs SET state='accepted',result=NULL WHERE key=? AND courseId=?").run(b.key,id)
-    return courseView(db,id)
+    return courseView(db,id,clock())
   }))
 }

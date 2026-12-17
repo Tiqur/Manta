@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { makeHistoryTools } from './history.ts'
 import { planningMemory } from './memory.ts'
 import {courseChat} from './course-chat.ts'
+import {planGuard} from './semester.ts'
 import { learnerNote } from './today.ts'
 import {
   buildSemesterDossier,
@@ -395,6 +396,7 @@ export function registerChat(
       let visualPending = false
       const policy = accepted && id ? access(store.db,accepted.blockId,id) : undefined
       const course=id&&correctionText&&policy?.planner&&!planSession?courseChat(store.db,id,correctionText):undefined
+      const guard=planSession&&policy?.planner?planGuard(store.db,store.clock,planSession.minutes??45):undefined
       const coldStart = () => !!policy?.cold
       await run(
         models,
@@ -481,6 +483,7 @@ export function registerChat(
                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
+                if(guard){const checked=guard.check(artifact);if(!checked)return;artifact=checked}
                 if (planSession && (artifact.type === 'search' || artifact.type === 'read')) return
                 if (artifact.type === 'study-step' && artifacts.length >= actionCap)
                   throw Error('Turn artifact limit')
@@ -502,6 +505,10 @@ export function registerChat(
         onPlanStep,
       )
       if ((!answer.trim() && !artifacts.some(a => a.type === 'study-step')) || controller.signal.aborted) throw Error('Incomplete')
+      if(guard?.omitted){
+        const gap=`\n\n**Plan adjusted:** ${guard.omitted} suggested items were withheld for scope, duplicate work or time. Use the remaining cards or resume existing work in the queue.`
+        answer+=gap;send({text:gap})
+      }
       const reserve=planSession&&dossier?.match(/Retention: propose one (\d+) min old-material check today from ranked target IDs ([^,\s.]+)/)
       if(reserve&&!artifacts.some(a=>a.type==='study-card'&&a.kind!=='lesson'&&a.targetIds?.includes(reserve[2]))){
         const candidate=store.db.prepare('SELECT title,kind FROM targets WHERE id=?').get(reserve[2])

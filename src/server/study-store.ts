@@ -850,6 +850,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
               notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
             else if (artifact.type === 'task-change')
               notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
+            else if (artifact.type === 'course-change')
+              notes.push(`[Manta event record: change_course saved a change to ${artifact.courseId}. Read current scope before using it; it may have been undone.]`)
             else if (artifact.type === 'card-archive')
               notes.push(`[Manta event record: offer_card_archive proposed archiving queued study card "${artifact.title}" (${artifact.blockId}); nothing archived unless the learner confirms.]`)
             else if (artifact.type === 'study-card')

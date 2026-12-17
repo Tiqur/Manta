@@ -9,6 +9,7 @@ import { makePlanningTools } from '../../src/server/planning-tools.ts'
 import { buildSemesterDossier } from '../../src/server/dossier.ts'
 import { computeOutcomes, type OutcomeEvent } from '../../src/server/outcomes.ts'
 import { exerciseKey } from '../../src/server/difficulty.ts'
+import {fitSemester,planGuard} from '../../src/server/semester.ts'
 import { targetBucket } from '../../src/shared/evidence.ts'
 import { blankEvent, type Plan } from '../../src/shared/course-plan.ts'
 
@@ -167,6 +168,49 @@ test('shared section scope survives replay, stale Undo, chapter exclusion and ar
   await other.api('import',await api('export'))
   expect((await other.api(path)).topics.slice(1)).toMatchObject([{targets:[target.id],effective:'included'},{targets:[target.id],effective:'excluded'}])
   expect((await other.api('courses/ra/readiness')).total).toBe(1)
+})
+
+test('semester time boxes reserve breaks, split attention, defer work and name unknown capacity',()=>{
+  const item=(courseId:string,minutes:number)=>({id:courseId,courseId,title:'Practice',why:'Due',minutes,priority:1})
+  const groups=[[item('ra',15),item('ra',30),item('ra',15)],[item('la',15)]]
+  const plan=fitSemester(groups,90)
+  expect(plan.minutes).toBe(85)
+  expect(plan.selected[1].courseId).toBe('la')
+  expect(plan.shortfall).toBeNull()
+  expect(fitSemester(groups,25)).toMatchObject({minutes:15,unpriced:4,deferred:[{courseId:'la'},{courseId:'ra'},{courseId:'ra'}]})
+  expect(fitSemester([[{...item('a',1500),range:{low:1500,high:1600}}]],90,720).shortfall).toBeGreaterThanOrEqual(780)
+})
+
+test('week six: deadlines compete with unmapped sections; scope follows rename through import',async()=>{
+  const {api,now,store}=setup(at(20,12))
+  for(const id of ['ra','la']){
+    await api('courses',{id,title:id==='ra'?'Real Analysis II':'Linear Algebra'})
+    const path=`courses/${id}/curriculum`
+    const titles=id==='ra'?['Cauchy','Uniform convergence','Chapter 6','Late untouched section']:['Eigenvalues']
+    const state=await api(path,{revision:(await api(path)).revision,key:'outline',changes:titles.map(title=>({op:'add',title}))})
+    const changes=state.topics.slice(0,id==='ra'?3:1).map((t:{id:string;title:string})=>({op:'skill',id:t.id,skill:{kind:'proof',title:t.title+' proof'}}))
+    await api(path,{revision:state.revision,key:'detail',changes})
+    const snapshot=await api(`courses/${id}/plan`)
+    const event={...blankEvent(),scope:'selected',sections:[state.topics[id==='ra'?1:0].id],title:id==='ra'?'Uniform assignment':'Algebra quiz',kind:id==='ra'?'homework':'quiz',date:id==='ra'?'2026-01-23':'2026-01-22'}
+    await api(`courses/${id}/plan`,{revision:snapshot.revision,plan:{...snapshot.plan,events:[event]},targets:[]})
+  }
+  const path='courses/ra/curriculum'
+  const before=await api(path)
+  const [cauchy,uniform,skip]=before.topics
+  seedAttempt(store,{targetId:cauchy.targets[0],task:'Cauchy proof 1',submittedAt:at(12)})
+  const after=await api(path,{revision:before.revision,key:'week6',changes:[{op:'edit',id:skip.id,scope:'excluded'},{op:'edit',id:uniform.id,title:'Uniform limit theorem',pace:'through'},{op:'add',parent:uniform.id,title:'Arzelà–Ascoli'}]})
+  expect(after.recommendations.map((r:{id:string})=>r.id)).not.toContain(skip.id)
+  expect(after.recommendations).toEqual(expect.arrayContaining([expect.objectContaining({id:uniform.id,why:expect.stringContaining('Uniform assignment')}),expect.objectContaining({id:cauchy.id,why:expect.stringContaining('Due recall')})]))
+  const dossier=buildSemesterDossier(store.db,now,{availableMinutes:90})
+  for(const fact of ['Algebra quiz','Uniform assignment','Late untouched section','Arzelà–Ascoli'])expect(dossier).toContain(fact)
+  const guard=planGuard(store.db,()=>now,25)
+  const offer=guard.check({type:'task-offer',tasks:[cauchy,cauchy,uniform,skip].map(t=>({title:t.title,targetId:t.targets[0]}))})
+  expect(offer).toMatchObject({tasks:[{targetId:cauchy.targets[0]}]});expect(guard.omitted).toBe(3)
+  const restored=setup(now)
+  await restored.api('import',await api('export'))
+  expect((await restored.api(path)).topics).toEqual(after.topics)
+  expect((await restored.api('courses/ra/readiness')).milestones[0].counts.total).toBe(1)
+  expect((await restored.api(path)).history[0].canUndo).toBe(true)
 })
 
 test('target bucket mapping is explicit', () => {

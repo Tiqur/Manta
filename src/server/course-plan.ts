@@ -93,7 +93,7 @@ export function registerPlans(
     return {
       plan,
       existing,
-      sections:readOutline(db,id).topics.map(t=>({id:t.id,title:t.title})),
+      sections:readOutline(db,id).topics.map(t=>({id:t.id,title:[...t.dependencies??[],...t.source?[t.source]:[]].every(r=>files.some(f=>f.id===r.file))?t.title:'Source unavailable'})),
       files: files.map((f) => ({ ...f, outline: outline(db, f.id) })),
       stamp,
       revision: digest([plan, stamp, existing,courseRevision(db,id)]),

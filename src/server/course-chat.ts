@@ -18,6 +18,7 @@ export function courseChat(db:DatabaseSync,turn:string,learner:string){
       const result=(text:string,isError=false)=>({content:[{type:'text' as const,text}],details:{},isError})
       try{
         requireValid(!staged&&typeof a.quote==='string'&&a.quote.trim().length>2&&learner.includes(a.quote))
+        if(['include','exclude'].includes(a.action))requireValid(!/\b(maybe|perhaps|possibly|might|midterm|quiz|final|exam|assessment)\b|\?/i.test(learner))
         const view=courseView(db,a.courseId)
         requireValid(view.revision===a.revision)
         const topic=view.topics.find(t=>t.id===a.section)
@@ -27,6 +28,8 @@ export function courseChat(db:DatabaseSync,turn:string,learner:string){
           change={op:'add',title:a.title,parent:a.section||undefined};description=`Added ${a.title} to course scope`
         }else{
           requireValid(topic)
+          const duplicates=db.prepare('SELECT DISTINCT courseId FROM outline_nodes WHERE lower(title)=lower(?)').all(topic.title)
+          if(duplicates.length>1)requireValid(learner.toLowerCase().includes(view.title.toLowerCase()))
           const id=topic.id
           switch(a.action){
             case 'include':case 'exclude':change={op:'edit',id,scope:a.action==='include'?'included':'excluded'};description=`${topic.title} ${change.scope} for future planning`;break

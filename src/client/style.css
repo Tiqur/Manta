@@ -3624,6 +3624,9 @@ section[aria-label="Course coverage"] .row.between {flex-wrap:wrap;overflow-wrap
 /* MP9 course readiness, heatmap and outcomes */
 .drawer:has(.readiness) { width: min(1180px, 100%); }
 .drawer[aria-label="Courses"] { inset: 0; width: 100%; max-width: none; background: var(--main); padding-inline: max(18px, calc((100% - 1080px)/2)); overflow-y:auto; }
+.drawer[aria-label="Courses"] > .row { flex-wrap:wrap; }
+.drawer[aria-label="Courses"] :is(button,textarea) { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.drawer[aria-label="Courses"] .courseSurface { grid-template-columns:minmax(0,1fr); }
 .courseSurface { display:grid; gap:18px; min-width:0; padding:0; border:none; overflow-wrap:anywhere; }
 .courseSurface > *, .courseSurface .row > * { min-width:0; max-width:100%; }
 .courseSurface .row { flex-wrap:wrap; gap:10px; }
@@ -3641,6 +3644,9 @@ section[aria-label="Course coverage"] .row.between {flex-wrap:wrap;overflow-wrap
 .courseReview { display:flex; flex-wrap:wrap; width:100%; gap:8px; }
 .courseReview input { flex:1; min-width:150px; }
 .courseReview small { width:100%; }
+.courseSurface :is(h2,h3,p),.courseSurface .prose p { margin:0; }
+.courseBox > .prose p { font-size:1.28rem; font-weight:600; color:var(--text); }
+.courseBox,.courseFacts section { align-content:start; }
 .readiness { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .readinessSummary, .readinessMilestones, .readinessHeatmap, .readinessOutcomes {
   min-width: 0;

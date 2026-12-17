@@ -10,11 +10,13 @@ export function installScope(db:DatabaseSync) {
     CREATE TRIGGER IF NOT EXISTS retain_restriction BEFORE DELETE ON files WHEN old.role='solutions' BEGIN
       INSERT OR IGNORE INTO restricted_targets SELECT id FROM targets WHERE sourceFileId=old.id;
     END;
-    CREATE VIEW IF NOT EXISTS outline_nodes AS SELECT courseId,j.value->>'id' id,j.value->>'title' title,j.value->>'scope' scope,j.value->>'parent' parent,
+    DROP VIEW IF EXISTS scoped_targets; DROP VIEW IF EXISTS scoped_sections; DROP VIEW IF EXISTS effective_nodes; DROP VIEW IF EXISTS outline_nodes;
+    CREATE VIEW outline_nodes AS SELECT courseId,j.value->>'id' id,j.value->>'title' title,j.value->>'scope' scope,j.value->>'parent' parent,
+      EXISTS(SELECT 1 FROM json_each(j.value,'$.dependencies') d WHERE NOT EXISTS(SELECT 1 FROM files f WHERE f.id=d.value->>'file' AND f.role!='solutions' AND f.courseId=curricula.courseId)) blocked,
       j.value->>'$.source.file' file,j.key position FROM curricula,json_each(data,'$.topics') j;
     CREATE VIEW IF NOT EXISTS effective_nodes AS SELECT n.*,CASE
       WHEN n.scope='excluded' OR p.scope='excluded' THEN 'excluded'
-      WHEN n.scope='uncertain' OR p.scope='uncertain' OR
+      WHEN n.scope='uncertain' OR p.scope='uncertain' OR n.blocked OR p.blocked OR
         (n.file IS NOT NULL AND NOT EXISTS(SELECT 1 FROM files WHERE id=n.file AND role!='solutions')) OR
         (p.file IS NOT NULL AND NOT EXISTS(SELECT 1 FROM files WHERE id=p.file AND role!='solutions')) THEN 'uncertain'
       ELSE 'included' END effective FROM outline_nodes n LEFT JOIN outline_nodes p ON p.courseId=n.courseId AND p.id=n.parent;

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AssessmentFeedback } from './AssessmentFeedback.tsx'
 import { createRoot } from 'react-dom/client'
+import {CourseWalkthrough} from './CourseWalkthrough.tsx'
 import {
   ArrowUp,
   ArrowRight,
@@ -3604,6 +3605,7 @@ function App() {
               {panel === 'Courses' && (
                 <CoursesPanel
                   choice={resolvedChoice('orchestrator')}
+                  resume={async id=>{await personal.switchTo(id);show(null)}}
                   fail={fail}
                   openViewer={openViewer}
                   openBlock={(blockId) => {
@@ -3856,4 +3858,4 @@ function CourseReceipt({change}:{change:{key:string;courseId:string;text:string}
   }
   return <aside className="courseBox"><small>change_course · Saved</small><Prose text={change.text}/>{message||<button onClick={undo}>Undo</button>}</aside>
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('course-walkthrough')?<CourseWalkthrough/>:<App />)

@@ -205,6 +205,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
     const today = day(), { tasks, schedules } = taskState(db, clock())
     const targets = db.prepare('SELECT id,title,kind,courseId FROM scoped_targets ORDER BY title,id').all()
     let remaining = Math.min(240, Math.max(0, Number(q.minutes) || 0))
+    const budget=remaining
     const suggestions = targets
       .filter((g) => !tasks.some((t) => t.targetId === g.id && !t.complete))
       .map((g) => {
@@ -229,7 +230,8 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
       })
       .sort((a, b) => b.score - a.score)
       .filter((g) => {
-        if (g.minutes > remaining || (q.device === 'phone' && g.minutes > 5)) return false
+        const breaks=5*Math.max(0,Math.ceil((budget-remaining+g.minutes)/25)-1)
+        if (g.minutes+breaks > remaining || (q.device === 'phone' && g.minutes > 5)) return false
         remaining -= g.minutes
         return true
       })

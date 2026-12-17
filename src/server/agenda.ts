@@ -18,7 +18,7 @@ function strategy(kind: Deadline['kind'], days: number) {
 }
 
 // Compare only completed single-target cards of the same course and target kind.
-function measuredMinutes(db: DatabaseSync) {
+export function measuredMinutes(db: DatabaseSync) {
   const rows = db
     .prepare(
       `SELECT t.courseId,t.kind,b.elapsedMs FROM blocks b
