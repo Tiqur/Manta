@@ -257,7 +257,7 @@ export function buildSemesterDossier(
   const targets = db
     .prepare(
       `SELECT id,courseId,kind,title,createdAt${hasDifficulty ? ',difficulty' : ''}
-       FROM targets WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=targets.sourceFileId AND f.role='solutions')${hasExcluded ? ' AND coalesce(excluded,0)=0' : ''}
+       FROM scoped_targets
        ORDER BY coalesce(courseId,''), kind, title, id`,
     )
     .all() as TargetRow[]
@@ -265,7 +265,7 @@ export function buildSemesterDossier(
 
   const sectionsByTarget = new Map<string, string[]>()
   for (const row of db
-    .prepare('SELECT targetId,section FROM section_targets ORDER BY targetId,section')
+    .prepare('SELECT targetId,section FROM scoped_sections ORDER BY targetId,section')
     .all() as { targetId: string; section: string }[]) {
     const list = sectionsByTarget.get(row.targetId) ?? []
     list.push(row.section)
@@ -384,7 +384,7 @@ export function buildSemesterDossier(
        FROM observations o
        JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
        JOIN attempts a ON a.id=o.attemptId
-       JOIN targets g ON g.id=o.targetId
+       JOIN scoped_targets g ON g.id=o.targetId
        WHERE o.revision=0 ${hasExcludedClause}
        ORDER BY a.submittedAt,a.rowid`,
     )

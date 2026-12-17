@@ -8,7 +8,7 @@ function invalid(): never {
 // Validate offer target links before the proposal card is stored.
 export function taskLinks(db: DatabaseSync, input: unknown) {
   if (!isToolArtifact(input) || input.type !== 'task-offer') invalid()
-  const lookup = db.prepare('SELECT 1 FROM targets WHERE id=?')
+  const lookup = db.prepare('SELECT 1 FROM scoped_targets WHERE id=?')
   for (const task of input.tasks) {
     if (task.targetId && !lookup.get(task.targetId)) invalid()
   }

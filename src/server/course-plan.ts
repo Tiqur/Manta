@@ -13,6 +13,7 @@ import {
   type Proposal,
 } from '../shared/course-plan.ts'
 import { agenda } from './agenda.ts'
+import {readOutline,courseRevision} from './curriculum.ts'
 import { outline } from './outline.ts'
 import { archiveCalendarNotes } from './memory.ts'
 
@@ -86,19 +87,20 @@ export function registerPlans(
     }
     const existing = db
       .prepare(
-        `SELECT t.id,t.title,s.section,s.subsection,s.sortOrder FROM targets t LEFT JOIN section_targets s ON s.targetId=t.id WHERE t.courseId=? AND coalesce(t.excluded,0)=0 AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=t.sourceFileId AND f.role='solutions') ORDER BY t.createdAt,t.rowid,s.section`,
+        `SELECT t.id,t.title,s.selector section,s.subsection,s.sortOrder FROM scoped_targets t LEFT JOIN scoped_sections s ON s.targetId=t.id WHERE t.courseId=? ORDER BY t.createdAt,t.id,s.section`,
       )
       .all(id) as Snapshot['existing']
     return {
       plan,
       existing,
+      sections:readOutline(db,id).topics.map(t=>({id:t.id,title:t.title})),
       files: files.map((f) => ({ ...f, outline: outline(db, f.id) })),
       stamp,
-      revision: digest([plan, stamp, existing]),
+      revision: digest([plan, stamp, existing,courseRevision(db,id)]),
       agenda: agenda(db, Date.now()),
     }
   }
-  function validate(id: string, s: Snapshot, p: Plan, targets: Candidate[]) {
+  function validate(id: string, s: Snapshot, p: Plan, targets: Candidate[],restore=false) {
     const valid = (r: Ref) =>
       r &&
       Number.isSafeInteger(r.page) &&
@@ -141,9 +143,9 @@ export function registerPlans(
       check(
         ['unknown', 'cumulative', 'selected'].includes(e.scope) &&
           Array.isArray(e.sections) &&
-          e.sections.every((x) => s.existing.some((t) => t.section === x && x)) &&
+          e.sections.every((x) => s.sections?.some((t) => t.id === x && x)) &&
           [e.targets, e.exclude].every(
-            (ids) => Array.isArray(ids) && ids.every((x) => s.existing.some((t) => t.id === x)),
+            (ids) => Array.isArray(ids) && ids.every((x) => s.existing.some((t) => t.id === x)||((restore||s.plan.events.some(old=>old.targets.includes(x)||old.exclude.includes(x)))&&db.prepare('SELECT 1 FROM targets WHERE courseId=? AND id=?').get(id,x))),
           ) &&
           (e.scope !== 'selected' || e.sections.length + e.targets.length),
         'Select scope from this course',
@@ -363,7 +365,7 @@ export function registerPlans(
   })
   function restore(id: string, raw: string) {
     const p: Plan = JSON.parse(raw)
-    validate(id, snapshot(id), p, [])
+    validate(id, snapshot(id), p, [],true)
     db.prepare('INSERT OR IGNORE INTO course_plans VALUES(?,?)').run(id, raw)
   }
   return { restore, snapshot }

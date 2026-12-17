@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import {registerPlans,type Compile} from './course-plan.ts'
+import {registerCurriculum,restoreOutline} from './curriculum.ts'
 import { CHAT_UPLOADS_COURSE, type SearchHit } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 
@@ -137,6 +138,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   }
   const sources = registerSources(app, db, filesDir, atomic, indexPages, convert)
   const restorePlan=registerPlans(app,db,atomic,compile)
+  registerCurriculum(app,db,atomic)
   const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
     JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
     WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`
@@ -467,6 +469,8 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       version: 1,
       exportedAt: Date.now(),
       evidence: exportEvidence(db),
+      curricula:db.prepare('SELECT * FROM curricula').all(),
+      restrictedTargets:db.prepare('SELECT * FROM restricted_targets').all(),
       courses: db.prepare('SELECT * FROM courses').all(),
       coursePlans: db.prepare('SELECT courseId FROM course_plans').all().map(({courseId})=>({courseId,data:JSON.stringify(restorePlan.snapshot(String(courseId)).plan)})),
       files,
@@ -623,6 +627,8 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
         )
       }
       importEvidence(db, b.evidence)
+      if(b.restrictedTargets)for(const row of arr('restrictedTargets',100000))db.prepare('INSERT OR IGNORE INTO restricted_targets VALUES(?)').run(id(row.targetId))
+      if(b.curricula)for(const row of arr('curricula',200))restoreOutline(db,id(row.courseId),String(row.data))
       if(b.coursePlans)for(const row of arr('coursePlans',200))restorePlan.restore(id(row.courseId),String(row.data))
       rebuildHistory(db)
     })

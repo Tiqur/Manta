@@ -24,7 +24,7 @@ function resolveLinks(
     if (!ids.length) ids.push(task.targetId)
     if (!ids.includes(task.targetId)) invalid()
   }
-  const lookup = db.prepare('SELECT courseId,kind FROM targets WHERE id=?')
+  const lookup = db.prepare('SELECT courseId,kind FROM scoped_targets WHERE id=?')
   if(input.kind==='check'&&!writtenCheck&&ids.length>3)invalid()
   for (const id of ids) {
     const target = lookup.get(id)

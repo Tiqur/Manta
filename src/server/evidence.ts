@@ -736,7 +736,7 @@ export function registerEvidence(
       byType = q.group === 'type',
       dueOnly = q.due === '1'
     const schedules = allSchedules(db, clock())
-    const sectionRows = db.prepare('SELECT targetId,section FROM section_targets').all() as {
+    const sectionRows = db.prepare('SELECT targetId,section FROM scoped_sections').all() as {
       targetId: string
       section: string
     }[]
@@ -745,7 +745,7 @@ export function registerEvidence(
       sectionsOf.set(r.targetId, [...(sectionsOf.get(r.targetId) ?? []), r.section])
     const targets = db
       .prepare(
-        `SELECT * FROM targets WHERE (? IS NULL OR courseId=?) AND coalesce(excluded,0)=0 AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions') ORDER BY kind,title`,
+        `SELECT * FROM scoped_targets WHERE (? IS NULL OR courseId=?) ORDER BY kind,title`,
       )
       .all(course, course)
     const rows = []

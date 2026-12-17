@@ -143,6 +143,32 @@ function seedAttempt(
   return { attemptId, blockId, observationId, assessmentId }
 }
 
+test('shared section scope survives replay, stale Undo, chapter exclusion and archive',async()=>{
+  const {api,app}=setup()
+  await api('courses',{id:'ra',title:'Real Analysis II'})
+  const path='courses/ra/curriculum'
+  const target=await api('targets',{...baseTarget,courseId:'ra',kind:'proof',title:'Uniform limit'})
+  let state=await api(path)
+  const write=async(key:string,...changes:object[])=>state=await api(path,{revision:state.revision,key,changes})
+  await write('add',{op:'add',title:'Chapter 4'})
+  const parent=state.topics[0].id
+  await write('children',...['4.1','4.2'].map(title=>({op:'add',title,parent})))
+  const [,a,b]=state.topics
+  await write('link',...[a,b].map(t=>({op:'link',id:t.id,target:target.id})))
+  const change={revision:state.revision,key:'exclude',changes:[{op:'edit',id:b.id,scope:'excluded'}]}
+  state=await api(path,change)
+  expect(await api(path,change)).toEqual(state)
+  expect((await api('courses/ra/readiness')).total).toBe(1)
+  await write('parent',{op:'edit',id:parent,scope:'excluded'})
+  expect((await api('courses/ra/readiness')).total).toBe(0)
+  expect((await app.inject({url:'/api/'+path,method:'POST',payload:{key:'stale',revision:state.revision,changes:[{op:'undo',key:'exclude'}]}})).statusCode).toBe(409)
+  await write('undo',{op:'undo',key:'parent'})
+  const other=setup()
+  await other.api('import',await api('export'))
+  expect((await other.api(path)).topics.slice(1)).toMatchObject([{targets:[target.id],effective:'included'},{targets:[target.id],effective:'excluded'}])
+  expect((await other.api('courses/ra/readiness')).total).toBe(1)
+})
+
 test('target bucket mapping is explicit', () => {
   expect(targetBucket('definition')).toBe('theory')
   expect(targetBucket('theorem')).toBe('theory')
@@ -173,7 +199,7 @@ test('v21 databases upgrade to v22 with exclusion and section ordering columns',
     sortOrder: 4,
   })) as { id: string }
   store.db.exec(
-    'ALTER TABLE targets DROP COLUMN excluded; ALTER TABLE section_targets DROP COLUMN subsection; ALTER TABLE section_targets DROP COLUMN sortOrder; PRAGMA user_version=21',
+    'DROP VIEW scoped_targets; DROP VIEW scoped_sections; ALTER TABLE targets DROP COLUMN excluded; ALTER TABLE section_targets DROP COLUMN subsection; ALTER TABLE section_targets DROP COLUMN sortOrder; PRAGMA user_version=21',
   )
   await app.close()
 
@@ -184,7 +210,7 @@ test('v21 databases upgrade to v22 with exclusion and section ordering columns',
     await app.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(22)
+  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(23)
   expect(
     (store.db.prepare('PRAGMA table_info(targets)').all() as { name: string }[]).some(
       (column) => column.name === 'excluded',

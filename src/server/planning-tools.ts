@@ -125,7 +125,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
     db
       .prepare(
         `SELECT g.id,g.courseId,g.kind,g.title,g.sourceFileId,g.sourcePage,f.name AS sourceName
-         FROM targets g LEFT JOIN files f ON f.id=g.sourceFileId AND f.role!='solutions'
+         FROM scoped_targets g LEFT JOIN files f ON f.id=g.sourceFileId AND f.role!='solutions'
          WHERE coalesce(g.excluded,0)=0 AND (g.sourceFileId IS NULL OR f.id IS NOT NULL)
          ORDER BY coalesce(g.courseId,''), g.kind, g.title, g.id`,
       )
@@ -135,7 +135,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
   // under 'Mixed sections' so coverage totals reconcile with the dossier.
   const sectionsByTarget = new Map<string, string[]>()
   for (const row of db
-    .prepare('SELECT targetId,section FROM section_targets ORDER BY targetId,section')
+    .prepare('SELECT targetId,section FROM scoped_sections ORDER BY targetId,section')
     .all() as SectionRow[]) {
     const list = sectionsByTarget.get(row.targetId) ?? []
     list.push(row.section)

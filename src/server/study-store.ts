@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { registerToday, TODAY_SQL } from './today.ts'
 import { registerMemory, detachSources } from './memory.ts'
+import { installScope } from './scope.ts'
 import { studyDayKey, studyDayStartHour } from './reviews.ts'
 import { SESSIONS_SQL, getSessionDigest } from './sessions.ts'
 import { cardLinks } from './card-links.ts'
@@ -151,7 +152,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
       version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
-      version === 21 || version === 22
+      version === 21 || version === 22 || version === 23
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -259,6 +260,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db.exec('PRAGMA user_version=22')
   })
   db.exec(difficultySQL)
+  atomic(()=>installScope(db))
   function makeHistoryFts(handle: typeof db) {
     try {
       handle.exec(
@@ -908,6 +910,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         )
           fail(409, 'Cannot edit that message')
         const editOrdinal = Number(editTarget.ordinal)
+        if(db.prepare('SELECT 1 FROM course_edits e JOIN turns t ON t.id=e.turnId WHERE t.blockId=? AND t.ordinal>=?').get(s.blockId,editOrdinal))
+          fail(409,'Cannot replace a turn with a recorded course change')
         if (
           b.mode !== 'learn' ||
           db.prepare(

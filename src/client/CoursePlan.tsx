@@ -113,8 +113,8 @@ export function CoursePlan({
     const rows =
       k === 'sections'
         ? Array.from(
-            new Set(s.existing.flatMap((t) => (t.section ? [t.section] : []))),
-            (section) => [section, section],
+            s.sections??[],
+            (section) => [section.id, section.title],
           )
         : Array.from(new Map(s.existing.map((t) => [t.id, t.title])))
     return (

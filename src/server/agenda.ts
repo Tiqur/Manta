@@ -120,16 +120,17 @@ export function agenda(
     .some((c) => c.name === 'excluded')
   const visible = db.prepare('PRAGMA table_info(targets)').all().some(c=>c.name==='sourceFileId')
     ? `NOT EXISTS (SELECT 1 FROM files f WHERE f.id=targets.sourceFileId AND f.role='solutions')` : '1'
+  const scoped = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='scoped_targets'").get()
   const topics = db
     .prepare(
-      `SELECT id,courseId,title,kind FROM targets
+      `SELECT id,courseId,title,kind FROM ${scoped?'scoped_targets':'targets'} targets
     WHERE ${visible} ${excluded ? 'AND coalesce(excluded,0)=0' : ''} ORDER BY id`,
     )
     .all() as Topic[]
   const sections = new Map<string, Set<string>>()
   for (const { targetId, section } of db
     .prepare(
-      `SELECT targetId,section FROM section_targets s
+      scoped ? `SELECT targetId,selector section FROM scoped_sections UNION SELECT targetId,parent FROM scoped_sections WHERE parent IS NOT NULL` : `SELECT targetId,section FROM section_targets s
     JOIN targets t ON s.targetId=t.id AND s.courseId=t.courseId`,
     )
     .all() as { targetId: string; section: string }[]) {
@@ -138,7 +139,7 @@ export function agenda(
     sections.set(targetId, set)
   }
   const count = new Map<string, number>()
-  const scoped = events.map(({ event, course, days }) => {
+  const scopedEvents = events.map(({ event, course, days }) => {
     const targets = topics.filter(
       (t) =>
         t.courseId === course.courseId &&
@@ -156,7 +157,7 @@ export function agenda(
     return { event, course, days, targets }
   })
   const ranked = new Map<Topic, number>()
-  const lines = scoped
+  const lines = scopedEvents
     .map(({ event, course, days, targets }) => {
       let weak = 0,
         unseen = 0,

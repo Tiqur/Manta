@@ -43,6 +43,7 @@ export type Plan = {
   stamp: string
 }
 export type Snapshot = {
+  sections?: {id:string;title:string}[]
   plan: Plan
   revision: string
   stamp: string

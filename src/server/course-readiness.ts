@@ -45,6 +45,8 @@ type TargetRow = {
 }
 
 type SectionRow = {
+  selector:string
+  parent:string|null
   targetId: string
   section: string
   subsection: string | null
@@ -222,7 +224,7 @@ function courseMilestones(
         if (excluded.has(target.id)) return false
         if (scope === 'cumulative') return true
         if (targetIds.has(target.id)) return true
-        return (sectionsByTarget.get(target.id) ?? []).some((row) => sectionNames.has(row.section))
+        return (sectionsByTarget.get(target.id) ?? []).some((row) => sectionNames.has(row.selector) || (row.parent && sectionNames.has(row.parent)))
       })
       const countsWithBuckets = coverage(
         scoped.map((target) => ({ id: target.id, kind: target.kind })),
@@ -254,17 +256,18 @@ export function buildCourseReadiness(
               ${hasExcluded ? 'coalesce(t.excluded,0)' : '0'} AS excluded
        FROM targets t
        LEFT JOIN files f ON f.id=t.sourceFileId AND f.role!='solutions'
-       WHERE t.courseId=? AND (t.sourceFileId IS NULL OR f.id IS NOT NULL)
+       WHERE t.courseId=? AND (t.sourceFileId IS NULL OR f.id IS NOT NULL) AND t.id NOT IN (SELECT targetId FROM restricted_targets)
+         AND (t.excluded=1 OR t.id IN (SELECT id FROM scoped_targets))
        ORDER BY t.kind,t.title,t.id`,
     )
     .all(courseId) as TargetRow[]
 
   const sectionRows = db
     .prepare(
-      `SELECT targetId,section,
+      `SELECT targetId,section,selector,parent,
               ${hasSubsection ? 'subsection' : 'NULL'} AS subsection,
               ${hasSortOrder ? 'sortOrder' : 'NULL'} AS sortOrder
-       FROM section_targets
+       FROM scoped_sections
        ORDER BY targetId,section`,
     )
     .all() as SectionRow[]

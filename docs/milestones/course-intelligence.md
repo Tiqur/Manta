@@ -41,6 +41,8 @@ Use existing file categories and professor metadata (`src/shared/sources.ts`, `s
 
 ## MP9a
 
+Implementation decision: keep legacy section keys immutable within a course and project their mutable display names. Use a versioned course document plus existing section memberships; check a content revision covering links, targets, files, and calendar inside the write transaction. Keep source restrictions after file deletion. Semantic analysis must claim a single-use request before sending excerpts, persist the result separately from accepted scope and check revisions again at acceptance. See `src/server/{course-plan,library,evidence,study-store}.ts`.
+
 **Clickable walkthrough only.** Use fixture data and existing Manta styles, components and navigation conventions. Deliver a resettable, runnable prototype on the standard preview with a direct link, isolated from personal data, session creation, provider calls and migrations. Use realistic math titles and long filenames. The following describes the required interactions, not a frozen layout.
 
 1. Sidebar → Courses → pick or create Real Analysis II. Full page, clear return to study, course switcher and one navigation level: **Overview / Curriculum / Materials / Calendar / Readiness**. Keep message attachments accessible separately. Avoid the drawer's nested tabs and walls of controls.

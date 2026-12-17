@@ -732,7 +732,7 @@ test('task offer artifacts are bounded and resolve target links', () => {
   expect(isToolArtifact({ ...good, tasks: [{ title: 'Task', deadline: 'tomorrow' }] })).toBe(false)
   expect(isToolArtifact({ ...good, planTitle: '' })).toBe(false)
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE targets(id TEXT PRIMARY KEY)')
+  db.exec('CREATE TABLE targets(id TEXT PRIMARY KEY); CREATE VIEW scoped_targets AS SELECT * FROM targets')
   db.prepare('INSERT INTO targets VALUES(?)').run('target-1')
   expect(taskLinks(db, good)).toEqual(good)
   expect(() => taskLinks(db, { ...good, tasks: [{ title: 'Task', targetId: 'missing' }] })).toThrow()

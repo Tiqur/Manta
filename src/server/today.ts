@@ -203,7 +203,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
   app.get('/api/today', async (req) => {
     const q = req.query as Record<string, string>
     const today = day(), { tasks, schedules } = taskState(db, clock())
-    const targets = db.prepare('SELECT id,title,kind,courseId FROM targets ORDER BY title,id').all()
+    const targets = db.prepare('SELECT id,title,kind,courseId FROM scoped_targets ORDER BY title,id').all()
     let remaining = Math.min(240, Math.max(0, Number(q.minutes) || 0))
     const suggestions = targets
       .filter((g) => !tasks.some((t) => t.targetId === g.id && !t.complete))
@@ -253,7 +253,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
       db.prepare('INSERT OR REPLACE INTO profiles VALUES(?,?)').run(scope, b.note)
     } else if (b.action === 'add') {
       const target = b.targetId
-        ? db.prepare('SELECT title FROM targets WHERE id=?').get(required(b.targetId))
+        ? db.prepare('SELECT title FROM scoped_targets WHERE id=?').get(required(b.targetId))
         : null
       if (b.targetId && !target) reject('Unknown target')
       const deadline = b.deadline ? required(b.deadline) : null
