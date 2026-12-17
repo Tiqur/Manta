@@ -72,7 +72,8 @@ export function courseView(db:DatabaseSync,id:string):CourseView {
   for(const e of plan.events)if(!e.archived&&(e.targets.some(x=>!skills.some(s=>s.id===x&&s.active))||e.sections.some(x=>!topics.some(t=>t.id===x&&t.effective==='included')))) warnings.push(`${e.title}: scope conflict — check Calendar`)
   if(db.prepare(`SELECT 1 FROM tasks k JOIN targets t ON k.targetId=t.id WHERE t.courseId=? AND k.dismissed=0 AND t.id NOT IN (SELECT id FROM scoped_targets) UNION SELECT 1 FROM card_links l JOIN blocks b ON b.id=l.blockId JOIN json_each(l.targetIds) j WHERE l.courseId=? AND b.status!='finished' AND j.value NOT IN (SELECT id FROM scoped_targets)`).get(id,id))warnings.push('Previously accepted work is outside current scope. Check Today and the study queue.')
   const history=db.prepare('SELECT key,note,at,previous,afterHash FROM course_edits WHERE courseId=? ORDER BY rowid DESC LIMIT 20').all(id).map(r=>({key:String(r.key),note:String(r.note),at:Number(r.at),canUndo:!!r.previous&&revision===r.afterHash}))
-  return {title:String(course.title),revision,known:doc.known,topics,skills,history,warnings,recommendations:[]}
+  const nextEvent=plan.events.filter(e=>!e.archived&&e.date>=studyDayKey(Date.now())).sort((a,b)=>a.date.localeCompare(b.date))[0]
+  return {title:String(course.title),revision,known:doc.known,topics,skills,history,warnings,recommendations:[],files,nextEvent}
 }
 
 // Called inside the caller's SQLite transaction, including turn completion.
@@ -141,7 +142,12 @@ export function applyCourse(db:DatabaseSync,id:string,body:CourseWrite,now:numbe
 }
 export function registerCurriculum(app:FastifyInstance,db:DatabaseSync,atomic:<T>(fn:()=>T)=>T){
   const path='/api/courses/:id/curriculum'
-  app.get<{Params:{id:string}}>(path,async req=>courseView(db,req.params.id))
+  app.get<{Params:{id:string}}>(path,async req=>{
+    const data=courseView(db,req.params.id)
+    const job=db.prepare('SELECT * FROM course_jobs WHERE courseId=? AND revision=? ORDER BY rowid DESC LIMIT 1').get(req.params.id,data.revision)
+    if(job&&['failed','interrupted','running'].includes(String(job.state)))data.warnings.push(`Analysis ${job.state}. Refresh to check status before issuing another paid request.`)
+    return {...data,proposal:job?.state==='ready'?JSON.parse(String(job.result)):undefined}
+  })
   app.post<{Params:{id:string};Body:CourseWrite}>(path,async req=>atomic(()=>{
     applyCourse(db,req.params.id,req.body,Date.now());return courseView(db,req.params.id)
   }))

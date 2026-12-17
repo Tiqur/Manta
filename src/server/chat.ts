@@ -6,6 +6,7 @@ import { parseArtifacts } from '../shared/chat.ts'
 import { createHash } from 'node:crypto'
 import { makeHistoryTools } from './history.ts'
 import { planningMemory } from './memory.ts'
+import {courseChat} from './course-chat.ts'
 import { learnerNote } from './today.ts'
 import {
   buildSemesterDossier,
@@ -199,7 +200,7 @@ export function registerChat(
           ...(policy.planner ? [] : ['present_openui']),
           ...makeHistoryTools(store.db, store.historyFts).map((t) => t.name),
         ]
-    if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),'offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : []))
+    if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),'change_course','offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : []))
     if (!policy.cold && b.mode==='practice') tools.push('record_observations')
     if (!policy.cold && store.db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'").get(id)) tools.push('set_study_step')
     return {...report,tools}
@@ -332,6 +333,7 @@ export function registerChat(
         planSteps,
         planStartedAt,
         report,
+        policy.planner && s.intent==='message'&&!s.planSession&&!s.followupCard&&!s.openLesson&&!s.uploadIds?.length&&!images.length?s.text:undefined,
       )
     } catch (error) {
       if (!opened) throw error
@@ -373,6 +375,7 @@ export function registerChat(
     planSteps: PlanStepEvent[] = [],
     planStartedAt = Date.now(),
     report?: ReturnType<typeof select>['report'],
+    correctionText?:string,
   ) {
     const sse = opened ?? openSse(res, accepted)
     const { controller, send, disconnect } = sse
@@ -391,6 +394,7 @@ export function registerChat(
       const assessment = id && lib ? assessmentFor(store.db, id) : undefined
       let visualPending = false
       const policy = accepted && id ? access(store.db,accepted.blockId,id) : undefined
+      const course=id&&correctionText&&policy?.planner&&!planSession?courseChat(store.db,id,correctionText):undefined
       const coldStart = () => !!policy?.cold
       await run(
         models,
@@ -426,6 +430,7 @@ export function registerChat(
                   ? makePlanStepDescriber(store.db)
                   : undefined,
               saveMemory: memory?.tool,
+              changeCourse:course?.tool,
               adaptiveLesson: !coldStart() && !!accepted && !!store.db.prepare(
                 "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",
               ).get(accepted.blockId),
@@ -514,10 +519,11 @@ export function registerChat(
           steps: planSteps.slice(0, 32),
         })
       for (const text of memory?.saved ?? []) artifacts.push({ type: 'memory', text })
+      if(course?.receipt){course.prepare();artifacts.unshift(course.receipt)}
       if (thinking.trim()) artifacts.push({ type: 'thinking', text: thinking })
       if (usage) artifacts.push(usage)
       const turn = id
-        ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit ?? memory?.commit)
+        ? store.finish(id, 'complete', answer, visuals, artifacts, assessment?.commit ?? ((id,now)=>{memory?.commit();course?.commit(id,now)}))
         : undefined
       send({ done: true, turn })
     } catch {

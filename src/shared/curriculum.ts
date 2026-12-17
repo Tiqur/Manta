@@ -19,6 +19,8 @@ export type Change =
 export type CourseWrite = {key:string; revision:string; changes:Change[]}
 export type Recommendation = {courseId:string; id:string; title:string; why:string; minutes:number; target?:string; card?:string}
 export type CourseView = {
+  files:{id:string;name:string;role:string;pages:number;stamp:string}[]
+  nextEvent?:{title:string;date:string}
   revision:string; known:boolean; title:string; topics:(Topic & {
     effective:Scope; stale:boolean; attempts:number; targets:string[]; history:{blockId:string;title:string}[]
   })[]
@@ -26,3 +28,4 @@ export type CourseView = {
   history:{key:string;note:string;at:number;canUndo:boolean}[]
   warnings:string[]; recommendations:Recommendation[]
 }
+export type Analysis = {key:string; revision:string; section?:string; gaps:string[]; topics:Topic[]; skills:Skill[]; complete:boolean; dispatches:number; ranges:Range[]}

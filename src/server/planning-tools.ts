@@ -444,6 +444,7 @@ const result = (value: unknown, details: Record<string, unknown> = {}) => ({
   details,
 })
 
+import {courseView} from './curriculum.ts'
 export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.now): AgentTool[] {
   return [
     {
@@ -455,6 +456,7 @@ export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.n
         type: 'object',
         properties: {
           courseId: { type: 'string', description: 'Optional course ID to inspect one course.' },
+          outlineOffset:{type:'integer',minimum:0,description:'With courseId: fetch 20 curriculum sections with stable IDs, scope, source ranges, lecture position and revision. Start at 0.'},
         },
         additionalProperties: false,
       },
@@ -467,6 +469,10 @@ export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.n
             details: { error: data.error },
             isError: true,
           }
+        if(typeof args.courseId==='string'&&typeof args.outlineOffset==='number'&&Number.isSafeInteger(args.outlineOffset)&&args.outlineOffset>=0){
+          const v=courseView(db,args.courseId),offset=args.outlineOffset
+          Object.assign(data,{revision:v.revision,known:v.known,totalSections:v.topics.length,outline:v.topics.slice(offset,offset+20).map(({history,targets,...t})=>({...t,targets:targets.slice(0,12)}))})
+        }
         return result(data, {
           courses: data.courses.length,
           targets: data.totalTargets,

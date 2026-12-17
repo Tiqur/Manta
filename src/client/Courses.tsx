@@ -4,6 +4,7 @@ import { PageEditor } from './Sources.tsx'
 import { VisionTranscription } from './VisionTranscription.tsx'
 import type { Choice, CardOffer, SearchHit } from '../shared/chat.ts'
 import { CoursePlan } from './CoursePlan.tsx'
+import { Curriculum } from './Curriculum.tsx'
 import { CourseReadinessView } from './CourseReadiness.tsx'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
@@ -83,7 +84,7 @@ export function CoursesPanel({
     if(latest.current===courseId)setFiles(rows)
   }
   useEffect(() => {
-    void loadCourses()
+    void loadCourses(sessionStorage.getItem('manta-course')??undefined)
       .catch(() => fail('Could not load courses.'))
   }, [])
   useEffect(() => {
@@ -94,12 +95,13 @@ export function CoursesPanel({
       return
     }
     autoView.current = true
+    sessionStorage.setItem('manta-course',selected)
     setView('Readiness')
     void loadFiles(selected).catch(() => fail('Could not load files.'))
-    void api(`targets?courseId=${encodeURIComponent(selected)}`)
-      .then((rows) => {
-        if (autoView.current)
-          setView(Array.isArray(rows) && rows.length ? 'Readiness' : 'Materials')
+    void api(`courses/${selected}/curriculum`)
+      .then((course) => {
+        if (autoView.current&&selected===latest.current)
+          setView(course.topics.some((t:{reason:string})=>t.reason!=='Existing skill mapping')?'Overview':course.skills.length?'Readiness':'Materials')
       })
       .catch(() => {})
   }, [selected])
@@ -183,13 +185,17 @@ export function CoursesPanel({
       {selected && (
         <>
           <div className="settingsTabs courseTabs" role="group" aria-label="Course view">
-            {['Readiness','Materials','Brief','Calendar'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>pickView(v)}>{v}</button>)}
+            {['Overview','Curriculum','Materials','Calendar','Readiness'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>pickView(v)}>{v}</button>)}
           </div>
-          {view==='Brief'||view==='Calendar'?<>
+          {view==='Overview'||view==='Curriculum'?<>
+            {citation&&<><button onClick={()=>inspect(undefined)}>Back to course</button><DocumentViewer {...citation} fail={fail}/></>}
+            <div hidden={!!citation}><Curriculum key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock}/></div>
+          </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
-          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={()=>pickView('Brief')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
+          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={()=>pickView(files.length?'Curriculum':'Materials')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
           <div className="courseMaterials">
+          <div className="row"><button onClick={()=>pickView('Curriculum')}>Review curriculum</button><button onClick={()=>pickView('Brief')}>Brief</button><small>Notes & partial analysis</small></div>
           <form className="coursePicker" onSubmit={(e) => {
             e.preventDefault()
             void search()
@@ -210,7 +216,7 @@ export function CoursesPanel({
               <input
                 type="file"
                 accept=".pdf,.txt,.md,.png,.jpg,.jpeg"
-                disabled={busy} onChange={(e) => {void addFile(e.target.files?.[0], 'material');e.target.value=''}}
+                multiple disabled={busy} onChange={(e) => {const batch=Array.from(e.target.files??[]);e.target.value='';void (async()=>{for(const f of batch)await addFile(f,'material')})()}}
               />
             </label>
             <label className="file">

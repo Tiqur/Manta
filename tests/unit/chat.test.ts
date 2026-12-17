@@ -83,6 +83,37 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test('normal chat stages course changes, commits once with a receipt and protects the saved turn',async()=>{
+  const text='We are skipping chapter 6.'
+  let calls=0
+  const a=setup(async(_,chat,_signal,emit,_summary,_visual,kit)=>{
+    calls++
+    const read=kit!.planningTools!.find(t=>t.name==='list_course_coverage')!
+    const data=await read.execute('read',{courseId:'ra',outlineOffset:0})
+    const v=JSON.parse((data.content[0] as {text:string}).text)
+    const result=await kit!.changeCourse!.execute('edit',{courseId:'ra',revision:v.revision,section:v.outline[0].id,quote:text,action:'exclude'})
+    expect(result.content[0]).toMatchObject({text:expect.stringMatching(/Staged/)})
+    expect(a.store.db.prepare('SELECT effective FROM effective_nodes').get()?.effective).toBe('included')
+    emit('Check your course change below.')
+  })
+  try{
+    await a.post('courses',{id:'ra',title:'Real Analysis II'})
+    const path='courses/ra/curriculum'
+    const read=async()=>(await a.app.inject('/api/'+path)).json()
+    await a.post(path,{revision:(await read()).revision,key:'add',changes:[{op:'add',title:'Chapter 6'}]})
+    await a.post('blocks',{...initial,draft:text,problem:''})
+    const payload={...request,turnId:'skip',text,revision:0}
+    await a.post('chat',payload)
+    const replay=await a.post('chat',payload)
+    expect(replay.json().artifacts[0]).toMatchObject({type:'course-change',key:'chat:skip'})
+    expect(calls).toBe(1)
+    expect((await read()).topics[0].effective).toBe('excluded')
+    expect((await a.post('chat',{...payload,revision:1,editTurnId:'skip',text:'different'})).statusCode).toBe(409)
+    await a.post(path,{revision:(await read()).revision,key:'reverse',changes:[{op:'undo',key:'chat:skip'}]})
+    expect((await read()).topics[0].effective).toBe('included')
+  }finally{await a.app.close()}
+})
+
 test('editing a message replaces the turn in place, removes later turns and archives originals', async () => {
   const seen: string[][] = []
   const a = setup(async (_, chat, _signal, emit) => {

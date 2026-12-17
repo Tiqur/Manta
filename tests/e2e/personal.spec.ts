@@ -2825,6 +2825,38 @@ test('session duration switches to hours and minutes', async ({ page }) => {
   }
 })
 
+test('curriculum: manual no-provider course, reload, exclude, Undo, start and preserve math draft',async({page})=>{
+  const {app,url}=await setup()
+  try{
+    await page.goto(url)
+    await page.getByLabel('Message tutor').fill('unfinished $x^2$')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    const parent=(await app.inject('/api/workspace')).json().active.id
+    const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+    await click('Courses')
+    await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
+    await click('Curriculum')
+    await page.getByLabel('New section').fill('Uniform convergence');await click('Add section')
+    await page.locator('.courseTopic > summary').click()
+    await page.getByText('Edit section & skills').click()
+    await page.getByLabel('New skill').fill('Prove the uniform limit theorem')
+    await page.getByLabel('Skill type').selectOption('proof');await click('Add skill')
+    await expect(page.locator('.courseTopic')).toContainText('partly mapped')
+    await page.reload();await click('Courses');await click('Curriculum')
+    await page.locator('.courseTopic > summary').click()
+    await page.getByRole('combobox',{name:'Scope',exact:true}).selectOption('excluded')
+    await expect(page.locator('.courseTopic > summary')).toContainText('excluded')
+    await page.getByText('Change history').click();await click('Undo')
+    await expect(page.locator('.courseTopic > summary')).toContainText('included')
+    await click('Overview')
+    await page.screenshot({path:'test-results/course-overview.png'})
+    await click('Start studying')
+    await expect(page.getByRole('dialog',{name:'Courses'})).toHaveCount(0)
+    expect((await app.inject('/api/blocks/'+parent)).json().draft).toBe('unfinished $x^2$')
+    expect((await app.inject('/api/workspace')).json().active.title).toBe('Prove the uniform limit theorem')
+  }finally{app.server.closeAllConnections();await app.close()}
+})
+
 test('library: upload in Courses, tutor citation opens the document viewer', async ({ page }) => {
   const { app, url } = await setup()
   try {

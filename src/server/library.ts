@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import {registerPlans,type Compile} from './course-plan.ts'
 import {registerCurriculum,restoreOutline} from './curriculum.ts'
+import {registerBuild} from './course-build.ts'
 import { CHAT_UPLOADS_COURSE, type SearchHit } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 
@@ -70,6 +71,7 @@ function detectKind(buf: Buffer): FileRow['kind'] | null {
 }
 function chunkText(raw: string): string[] {
   const parts = raw.split('\f').flatMap((part) => {
+    if(!part.length)return [''] // preserve blank page numbers for citations
     const out: string[] = []
     for (let i = 0; i < part.length; i += 6000) out.push(part.slice(i, i + 6000))
     return out
@@ -139,6 +141,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   const sources = registerSources(app, db, filesDir, atomic, indexPages, convert)
   const restorePlan=registerPlans(app,db,atomic,compile)
   registerCurriculum(app,db,atomic)
+  registerBuild(app,db,atomic,compile)
   const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
     JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
     WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`

@@ -442,6 +442,7 @@ function ArtifactView({
   onCardArchived?: () => void
 }) {
   if (!artifact || artifact.type === 'usage' || artifact.type === 'plan-trace') return null
+  if (artifact.type === 'course-change') return <CourseReceipt change={artifact}/>
   if (artifact.type === 'memory') return (
     <details className="reason">
       <summary>Saved to study memory</summary>
@@ -3842,4 +3843,17 @@ function App() {
   )
 }
 applyTheme(readTheme())
+function CourseReceipt({change}:{change:{key:string;courseId:string;text:string}}){
+  const [message,status]=useState('')
+  async function undo(){
+    status('Checking…')
+    const path=`courses/${encodeURIComponent(change.courseId)}/curriculum`
+    try{
+      const {revision}=await api(path)
+      await api(path,{revision,key:crypto.randomUUID(),changes:[{op:'undo',key:change.key}]})
+      status('Undone')
+    }catch{status('Could not undo. Review later changes in Curriculum.')}
+  }
+  return <aside className="courseBox"><small>change_course · Saved</small><Prose text={change.text}/>{message||<button onClick={undo}>Undo</button>}</aside>
+}
 createRoot(document.getElementById('root')!).render(<App />)

@@ -49,6 +49,50 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Co
   return { app, dir, lib, store, upload }
 }
 
+test('course outline sees late chapters, gates paid retries and maps just one accepted section',async()=>{
+  let calls=0,chapter='',sent:number[]=[]
+  const {app,dir,upload}=setup(undefined,undefined,async(_,prompt)=>{
+    calls++
+    expect(prompt).not.toContain('secret solution')
+    const body=JSON.parse(prompt.split('\n').at(-1)!)
+    sent=body.excerpts.map((x:{page:number})=>x.page)
+    if(body.section)return JSON.stringify({skills:[{kind:'proof',title:'Show uniform convergence',page:chapter,level:'exam'}],complete:true})
+    return JSON.stringify({topics:body.headings.map((h:{from:number;title:string},i:number)=>({title:h.title,from:h.from,scope:[2,3,4,5,6,7,10].includes(i+1)?'included':'excluded',file:body.primary,page:1,reason:'Explicit scope'}))})
+  })
+  try{
+    await app.inject({method:'POST',url:'/api/courses',payload:{id:'ra',title:'Analysis'}})
+    const pages=Array.from({length:400},(_,i)=>i%23===0?`Chapter ${i/23+1} Analysis`:i===40?'':'Lectures '.repeat(20))
+    await upload('ra','book.txt',Buffer.from(pages.join('\f')),'textbook')
+    await upload('ra','solutions.txt',Buffer.from('secret solution'),'solutions')
+    const url='/api/courses/ra/curriculum'
+    const read=async()=>(await app.inject(url)).json()
+    const post=(action:string,payload:object)=>app.inject({method:'POST',url:url+'/'+action,payload})
+    const request={revision:(await read()).revision,key:'analysis',model:'mock',provider:'openrouter',notes:'Only chapters 2 through 7 and 10.'}
+    const response=await post('analyze',request)
+    expect(response.statusCode,response.body).toBe(200)
+    const proposal=response.json()
+    expect(proposal.topics).toHaveLength(18)
+    expect(proposal.gaps.join()).toContain('41')
+    expect((await read()).topics).toHaveLength(0)
+    expect((await post('analyze',request)).statusCode).toBe(409)
+    expect(calls).toBe(1)
+    const accepted=await post('accept',proposal)
+    expect(accepted.statusCode,accepted.body).toBe(200)
+    const view=accepted.json()
+    expect(view.topics.filter((t:{scope:string})=>t.scope==='included')).toHaveLength(7)
+    const late=view.topics[9]
+    chapter=late.source.from
+    const focused=await post('analyze',{...request,key:'focus',section:late.id,revision:view.revision})
+    expect(focused.statusCode,focused.body).toBe(200)
+    expect(sent[0]).toBe(late.source.from);expect(sent.at(-1)).toBe(late.source.to)
+    const acceptedSkills=await post('accept',focused.json())
+    expect(acceptedSkills.statusCode,acceptedSkills.body).toBe(200)
+    expect((await read()).skills).toHaveLength(1)
+    expect(calls).toBe(2)
+    expect((await app.inject('/api/courses/ra/readiness')).json().ready).toBe(0)
+  }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
+})
+
 test('late chapters, unsectioned pages, focused proposals and bounded tutor reads',async()=>{
  let input:any
  const {app,dir,upload,lib}=setup(undefined,undefined,async(_,prompt)=>{

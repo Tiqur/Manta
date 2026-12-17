@@ -296,6 +296,7 @@ export type TaskChange = {
   operation: 'done' | 'reopen' | 'delete'
 }
 export type ToolArtifact =
+  | { type:'course-change'; courseId:string; key:string; text:string; revision:string }
   | { type: 'memory'; text: string }
   | { type: 'study-step'; kind: 'check' | 'problem' | 'wrap'; text: string }
   | { type: 'search'; query: string; hits: SearchHit[] }
@@ -339,6 +340,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const id = (x: unknown) => str(x, 128)
   const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
   if (v.type === 'memory') return str(v.text, 300)
+  if (v.type === 'course-change') return str(v.courseId,200)&&str(v.text,800)&&str(v.key,200)&&str(v.revision,100)
   if (v.type === 'study-step')
     return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&
       typeof v.text === 'string' && !!v.text.trim() && v.text.length <= 4000
