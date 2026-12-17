@@ -460,7 +460,7 @@ export function CourseReadinessView({
   openViewer: (fileId: string, page: number) => void
   openBlock?: (blockId: string) => void
   startCard?: (offer: CardOffer) => Promise<boolean>
-  onExtract?: () => void
+  onExtract?: (next:string) => void
   onOpenCalendar?: () => void
   onTodayChange?: () => void
 }) {
@@ -721,6 +721,12 @@ export function CourseReadinessView({
     }
   }
 
+  const gaps=data.gaps
+  const scopeNote=gaps&&<div className="readinessNote">
+    {gaps.known?'Confirmed course boundaries':'Course boundaries unknown'} · {gaps.uncertain} uncertain sections.
+    {!!gaps.titles.length&&<p>Workload unknown · no skills mapped for: {gaps.titles.join(', ')}.</p>}
+    {onExtract&&(!data.total||gaps.titles.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next}</button>}
+  </div>
   if (data.total === 0) {
     return (
       <section aria-label="Course readiness" className="readiness">
@@ -735,11 +741,7 @@ export function CourseReadinessView({
             </p>
           )}
           <div className="row">
-            {onExtract && (
-              <button type="button" className="primary" onClick={onExtract}>
-                Extract targets from PDF
-              </button>
-            )}
+            {scopeNote}
             <button type="button" onClick={() => setManualOpen((value) => !value)}>
               + Add target manually
             </button>
@@ -1096,6 +1098,7 @@ export function CourseReadinessView({
           {data.disclaimer} Latest evidence:{' '}
           {data.latest ? new Date(data.latest).toLocaleDateString('en-CA') : 'none'}.
         </p>
+        {scopeNote}
         {notice && (
           <p className="readinessNotice" role="status">
             {notice}

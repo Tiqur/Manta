@@ -1271,6 +1271,7 @@ function App() {
   const [planRevision, refreshPlan] = useState(0)
   const [planOpen, openPlan] = useState(false)
   const [planMinutes, setPlanMinutes] = useState(45)
+  const [capacityHours,setCapacityHours]=useState('')
   const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
   const addOfferedTasks = async (tasks: TaskOffer['tasks']) => {
@@ -1529,6 +1530,7 @@ function App() {
       await personal.planSession(resolvedChoice('planner'), {
         minutes: planMinutes,
         energy: planEnergy,
+        ...(capacityHours?{capacity:Math.round(Number(capacityHours)*60)}:{}),
       })
       refreshPlan((n) => n + 1)
     } finally {
@@ -2615,6 +2617,7 @@ function App() {
                                 ))}
                               </div>
                             </div>
+                            <details><summary>Semester time available (optional)</summary><label>Total hours left including today <input type="number" min="0" max="10000" step="0.5" value={capacityHours} onChange={e=>setCapacityHours(e.target.value)} placeholder="Unknown"/></label></details>
                             <div className="briefingActions">
                               <button
                                 type="button"

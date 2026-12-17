@@ -199,6 +199,7 @@ test('week six: deadlines compete with unmapped sections; scope follows rename t
   const [cauchy,uniform,skip]=before.topics
   seedAttempt(store,{targetId:cauchy.targets[0],task:'Cauchy proof 1',submittedAt:at(12)})
   const after=await api(path,{revision:before.revision,key:'week6',changes:[{op:'edit',id:skip.id,scope:'excluded'},{op:'edit',id:uniform.id,title:'Uniform limit theorem',pace:'through'},{op:'add',parent:uniform.id,title:'Arzelà–Ascoli'}]})
+  expect((await api('courses/ra/readiness')).gaps.titles).toEqual(['Late untouched section','Arzelà–Ascoli'])
   expect(after.recommendations.map((r:{id:string})=>r.id)).not.toContain(skip.id)
   expect(after.recommendations).toEqual(expect.arrayContaining([expect.objectContaining({id:uniform.id,why:expect.stringContaining('Uniform assignment')}),expect.objectContaining({id:cauchy.id,why:expect.stringContaining('Due recall')})]))
   const dossier=buildSemesterDossier(store.db,now,{availableMinutes:90})

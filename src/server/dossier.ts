@@ -233,7 +233,7 @@ function rollupSummary(rollup: Rollup) {
 export function buildSemesterDossier(
   db: DatabaseSync,
   now: number,
-  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number; availableMinutes?: number } = {},
+  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number; availableMinutes?: number;capacity?:number } = {},
 ): string {
   const startHour = studyDayStartHour(db)
   const today = studyDayKey(now, startHour)
@@ -283,7 +283,8 @@ export function buildSemesterDossier(
 
   const { tasks: rawTasks, schedules } = taskState(db, now)
   const nearScope=new Set<string>()
-  const milestones = [semesterContext(db,now,schedules,opts.availableMinutes),agenda(db, now, opts.availableMinutes, schedules,nearScope)].filter(Boolean).join('\n')
+  const curriculum=semesterContext(db,now,schedules,opts.availableMinutes,opts.capacity)
+  const milestones = [curriculum,agenda(db, now, opts.availableMinutes, schedules,nearScope,!!curriculum)].filter(Boolean).join('\n')
   const slot=opts.availableMinutes===undefined?'':retentionSlot(targets,schedules,nearScope,today,startHour,opts.availableMinutes)
   const probes:string[]=[]
   for(const link of db.prepare(`SELECT fromId,toId FROM target_links WHERE relation='prerequisite' AND fromId<>toId ORDER BY fromId,toId`).all()){

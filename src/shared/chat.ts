@@ -175,6 +175,7 @@ export type Assignment = {
   parts: AssignmentPart[]
 }
 export type PlanSessionOptions = {
+  capacity?: number
   minutes?: number
   energy?: 'fresh' | 'tired'
 }
@@ -649,7 +650,8 @@ export function isSubmission(value: unknown): value is Submission {
       !!v.planSession &&
       typeof v.planSession === 'object' &&
       !Array.isArray(v.planSession) &&
-      Object.keys(v.planSession).every((k) => k === 'minutes' || k === 'energy') &&
+      Object.keys(v.planSession).every((k) => k === 'minutes' || k === 'energy'||k==='capacity') &&
+      (v.planSession.capacity===undefined||Number.isSafeInteger(v.planSession.capacity)&&v.planSession.capacity>=0&&v.planSession.capacity<=600000) &&
       (v.planSession.minutes === undefined ||
         (typeof v.planSession.minutes === 'number' &&
           Number.isInteger(v.planSession.minutes) &&

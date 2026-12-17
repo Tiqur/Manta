@@ -20,6 +20,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   holdPlanCall?: number
   compileFailCount?: number
   structuredCompile?: boolean
+  analyze?:(prompt:string)=>string
   convert?: Convert
 } = {}) {
   const app = Fastify()
@@ -41,6 +42,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store, options.convert,async(_,prompt)=>{
+    if(options.analyze)return options.analyze(prompt)
     const {file,page}=JSON.parse(prompt.split('\n').at(-1)!).pages[0]
     return JSON.stringify({brief:'Proposed brief',style:'Unknown',refs:[{file,page}],targets:[],events:[]})
   })
@@ -2781,7 +2783,8 @@ test('readiness: recall starts a scoped blank-page check and empty course shows 
     await page.getByLabel('Current course').selectOption('empty')
     await page.getByRole('button', { name: 'Readiness', exact: true }).click()
     await expect(page.getByText('No skills mapped for this course yet')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Extract targets from PDF' })).toBeVisible()
+    await page.getByRole('button', { name: 'Add materials' }).click()
+    await expect(page.getByLabel('Search course files')).toBeVisible()
     await page.getByLabel('Current course').selectOption('recall')
     const drawer = page.getByRole('dialog', { name: 'Courses' })
     await expect(drawer.getByRole('button', { name: 'Readiness', exact: true })).toHaveAttribute(
@@ -2823,6 +2826,36 @@ test('session duration switches to hours and minutes', async ({ page }) => {
     app.server.closeAllConnections()
     await app.close()
   }
+})
+
+test('curriculum: analyze materials once, recover pending review, map and launch one section',async({page})=>{
+  const requests:number[][]=[]
+  const {app,url}=await setup(undefined,{analyze:prompt=>{
+    const body=JSON.parse(prompt.split('\n').at(-1)!)
+    requests.push(body.excerpts.map((p:{page:number})=>p.page))
+    return JSON.stringify(body.section?{complete:true,skills:[{title:'Prove uniform convergence',page:2,kind:'proof',level:'standard'}]}:{topics:body.headings.map((h:{title:string;from:number})=>({...h,file:body.primary,page:h.from,scope:'included',reason:'Required by script'}))})
+  }})
+  try{
+    await page.goto(url)
+    const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+    await click('Courses');await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
+    await page.locator('label.file',{hasText:'Add material'}).locator('input').setInputFiles({name:'script.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 3 Sequences\fChapter 4 Uniform convergence\fChapter 6 Series')})
+    await expect(page.getByText('script.txt')).toBeVisible()
+    await click('Curriculum');await click('Build course')
+    await expect(page.getByLabel('Proposed title')).toHaveCount(3)
+    await page.reload();await click('Courses');await click('Readiness');await click('Resume review')
+    await page.getByLabel('Scope of Chapter 6 Series').selectOption('excluded')
+    await click('Accept outline')
+    await expect(page.getByRole('heading',{name:'Curriculum · 2 included'})).toBeVisible()
+    await page.locator('.courseTopic > summary').nth(1).click();await click('Map skills for study')
+    await expect(page.getByLabel('Skill title')).toHaveValue('Prove uniform convergence')
+    await click('Accept & start studying')
+    await expect(page.getByRole('dialog',{name:'Courses'})).toHaveCount(0)
+    expect((await app.inject('/api/workspace')).json().active.title).toBe('Prove uniform convergence')
+    await click('Courses');await click('Curriculum')
+    await expect(page.locator('.courseTopic > summary').nth(1)).toContainText('mapped')
+    expect(requests).toEqual([[1,2,3],[2]])
+  }finally{app.server.closeAllConnections();await app.close()}
 })
 
 test('curriculum: manual no-provider course, reload, exclude, Undo, start and preserve math draft',async({page})=>{

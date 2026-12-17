@@ -195,7 +195,7 @@ export function CoursesPanel({
           </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
-          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={()=>pickView(files.length?'Curriculum':'Materials')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
+          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={next=>pickView(next==='Add materials'?'Materials':'Curriculum')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
           <div className="courseMaterials">
           <div className="row"><button onClick={()=>pickView('Curriculum')}>Review curriculum</button><button onClick={()=>pickView('Brief')}>Brief</button><small>Notes & partial analysis</small></div>
           <form className="coursePicker" onSubmit={(e) => {

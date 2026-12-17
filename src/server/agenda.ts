@@ -97,6 +97,7 @@ export function agenda(
   availableMinutes?: number,
   schedules?: ReadonlyMap<string, TargetSchedule>,
   nearScope?: Set<string>,
+  hasCurriculumPlan=false,
 ): string {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='course_plans'").get())
     return ''
@@ -202,7 +203,7 @@ export function agenda(
   const order = [...ranked].sort((a, b) => b[1] - a[1]).map(([topic]) => topic)
   return [
     'Proposed priorities: nearer dates, weight (unknown neutral), weak or shared topics first; ease off delayed successes. Keep brief old-material retention daily.',
-    ...fit(db, order, availableMinutes),
+    ...(hasCurriculumPlan?[]:fit(db, order, availableMinutes)),
     ...lines.map((l) => l.text),
   ].join('\n')
 }

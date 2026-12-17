@@ -21,6 +21,7 @@ import {
   readinessLevelLong,
 } from '../shared/readiness.ts'
 import { computeOutcomes, loadLessonInterventions, loadOutcomeEvents } from './outcomes.ts'
+import {courseRevision} from './curriculum.ts'
 import { coverage } from './readiness.ts'
 import {
   allSchedules,
@@ -281,6 +282,13 @@ export function buildCourseReadiness(
   const included = targets.filter((target) => !target.excluded)
   const excludedRows = targets.filter((target) => target.excluded)
   const includedIds = new Set(included.map((target) => target.id))
+  const nodes=db.prepare('SELECT id,title,effective,parent FROM effective_nodes WHERE courseId=? ORDER BY position').all(courseId)
+  const mapped=new Set(sectionRows.filter(r=>includedIds.has(r.targetId)).map(r=>r.selector))
+  const titles=nodes.filter(t=>t.effective==='included'&&!mapped.has(String(t.id))&&!nodes.some(child=>child.parent===t.id)).map(t=>String(t.title))
+  const pending=db.prepare("SELECT 1 FROM course_jobs WHERE courseId=? AND state='ready' AND revision=?").get(courseId,courseRevision(db,courseId))
+  const gaps:CourseReadiness['gaps']={titles,uncertain:nodes.filter(t=>t.effective==='uncertain').length,
+    known:!!db.prepare("SELECT 1 FROM curricula WHERE courseId=? AND json_extract(data,'$.known')=1").get(courseId),
+    next:pending?'Resume review':nodes.length?'Detail a section':db.prepare("SELECT 1 FROM files WHERE courseId=? AND role!='solutions'").get(courseId)?'Build course':'Add materials'}
 
   // Attempts (last 5 effective graded attempts per target).
   const attemptsByTarget = new Map<string, TargetAttempt[]>()
@@ -353,25 +361,25 @@ export function buildCourseReadiness(
   if (included.length) {
     const rows = db
       .prepare(
-        `SELECT g.kind AS kind,o.failureMode AS failureMode,count(*) AS count
+        `SELECT g.id AS targetId,g.kind AS kind,o.failureMode AS failureMode,count(*) AS count
          FROM observations o
          JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
-         JOIN targets g ON g.id=o.targetId
+         JOIN scoped_targets g ON g.id=o.targetId
          WHERE o.revision=0 AND o.failureMode IS NOT NULL
            AND o.outcome IN ('missed','partial')
            AND g.courseId=? AND coalesce(g.excluded,0)=0
            AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=g.sourceFileId AND f.role='solutions')
-         GROUP BY g.kind,o.failureMode`,
+         GROUP BY g.id,o.failureMode`,
       )
-      .all(courseId) as { kind: string; failureMode: string; count: number }[]
+      .all(courseId) as { targetId:string;kind: string; failureMode: string; count: number }[]
     const byKind = new Map<string, Map<string, number>>()
     for (const row of rows) {
-      const map = byKind.get(row.kind) ?? new Map<string, number>()
+      const key=JSON.stringify([sectionLabelOf(sectionsByTarget.get(row.targetId)??[]),row.kind])
+      const map = byKind.get(key) ?? new Map<string, number>()
       map.set(row.failureMode, (map.get(row.failureMode) ?? 0) + Number(row.count))
-      byKind.set(row.kind, map)
+      byKind.set(key, map)
     }
-    for (const kind of targetKinds) {
-      const map = byKind.get(kind)
+    for (const [kind,map] of byKind) {
       const top =
         map &&
         [...map.entries()].sort(
@@ -483,7 +491,7 @@ export function buildCourseReadiness(
         delayed: kindCounts.delayed,
         due: kindCounts.due,
         overdue: kindCounts.overdue,
-        topFailureMode: failureModeByKind.get(kind) ?? null,
+        topFailureMode: failureModeByKind.get(JSON.stringify([section,kind])) ?? null,
       }
     }
     const subsectionOrders = sectionSubsectionOrderRows.get(section) ?? new Map()
@@ -556,6 +564,7 @@ export function buildCourseReadiness(
     title: course?.title ?? null,
     asOf: counts.latest,
     today,
+    gaps,
     examReady: counts.ready,
     standardOnly: counts.lower,
     untested: counts.unknown,

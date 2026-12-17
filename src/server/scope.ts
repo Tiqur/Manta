@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 // Membership and calendar selectors keep their original course-local key. Only
 // the label changes on rename. Legacy rows without an outline remain eligible.
-export function installScope(db:DatabaseSync) {
+export function installScope(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS curricula(courseId TEXT PRIMARY KEY REFERENCES courses(id), data TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS course_edits(courseId TEXT REFERENCES courses(id),key TEXT,hash TEXT,note TEXT,at INTEGER,previous TEXT,afterHash TEXT,turnId TEXT,PRIMARY KEY(courseId,key)) STRICT;
     CREATE TABLE IF NOT EXISTS course_jobs(courseId TEXT REFERENCES courses(id),key TEXT,revision TEXT,state TEXT,result TEXT,PRIMARY KEY(courseId,key)) STRICT;

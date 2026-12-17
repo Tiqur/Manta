@@ -167,7 +167,7 @@ export function registerChat(
     const timing = estimateDossierTokens(dynamic) < limit/2 ? dynamic : ''
     const courses=policy.planner?courseContext(store.db):''
     const notes=timing+(estimateDossierTokens(courses)<limit/4?courses:'')
-    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{availableMinutes:s.planSession?.minutes??remaining?.minutes,contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
+    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{capacity:s.planSession?.capacity,availableMinutes:s.planSession?.minutes??remaining?.minutes,contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
     const input = policy.cold ? {topic:start.topic,problem,history:[]} : {...start,dossier}
     const chat = buildContextChat(model,input,s,images)
     const kept = chat.messages.filter(m=>m.role==='user').length-1
