@@ -443,6 +443,11 @@ test('outcomes measure retention, recovery and recurring failures from comparabl
     }
   }
 
+  expect(computeOutcomes([
+    event('x','A',1),event('x','B',2,{outcome:'unclear'}),event('x','B',9),
+    event('y','C',1,{outcome:'missed',failureMode:'execution'}),
+    event('y','D',2,{outcome:'missed',failureMode:'execution',help:'assisted'}),
+  ],{now:at(25)})).toMatchObject({retention:{denominator:0},recurringFailures:[]})
   const retentionEvents: OutcomeEvent[] = [
     // Seven-day retention: pass, fail, duplicate task ignored, missing and pending.
     event('t1', 'Retention A', 1),

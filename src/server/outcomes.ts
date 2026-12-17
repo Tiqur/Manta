@@ -116,6 +116,7 @@ export function loadLessonInterventions(
       `SELECT j.value AS targetId,b.id AS blockId,substr(b.title,1,200) AS blockTitle,b.updatedAt AS submittedAt
        FROM blocks b JOIN card_links l ON l.blockId=b.id JOIN json_each(l.targetIds) j
        WHERE b.mode='learn' AND b.status IN ('finished','paused')
+         AND EXISTS(SELECT 1 FROM turns t WHERE t.blockId=b.id AND t.status='complete')
          AND j.value IN (SELECT value FROM json_each(?))
        ORDER BY b.updatedAt,b.id`,
     )
@@ -185,9 +186,9 @@ export function computeOutcomes(
   const lessonInterventions = opts.interventions ?? []
 
   for (const [targetId, entries] of byTarget) {
-    const eligible = entries.filter((entry) => baseEligible(entry.event))
+    const eligible = entries.filter(({event}) => baseEligible(event) && event.format !== 'mcq' && event.basis?.production !== false)
     const firstSeen = new Map<string, number>()
-    for (const entry of eligible) if (!firstSeen.has(entry.canon)) firstSeen.set(entry.canon, entry.index)
+    for (const entry of entries) if (entry.event.revision === 0 && !firstSeen.has(entry.canon)) firstSeen.set(entry.canon, entry.index)
     const freshAt = (entry: { canon: string; index: number }) =>
       !!entry.canon && firstSeen.get(entry.canon) === entry.index
 
@@ -353,7 +354,7 @@ export function computeOutcomes(
         if (index > 0) {
           const found = [...interventionMarkers]
             .reverse()
-            .find((item) => item.at > firstAt && item.at <= failure.event.submittedAt)
+            .find((item) => item.at > firstAt && item.at < failure.event.submittedAt)
           intervention = found?.marker ?? null
         }
         const afterIntervention = intervention !== null

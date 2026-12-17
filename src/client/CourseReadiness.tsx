@@ -528,7 +528,7 @@ export function CourseReadinessView({
     const notFullyReady = selectedSection.subsections.find(
       (subsection) =>
         !subsection.targets.every(
-          (target) => target.readinessLevel >= 3 && !target.schedule.due,
+          (target) => target.readiness?.band === 'delayed' && !target.readiness.overdue,
         ),
     )
     const first = needsAttention ?? notFullyReady
@@ -573,7 +573,7 @@ export function CourseReadinessView({
         kind: 'problem',
         topic: `Practice: ${label}`.slice(0, 200),
         courseId,
-        targetIds: targets.map((target) => target.id),
+        targetIds: [targets[0].id],
       },
       `practice:${label}`,
     )
@@ -1413,9 +1413,7 @@ export function CourseReadinessView({
                   const open = expandedSubs[key] ?? false
                   const fullyReady =
                     targets.length > 0 &&
-                    targets.every(
-                      (target) => target.readinessLevel >= 3 && !target.schedule.due,
-                    )
+                    subsection.counts.ready === subsection.counts.total
                   const subWeak = targets.filter(
                     (target) =>
                       target.readinessLevel === 1 ||

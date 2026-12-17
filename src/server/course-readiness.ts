@@ -99,7 +99,7 @@ export function readinessLevel(schedule?: TargetSchedule): ReadinessLevel {
   )
     return 1
   if (band === 'delayed')
-    return (schedule.retainedDays ?? 0) >= 14 ? 4 : 3
+    return 4
   if (band === 'once') return 3
   if (band === 'lower') return 2
   if (schedule.status === 'independent') return 2
@@ -328,6 +328,7 @@ export function buildCourseReadiness(
       kind: TargetKind
     }[]
     for (const row of rows) {
+      if (!includedIds.has(row.id)) continue
       const schedule = schedules.get(row.id)
       const list = prerequisites.get(row.toId) ?? []
       list.push({
