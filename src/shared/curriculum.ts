@@ -54,6 +54,8 @@ export type Recommendation = {
   priority: number
 }
 export type CourseView = {
+  running?: boolean
+  primary?: string
   files: { id: string; name: string; role: string; pages: number; stamp: string }[]
   nextEvent?: { title: string; date: string }
   revision: string

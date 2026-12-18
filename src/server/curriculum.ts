@@ -61,6 +61,10 @@ export function readOutline(db: DatabaseSync, id: string): Outline {
   }
   return doc
 }
+export function defaultOutline(files: CourseView['files']) {
+  return files.find(f => f.role === 'lecture' || /script/i.test(f.name)) ??
+    files.find(f => f.role === 'textbook') ?? files.toSorted((a,b)=>b.pages-a.pages)[0]
+}
 export function courseRevision(db: DatabaseSync, id: string) {
   return hash([
     readOutline(db, id),
@@ -262,13 +266,14 @@ export function courseView(
   const view: CourseView = {
     title: String(course.title),
     revision,
-    known: doc.known,
+    known: doc.known && topics.length > 0,
     topics,
     skills,
     history,
     warnings,
     recommendations: [],
     files,
+    primary: defaultOutline(files.filter(f => f.pages && doc.analyzed?.[f.id] !== f.stamp))?.name,
     nextEvent,
   }
   view.recommendations = candidates(db, id, view, now, schedules ?? allSchedules(db, now))
@@ -337,6 +342,7 @@ export function applyCourse(
       notes.push('Restored previous outline')
       previous = null
     } else if (c.op === 'boundaries') {
+      requireValid(!c.known || doc.topics.length, 'Add or accept an outline first')
       doc.known = c.known
       notes.push(c.known ? 'Confirmed course boundaries' : 'Course boundaries unknown')
     } else if (c.op === 'add') {
@@ -487,15 +493,16 @@ export function registerCurriculum(
     const data = courseView(db, req.params.id, clock())
     const job = db
       .prepare(
-        'SELECT * FROM course_jobs WHERE courseId=? AND revision=? ORDER BY rowid DESC LIMIT 1',
+        `SELECT * FROM course_jobs WHERE courseId=? AND (revision=? OR state='running') ORDER BY state='running' DESC,rowid DESC LIMIT 1`,
       )
       .get(req.params.id, data.revision)
-    if (job && ['failed', 'interrupted', 'running'].includes(String(job.state)))
+    if (job && ['failed', 'interrupted'].includes(String(job.state)))
       data.warnings.push(
-        `Analysis ${job.state}. Refresh to check status before issuing another paid request.`,
+        `Analysis ${job.state}. ${job.result || 'No proposal was saved.'} No automatic retry. You can use headings offline.`,
       )
     return {
       ...data,
+      running: job?.state === 'running',
       proposal: job?.state === 'ready' ? JSON.parse(String(job.result)) : undefined,
     }
   })

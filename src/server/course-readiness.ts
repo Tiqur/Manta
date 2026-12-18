@@ -287,7 +287,7 @@ export function buildCourseReadiness(
   const titles=nodes.filter(t=>t.effective==='included'&&!mapped.has(String(t.id))&&!nodes.some(child=>child.parent===t.id)).map(t=>String(t.title))
   const pending=db.prepare("SELECT 1 FROM course_jobs WHERE courseId=? AND state='ready' AND revision=?").get(courseId,courseRevision(db,courseId))
   const gaps:CourseReadiness['gaps']={titles,uncertain:nodes.filter(t=>t.effective==='uncertain').length,
-    known:!!db.prepare("SELECT 1 FROM curricula WHERE courseId=? AND json_extract(data,'$.known')=1").get(courseId),
+    known:nodes.length>0 && !!db.prepare("SELECT 1 FROM curricula WHERE courseId=? AND json_extract(data,'$.known')=1").get(courseId),
     next:pending?'Resume review':nodes.length?'Detail a section':db.prepare("SELECT 1 FROM files WHERE courseId=? AND role!='solutions'").get(courseId)?'Build course':'Add materials'}
 
   // Attempts (last 5 effective graded attempts per target).

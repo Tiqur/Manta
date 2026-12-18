@@ -20,7 +20,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   holdPlanCall?: number
   compileFailCount?: number
   structuredCompile?: boolean
-  analyze?:(prompt:string)=>string
+  analyze?:(prompt:string)=>string|Promise<string>
   convert?: Convert
 } = {}) {
   const app = Fastify()
@@ -2826,6 +2826,37 @@ test('session duration switches to hours and minutes', async ({ page }) => {
     app.server.closeAllConnections()
     await app.close()
   }
+})
+
+test('curriculum: failed build survives reload; running recovery never rebills or trusts missing citations',async({page})=>{
+  let calls=0, release!:()=>void
+  const hold=new Promise<void>(r=>{release=r})
+  const {app,url}=await setup(undefined,{analyze:async prompt=>{
+    const input=JSON.parse(prompt.split('\n').at(-1)!)
+    expect(input.course).toBe('Real Analysis II')
+    if(++calls===1)return '{'
+    await hold
+    return JSON.stringify({topics:input.headings.map((h:{from:number;title:string})=>({...h,file:input.primary,page:h.from===1?1:999,scope:'included',reason:'Script'}))})
+  }})
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+  try{
+    await page.goto(url);await click('Courses');await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
+    await page.locator('label.file',{hasText:'Add material'}).locator('input').setInputFiles({name:'script.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 1 Functions\fChapter 2 Sequences')})
+    await expect(page.getByText('script.txt')).toBeVisible();await click('Curriculum')
+    await expect(page.getByLabel(/confirmed the course boundaries/)).toBeDisabled()
+    await click('Build course');await expect(page.getByText(/invalid JSON/)).toBeVisible()
+    await page.reload();await click('Courses');await click('Curriculum')
+    await expect(page.getByText(/Analysis failed.*invalid JSON/)).toBeVisible()
+    await click('Build course');await expect.poll(()=>calls).toBe(2)
+    await page.reload();await click('Courses');await click('Curriculum')
+    await expect(page.getByText(/Analysis running/)).toBeVisible()
+    await expect(page.getByRole('button',{name:'Build course'})).toBeDisabled()
+    release()
+    await expect(page.getByLabel('Scope of Chapter 2 Sequences')).toHaveValue('uncertain')
+    await click('Accept outline')
+    await expect(page.getByRole('heading',{name:'Curriculum · 1 included'})).toBeVisible()
+    expect(calls).toBe(2)
+  }finally{release();app.server.closeAllConnections();await app.close()}
 })
 
 test('curriculum: analyze materials once, recover pending review, map and launch one section',async({page})=>{

@@ -56,6 +56,22 @@ export function Curriculum({
   useEffect(() => {
     void run(refresh)
   }, [id])
+  useEffect(() => {
+    if (!data?.running) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await api(path)
+        if (!cancelled) {
+          set(next)
+          review(next.proposal)
+        }
+      } catch (e) {
+        if (!cancelled) fail(errorText(e))
+      }
+    }, 2000)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [data, path])
   const alert = error && (
     <p role="alert">
       {error} <button onClick={() => void run(refresh)}>Refresh</button>
@@ -148,7 +164,7 @@ export function Curriculum({
           <label>
             Use as course outline
             <select value={primary} onChange={(e) => select(e.target.value)}>
-              <option value="">Choose from materials</option>
+              <option value="">{view.primary ? `Automatic · ${view.primary}` : 'Choose from materials'}</option>
               {view.files.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name} · {f.pages} pages
@@ -498,9 +514,9 @@ export function Curriculum({
     )
   }
   return (
-    <fieldset className="courseSurface" disabled={busy}>
+    <fieldset className="courseSurface" disabled={busy || (view.running && !error)}>
       {alert}
-      {busy && <p role="status">Working…</p>}
+      {view.running ? <p role="status">Analysis running. Results will appear here automatically.</p> : busy && <p role="status">Working…</p>}
       {view.warnings.map((w, i) => (
         <p key={i}>{w}</p>
       ))}
@@ -609,6 +625,7 @@ export function Curriculum({
             <input
               type="checkbox"
               checked={view.known}
+              disabled={!view.topics.length}
               onChange={(e) => void change({ op: 'boundaries', known: e.target.checked })}
             />{' '}
             I’ve confirmed the course boundaries
