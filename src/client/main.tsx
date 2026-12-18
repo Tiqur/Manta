@@ -2141,8 +2141,8 @@ function App() {
                 }
                 const activeBlocks = personal.blocks.filter(
                   (b) =>
-                    b.status === 'active' ||
-                    (b.status === 'paused' && (childIdSet.has(b.id) || parentIdSet.has(b.id))),
+                    !childIdSet.has(b.id) && (b.status === 'active' ||
+                    (b.status === 'paused' && parentIdSet.has(b.id))),
                 )
                 const pausedLegacySessions = personal.blocks.filter(
                   (b) =>
@@ -2151,13 +2151,13 @@ function App() {
                 const closedSessions = personal.blocks.filter(
                   (b) => b.status === 'finished' && !childIdSet.has(b.id),
                 )
-                const closedSessionIds = new Set(closedSessions.map((b) => b.id))
+                const groupedIds = new Set([...closedSessions,...activeBlocks].map((b) => b.id))
                 const standaloneFinishedBlocks = personal.blocks.filter(
                   (b) =>
                     b.status === 'finished' &&
                     childIdSet.has(b.id) &&
                     !personal.sessionChildren.some(
-                      (c) => c.blockId === b.id && closedSessionIds.has(c.parentId),
+                      (c) => c.blockId === b.id && groupedIds.has(c.parentId),
                     ),
                 )
                 return (
@@ -2176,9 +2176,10 @@ function App() {
                           </button>
                         )}
                       </h4>
-                      {activeBlocks.map((b) => (
+                      {activeBlocks.map((b) => {
+                        const children = personal.studyQueue.filter(c=>c.parentId===b.id)
+                        return <div key={b.id} className="sideSessionGroup liveSession">
                         <button
-                          key={b.id}
                           disabled={busy}
                           className={
                             b.id === personal.active?.id && !personal.viewing ? 'selected' : ''
@@ -2195,7 +2196,22 @@ function App() {
                           </span>
                           <small>{b.status}</small>
                         </button>
-                      ))}
+                        {children.length > 0 && (
+                          <details key={children.find(c=>c.status==='active')?.blockId ?? 'idle'} className="sideSessionChildren" open>
+                            <summary>{children.length} study {children.length===1?'block':'blocks'}</summary>
+                            {children.map(c=>(
+                              <button key={c.blockId} disabled={busy} title={c.title}
+                                className={`sideChildItem${(personal.viewing?.id ?? personal.active?.id)===c.blockId?' selected':''}`}
+                                onClick={()=>c.status==='active'?personal.back():c.status==='paused'?void personal.switchTo(c.blockId):void personal.viewBlock(c.blockId)}>
+                                <i className={`dot dot-${c.status==='finished'?'closed':c.status}`} />
+                                <span className="sideBlockTitle"><Prose text={c.title} /></span>
+                                <small>{c.status}</small>
+                              </button>
+                            ))}
+                          </details>
+                        )}
+                        </div>
+                      })}
                       {pausedLegacySessions.length > 0 && (
                         <details className="olderSessions">
                           <summary>Paused sessions ({pausedLegacySessions.length})</summary>

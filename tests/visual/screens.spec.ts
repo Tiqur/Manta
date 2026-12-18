@@ -136,6 +136,8 @@ test('desktop surfaces', async ({ page, browser }) => {
   const card = page.locator('.blockHeader').filter({ hasText: 'Compactness' })
   await expect(card).toContainText('Compactness')
   await expect(card).toContainText('open-cover definition')
+  await expect(page.locator('.liveSession .sideChildItem.selected')).toContainText('Compactness')
+  await shot(page,'desktop/06b-session-child')
 
   await send(page, 'Try an open cover of [0,1] I could inspect.')
   await expect(page.getByText(/name the finitely many sets/)).toBeVisible()
