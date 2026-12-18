@@ -19,7 +19,9 @@
 | [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Implemented · scripted Orchestrator |
 | [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Implemented · stubbed extraction and card start |
 | [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · offer scope and semester acceptance |
-| [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Planned |
+| [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Started · isolated timed-answer transitions |
+
+**MP10 start (2026-12-17):** `src/server/sitting.ts` and `tests/unit/sitting.test.ts` exercise exact cutoff, serialized state recovery, stale saves/submits, duplicate submit and separate extension answers for a shared engine. No schema/archive changes or live routes. Pending: persistence and process restart tests, assistance locks, generation, grading and UI. `./scripts/study run build` passed, `./scripts/study test` 152/152, `./scripts/study run test:e2e` 48/48 (existing flows, mocked providers; no exam UI).
 
 **Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17) and complete semester acceptance before MP10 integration.
 
