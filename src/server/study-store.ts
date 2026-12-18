@@ -894,7 +894,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         : undefined
       if (s.followupCard && card?.parentId !== s.blockId) fail(400, 'Not a finished study block')
       const automatic = s.followupCard || s.openLesson
-      if (!b || (s.intent === 'message' && !automatic && !s.planSession && b.draft !== s.text))
+      if (!b || (s.intent === 'message' && !automatic && (s.planSession
+        ? !!String(b.draft).trim() && !s.text.endsWith('\n\n'+b.draft)
+        : b.draft !== s.text)))
         fail(409, 'Stale submission')
       if (s.openLesson && !db.prepare(`
         SELECT 1 FROM study_cards c WHERE c.blockId=? AND c.kind='lesson'

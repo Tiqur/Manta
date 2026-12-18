@@ -646,7 +646,6 @@ export function isSubmission(value: unknown): value is Submission {
       v.followupCard === undefined &&
       v.openLesson === undefined &&
       v.editTurnId === undefined &&
-      v.uploadIds === undefined &&
       !!v.planSession &&
       typeof v.planSession === 'object' &&
       !Array.isArray(v.planSession) &&
@@ -668,7 +667,7 @@ export function isSubmission(value: unknown): value is Submission {
         v.uploadIds.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) &&
         new Set(v.uploadIds).size === v.uploadIds.length &&
         v.intent === 'message' && v.followupCard === undefined && v.openLesson === undefined &&
-        v.editTurnId === undefined && v.planSession === undefined)) &&
+        v.editTurnId === undefined)) &&
     planOk &&
     (v.editTurnId === undefined ||
       (typeof v.editTurnId === 'string' && v.editTurnId === v.turnId && v.intent === 'message' &&

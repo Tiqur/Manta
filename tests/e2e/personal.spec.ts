@@ -37,6 +37,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   const modelsSeen: { provider: string; model: string; effort: string; topic: string; scratch: boolean }[] = []
   const compileCalls: NarrativeCompileInput[] = []
   const planSessions: { minutes?: number; energy?: 'fresh' | 'tired' }[] = []
+  const planningInputs: string[] = []
   const planningToolNames: (string[] | undefined)[] = []
   let planCallCount = 0
   const dir = mkdtempSync(join(tmpdir(), 'personal-'))
@@ -98,6 +99,7 @@ async function setup(holdVisual?: Promise<void>, options: {
       const last = chat.messages.at(-1)?.text ?? ''
       if (last.startsWith('Plan my session') && toolKit?.planSession) {
         planSessions.push(toolKit.planSession)
+        planningInputs.push(toolKit.dossier ?? '')
         planCallCount++
         const started = Date.now()
         const describer = toolKit.planStepDescriber
@@ -466,6 +468,7 @@ ask = Button("Ask about this value", @ToAssistant("Why does the parabola change?
     modelsSeen,
     compileCalls,
     planSessions,
+    planningInputs,
     planningToolNames,
     grade: (input: typeof grading) => {
       grading = input
@@ -1329,6 +1332,41 @@ test('failed closed-session narrative retries from saved facts without touching 
     app.server.closeAllConnections()
     await app.close()
   }
+})
+
+test('discuss then plan with draft and PDF, preserve on rejection and replan after reload',async({page})=>{
+  const {app,url,prompts,planSessions}=await setup()
+  try{
+    const pdfPage=await page.context().newPage()
+    await pdfPage.setContent('<p>Problem three: prove compactness.</p>')
+    const buffer=await pdfPage.pdf();await pdfPage.close()
+    await page.setViewportSize({width:1800,height:900})
+    await page.goto(url)
+    await page.getByRole('button',{name:'Tired',exact:true}).click()
+    const draft=page.getByLabel('Message tutor')
+    await draft.fill('Should I prioritize algebra?');await draft.press('Enter')
+    const compact=page.locator('.quickPlanning')
+    await compact.locator('summary').first().click()
+    await compact.getByRole('button',{name:'25m'}).click()
+    await compact.locator('summary').first().click()
+    await draft.fill('Focus on homework')
+    await page.locator('.composer input[type=file]').setInputFiles({name:'sheet.pdf',mimeType:'application/pdf',buffer})
+    const file=page.getByLabel('Remove sheet.pdf')
+    await expect(file).toBeVisible()
+    await page.route('**/api/chat',route=>route.fulfill({status:400}),{times:1})
+    const plan=compact.getByRole('button',{name:'Plan my session'})
+    await plan.click();await expect(plan).toBeEnabled()
+    await expect(draft).toHaveValue('Focus on homework');await expect(file).toBeVisible()
+    await plan.click()
+    await expect(page.getByRole('region',{name:'Deep session briefing'})).toBeVisible()
+    await expect(file).toHaveCount(0);await expect(draft).toHaveValue('')
+    await expect.poll(()=>planSessions.length).toBe(1)
+    expect(planSessions[0]).toMatchObject({minutes:25,energy:'tired'})
+    for(const bit of ['Should I prioritize algebra?','Focus on homework','prove compactness'])expect(prompts.at(-1)?.join(' ')).toContain(bit)
+    await page.reload();await page.getByRole('button',{name:'Replan',exact:true}).click()
+    await draft.fill('Actually just ten problems');await compact.getByText('Update plan').click()
+    await expect.poll(()=>planSessions.length).toBe(2)
+  }finally{app.server.closeAllConnections();await app.close()}
 })
 
 test('chat accepts uploaded and pasted images, removes pending ones and persists sent attachments', async ({ page }) => {
@@ -2861,7 +2899,7 @@ test('curriculum: failed build survives reload; running recovery never rebills o
 
 test('curriculum: analyze materials once, recover pending review, map and launch one section',async({page})=>{
   const requests:number[][]=[]
-  const {app,url}=await setup(undefined,{analyze:prompt=>{
+  const {app,url,planningInputs}=await setup(undefined,{analyze:prompt=>{
     const body=JSON.parse(prompt.split('\n').at(-1)!)
     requests.push(body.excerpts.map((p:{page:number})=>p.page))
     return JSON.stringify(body.section?{complete:true,skills:[{title:'Prove uniform convergence',page:2,kind:'proof',level:'standard'}]}:{topics:body.headings.map((h:{title:string;from:number})=>({...h,file:body.primary,page:h.from,scope:'included',reason:'Required by script'}))})
@@ -2878,6 +2916,12 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await page.getByLabel('Scope of Chapter 6 Series').selectOption('excluded')
     await click('Accept outline')
     await expect(page.getByRole('heading',{name:'Curriculum · 2 included'})).toBeVisible()
+    await page.reload()
+    await click('Plan my session')
+    await expect.poll(()=>planningInputs.length).toBe(1)
+    expect(planningInputs[0]).toContain('Chapter 4 Uniform convergence')
+    expect(planningInputs[0]).not.toContain('Chapter 6 Series')
+    await click('Courses');await click('Curriculum')
     await page.locator('.courseTopic > summary').nth(1).click();await click('Map skills for study')
     await expect(page.getByLabel('Skill title')).toHaveValue('Prove uniform convergence')
     await click('Accept & start studying')

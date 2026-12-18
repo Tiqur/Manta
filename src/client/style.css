@@ -2832,6 +2832,9 @@ input[type='checkbox']:disabled {
 }
 
 /* Empty-session Plan my session hero */
+.quickPlanning { position:relative; justify-content:center; margin-bottom:6px; font-size:13px; }
+.quickPlanning > details > summary { cursor:pointer; list-style:none; padding:5px 12px; border:1px solid var(--card-border); border-radius:20px; }
+.quickPlanning .sessionBriefingHero { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); width:min(100%,520px); max-height:50dvh; overflow:auto; z-index:5; margin:0 0 8px; }
 .sessionBriefingHero {
   margin: 28px auto 12px;
   max-width: 560px;

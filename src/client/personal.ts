@@ -967,7 +967,7 @@ export function usePersonal(
       submit(choice, recapPrompt, 'message', draftRef.current, undefined, id),
     openLesson: (choice: Choice) =>
       submit(choice, lessonOpening, 'message', draftRef.current, undefined, undefined, true),
-    planSession: (choice: Choice, opts: PlanSessionOptions) => {
+    planSession: (choice: Choice, opts: PlanSessionOptions, uploads: TurnAttachment[], accepted: () => void) => {
       const details = [
         opts.minutes ? formatMinutes(opts.minutes) : '',
         opts.energy ?? '',
@@ -975,17 +975,17 @@ export function usePersonal(
       const label = `Plan my session${details.length ? ` (${details.join(', ')})` : ''}`
       return submit(
         choice,
-        label,
+        draftRef.current.trim() ? `${label}\n\n${draftRef.current}` : label,
         'message',
         draftRef.current,
         undefined,
         undefined,
         undefined,
         true,
+        uploads,
+        accepted,
         undefined,
-        undefined,
-        undefined,
-        undefined,
+        uploads.length ? uploads.map(u=>u.fileId) : undefined,
         opts,
       )
     },

@@ -132,6 +132,8 @@ Carry one deterministic seeded story from MP9a through MP9f. Freeze local time a
 
 ### Review 2026-12-17
 
+Follow-up: the `curriculum:` browser cases exercise failed JSON → explicit retry → reload while running → automatic recovery without another dispatch, unsupported citations left uncertain, and accepted chapter exclusion → reload → real planner input → focused study. The scripted planner received Chapter 4 and not excluded Chapter 6. This tests input, not model compliance or the offer-time failures below. No paid providers tested.
+
 **Hold release.** Two temporary negative assertions in the `week six` fixture (`tests/unit/readiness.test.ts`, Vitest, isolated SQLite) failed on `f192774`. With a fresh `planGuard` and 25 minutes each, `check` returned both cards below unchanged. These are offer-time failures, not proof of a successful card start.
 
 - P1: after skipping Chapter 6, `{kind:'lesson',courseId:'ra',topic:skip.title,targetIds:[]}` survives: `semester.ts` checks an empty ID list vacuously. Require stable included section identity for curriculum-only offers and validate it again at start. Preserve manual direct study for included outline-only sections.

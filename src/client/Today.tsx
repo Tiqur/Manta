@@ -23,6 +23,7 @@ type Task = {
 }
 
 export function Today({
+  replan,
   rollover,
   open,
   close,
@@ -34,6 +35,7 @@ export function Today({
   queueBusy = false,
 }: {
   rollover?:{day:string;start?:()=>void}
+  replan?:()=>void
   open: boolean
   close: () => void
   flush: () => Promise<boolean>
@@ -439,6 +441,7 @@ export function Today({
         <h2>
           <ListTodo aria-hidden="true" /> Session Plan
         </h2>
+        {replan && <button type="button" onClick={replan}>Replan</button>}
         <button type="button" className="closePlan" aria-label="Close Session Plan" onClick={close}>
           <X />
         </button>

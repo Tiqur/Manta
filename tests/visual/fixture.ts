@@ -80,6 +80,10 @@ export async function fixture() {
       images: 0,
       limit: 400000,
     })
+    if (last === 'Can we prioritize algebra today?') {
+      emit('Yes. We can start with eigenvalues and leave time for a due review.')
+      return
+    }
     if (last.startsWith('Plan my session') && toolKit?.planSession) {
       const base = Date.now() - 24000
       const steps = [

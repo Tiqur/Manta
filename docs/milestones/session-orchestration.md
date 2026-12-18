@@ -27,6 +27,8 @@ Before this change, Manta had strong evidence/memory plumbing (`dossier.ts`, M8 
 
 ## 2. Core Invariants (Do Not Break)
 
+Hybrid planning (Dec 17): Plan/Replan explicitly sends the current Orchestrator draft and selected chat uploads through one existing planning submission. Keep notebook staging separate. Clear inputs only on acceptance. PDF references use local text extraction, not vision or paid transcription; never import into a study course. Show the compact controls after chat and move Replan to Session Plan after a briefing. Normal discussion bypasses the planning barrier.
+
 Future agents modifying sessions, planning, or history MUST preserve these invariants:
 
 1. **Single Active Orchestrator Session:**

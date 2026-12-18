@@ -384,12 +384,17 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
     if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_CHAT_UPLOAD)
       fail(400, 'Image must be under 8 MB')
     const mime = imageMime(buf)
-    if (!mime) fail(400, 'Upload a PNG, JPEG or WebP image')
+    const pdf = buf.subarray(0,5).toString() === '%PDF-'
+    if (!mime && !pdf) fail(400, 'Upload an image or a text PDF')
+    const pages = pdf ? (await extract('pdf',buf)).pages : ['']
+    if (pdf && (!pages.length || pages.some(p=>!p.trim()) || pages.join('').length>12000 || pages.length>30))
+      fail(400,'Use a readable PDF up to 30 pages and 12,000 characters, or attach screenshots.')
     const rawName =
       typeof req.query === 'object' && req.query && 'name' in req.query
         ? String((req.query as { name?: unknown }).name ?? '')
         : ''
-    const name = rawName.replaceAll(/[/\\]/g, ' ').slice(0, 300).trim() || 'uploaded-image'
+    const base = rawName.replaceAll(/[/\\]/g, ' ').slice(0, 296).trim().replace(/\.pdf$/i,'')
+    const name = pdf ? `${base || 'document'}.pdf` : base || 'uploaded-image'
     const key = randomUUID()
     const hash = createHash('sha256').update(buf).digest('hex')
     const now = Date.now()
@@ -402,11 +407,11 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       db.prepare(
         `INSERT INTO files(id,courseId,name,kind,role,status,hash,storageKey,createdAt)
            VALUES(?,?,?,?,?,?,?,?,?)`,
-      ).run(key, CHAT_UPLOADS_COURSE, name, 'image', 'material', 'ready', hash, key, now)
-      db.prepare('INSERT INTO pages(fileId,number,text) VALUES(?,?,?)').run(key, 1, '')
+      ).run(key, CHAT_UPLOADS_COURSE, name, pdf?'pdf':'image', 'material', 'ready', hash, key, now)
+      replacePages(key,pages)
       db.prepare('INSERT INTO chat_uploads(fileId,name,createdAt) VALUES(?,?,?)').run(key, name, now)
     })
-    return { fileId: key, name, mime }
+    return { fileId: key, name, mime: pdf?'application/pdf':mime }
   })
   app.delete<{ Params: { id: string } }>('/api/chat-uploads/:id', async (req) => {
     const fileId = id(req.params.id)

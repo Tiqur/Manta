@@ -951,10 +951,10 @@ function Turns({
                     className="userAttachment"
                     title={`${a.noteName ?? 'Notebook'}${a.pageNum ? ` · p.${a.pageNum}` : ''}`}
                     aria-label={`Open attached page ${a.noteName ?? 'Notebook'}${a.pageNum ? ` · p.${a.pageNum}` : ''}`}
-                    onClick={() => onOpenNotebook?.(a.fileId)}
+                    onClick={() => a.noteName?.endsWith('.pdf') ? onOpenCitation?.(a.fileId,1) : onOpenNotebook?.(a.fileId)}
                   >
                     <span className="receiptThumbBox">
-                      <ReceiptThumb fileId={a.fileId} bbox={parseBbox(a.bbox)} />
+                      {a.noteName?.endsWith('.pdf') ? 'PDF' : <ReceiptThumb fileId={a.fileId} bbox={parseBbox(a.bbox)} />}
                     </span>
                   </button>
                 ))}
@@ -1186,7 +1186,7 @@ function App() {
       return
     }
     if (file.size > 8_000_000) {
-      fail('Images must be under 8 MB.')
+      fail('Files must be under 8 MB.')
       return
     }
     setUploadingImages((n) => n + 1)
@@ -1207,7 +1207,7 @@ function App() {
       }
       setUploads([...chatUploadsRef.current, { fileId: uploaded.fileId, name: uploaded.name }])
     } catch {
-      fail('Could not upload that image. Use a PNG, JPEG or WebP under 8 MB.')
+      fail('Use an image or text PDF under 8 MB. PDFs need readable text on each page, up to 30 pages and 12,000 characters.')
     } finally {
       setUploadingImages((n) => n - 1)
     }
@@ -1271,6 +1271,8 @@ function App() {
   const [planRevision, refreshPlan] = useState(0)
   const [planOpen, openPlan] = useState(false)
   const [planMinutes, setPlanMinutes] = useState(45)
+  const [replanning, setReplanning] = useState(false)
+  const hasBriefing = personal.messages.some(m=>!!m.briefing)
   const [capacityHours,setCapacityHours]=useState('')
   const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
@@ -1520,17 +1522,58 @@ function App() {
     await personal.newSession(roleLive('orchestrator') ? resolvedChoice('orchestrator') : undefined)
     refreshPlan((n) => n + 1)
   }
+  const planControls = <>
+    <div className="briefingControls">
+      <label className="sessionDuration">Session time · {formatMinutes(planMinutes)}
+        <input type="range" min={15} max={720} step={1} value={planMinutes} disabled={busy}
+          aria-label="Session duration" aria-valuetext={formatMinutesLong(planMinutes)} onChange={e=>setPlanMinutes(e.currentTarget.valueAsNumber)}/>
+      </label>
+      <div className="briefingChips" role="group" aria-label="Session time">
+        {[25, 45, 90, 120, 480].map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={planMinutes === m ? 'chipSelected' : ''}
+            aria-pressed={planMinutes===m}
+            disabled={busy}
+            onClick={() => setPlanMinutes(m)}
+          >
+            {formatMinutes(m)}
+          </button>
+        ))}
+      </div>
+      <div className="briefingChips" role="group" aria-label="Energy level">
+        {(['fresh', 'tired'] as const).map((level) => (
+          <button
+            key={level}
+            type="button"
+            className={planEnergy === level ? 'chipSelected' : ''}
+            disabled={busy}
+            onClick={() => setPlanEnergy(level)}
+          >
+            {level === 'fresh' ? 'Fresh' : 'Tired'}
+          </button>
+        ))}
+      </div>
+    </div>
+    <details><summary>Semester time available (optional)</summary><label>Total hours left including today <input type="number" min="0" max="10000" step="0.5" value={capacityHours} onChange={e=>setCapacityHours(e.target.value)} placeholder="Unknown"/></label></details>
+  </>
   const handlePlanSession = async () => {
+    if (busy || uploadingImages || personal.inCard || personal.viewing) return
     if (!roleLive('planner')) {
       show('Settings')
       return
     }
     wait(true)
     try {
+      const uploads = chatUploadsRef.current.map(u=>({fileId:u.fileId,noteName:u.name}))
       await personal.planSession(resolvedChoice('planner'), {
         minutes: planMinutes,
         energy: planEnergy,
         ...(capacityHours?{capacity:Math.round(Number(capacityHours)*60)}:{}),
+      }, uploads, () => {
+        setReplanning(false)
+        setUploads(chatUploadsRef.current.filter(u=>!uploads.some(a=>a.fileId===u.fileId)))
       })
       refreshPlan((n) => n + 1)
     } finally {
@@ -1912,7 +1955,7 @@ function App() {
         <input
           ref={chatUploadInput}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/png,image/jpeg,image/webp,application/pdf"
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {
@@ -1958,8 +2001,8 @@ function App() {
                 {!demo && (
                   <button
                     type="button"
-                    title={uploadingImages ? 'Uploading image…' : 'Upload image'}
-                    aria-label="Upload image"
+                    title={uploadingImages ? 'Uploading…' : 'Attach image or PDF (text only)'}
+                    aria-label="Upload image or PDF"
                     disabled={busy || uploadingImages > 0 || chatUploads.length >= 4}
                     onClick={() => chatUploadInput.current?.click()}
                   >
@@ -2584,52 +2627,19 @@ function App() {
                             <p>
                               Analyze your due reviews, recent failure modes, last session handoff, and deadlines to build today&apos;s Session Plan and launch Step 1.
                             </p>
-                            <div className="briefingControls">
-                              <label className="sessionDuration">Session time · {formatMinutes(planMinutes)}
-                                <input type="range" min={15} max={720} step={1} value={planMinutes} disabled={busy}
-                                  aria-label="Session duration" aria-valuetext={formatMinutesLong(planMinutes)} onChange={e=>setPlanMinutes(e.currentTarget.valueAsNumber)}/>
-                              </label>
-                              <div className="briefingChips" role="group" aria-label="Session time">
-                                {[25, 45, 90, 120, 480].map((m) => (
-                                  <button
-                                    key={m}
-                                    type="button"
-                                    className={planMinutes === m ? 'chipSelected' : ''}
-                                    aria-pressed={planMinutes===m}
-                                    disabled={busy}
-                                    onClick={() => setPlanMinutes(m)}
-                                  >
-                                    {formatMinutes(m)}
-                                  </button>
-                                ))}
-                              </div>
-                              <div className="briefingChips" role="group" aria-label="Energy level">
-                                {(['fresh', 'tired'] as const).map((level) => (
-                                  <button
-                                    key={level}
-                                    type="button"
-                                    className={planEnergy === level ? 'chipSelected' : ''}
-                                    disabled={busy}
-                                    onClick={() => setPlanEnergy(level)}
-                                  >
-                                    {level === 'fresh' ? 'Fresh' : 'Tired'}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <details><summary>Semester time available (optional)</summary><label>Total hours left including today <input type="number" min="0" max="10000" step="0.5" value={capacityHours} onChange={e=>setCapacityHours(e.target.value)} placeholder="Unknown"/></label></details>
+                            {planControls}
                             <div className="briefingActions">
                               <button
                                 type="button"
                                 className="primary"
-                                disabled={busy || !personal.ready}
+                                disabled={busy || !personal.ready || !!uploadingImages}
                                 onClick={() => void handlePlanSession()}
                               >
                                 {personal.compilingIds.length > 0
                                   ? 'Plan my session (wrapping up last session…)'
                                   : 'Plan my session'}
                               </button>
-                              <small>or paste any problem below to jump straight in</small>
+                              <small>Uses your message and files below. Send to chat first.</small>
                             </div>
                           </section>
                         )}
@@ -3145,10 +3155,10 @@ function App() {
                             className="receiptPreview"
                             title={`Open ${u.name}`}
                             aria-label={`Open ${u.name}`}
-                            onClick={() => setNotebookFileId(u.fileId)}
+                            onClick={() => u.name.endsWith('.pdf') ? openViewer(u.fileId,1) : setNotebookFileId(u.fileId)}
                           >
                             <span className="receiptThumbBox">
-                              <ReceiptThumb fileId={u.fileId} />
+                              {u.name.endsWith('.pdf') ? 'PDF' : <ReceiptThumb fileId={u.fileId} />}
                             </span>
                           </button>
                           <button
@@ -3162,8 +3172,20 @@ function App() {
                           </button>
                         </span>
                       ))}
-                      {uploadingImages > 0 && <small>Uploading image…</small>}
+                      {uploadingImages > 0 && <small>Uploading…</small>}
                     </div>
+                  </div>
+                )}
+                {!demo && !personal.inCard && !personal.viewing && !busy && (personal.messages.length > 0 || personal.active?.problem) && (!hasBriefing || replanning) && (
+                  <div className="quickPlanning row">
+                    <details>
+                      <summary>{formatMinutes(planMinutes)} · {planEnergy} ▾</summary>
+                      <div className="sessionBriefingHero">
+                        {planControls}
+                      </div>
+                    </details>
+                    <button type="button" className="primary" disabled={!personal.ready || !!uploadingImages} onClick={()=>void handlePlanSession()}>{hasBriefing?'Update plan':'Plan my session'}</button>
+                    {hasBriefing && <button onClick={()=>setReplanning(false)}>Cancel</button>}
                   </div>
                 )}
                 {composer()}
@@ -3172,6 +3194,7 @@ function App() {
           </div>
           {!demo && (
             <Today
+              replan={hasBriefing && !replanning && !busy && !personal.inCard && !personal.viewing ? ()=>{openPlan(false);setReplanning(true)} : undefined}
               rollover={personal.staleDay ? {day:personal.staleDay,start: !busy && !draft && !personal.inCard && !personal.viewing && !activeReceiptCount && !chatUploads.length && !uploadingImages && personal.active ? async()=>{
                 const current=personal.active!
                 if (await confirm({title:'Start a new study day?',message:'Close this session and keep its work in Memory?',confirmLabel:'Start new day'})) {
