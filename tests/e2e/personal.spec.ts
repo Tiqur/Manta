@@ -1416,13 +1416,16 @@ test('chat accepts uploaded and pasted images, removes pending ones and persists
   try {
     await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(url)
+    const composerForm = page.locator('footer .composer')
+    const heightBefore = (await composerForm.boundingBox())!.height
     await page.locator('.composer input[type="file"]').setInputFiles({
       name: 'one.png',
       mimeType: 'image/png',
       buffer: Buffer.from(png, 'base64'),
     })
-    const tray = page.getByLabel('Uploaded images')
+    const tray = composerForm.getByLabel('Uploaded images')
     await expect(tray).toBeVisible()
+    await expect.poll(async () => (await composerForm.boundingBox())!.height).toBeGreaterThan(heightBefore)
     const thumbs = tray.locator('.receiptThumb')
     await expect(thumbs).toHaveCount(1)
     await page.getByLabel('Message tutor').evaluate((el, data) => {

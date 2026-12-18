@@ -592,7 +592,15 @@ function parseBbox(raw?: string | null): Bbox | null {
     return null
   }
 }
-function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) {
+function ReceiptThumb({
+  fileId,
+  bbox,
+  fit = 'contain',
+}: {
+  fileId: string
+  bbox?: Bbox | null
+  fit?: 'contain' | 'cover'
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const dark = useDarkPages()
   useEffect(() => {
@@ -626,14 +634,24 @@ function ReceiptThumb({ fileId, bbox }: { fileId: string; bbox?: Bbox | null }) 
       aria-hidden
       width={1}
       height={1}
-      style={{
-        display: 'block',
-        maxWidth: '100%',
-        maxHeight: '100%',
-        width: 'auto',
-        height: 'auto',
-        borderRadius: 4,
-      }}
+      style={
+        fit === 'cover'
+          ? {
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              borderRadius: 4,
+            }
+          : {
+              display: 'block',
+              maxWidth: '100%',
+              maxHeight: '100%',
+              width: 'auto',
+              height: 'auto',
+              borderRadius: 4,
+            }
+      }
     />
   )
 }
@@ -1967,6 +1985,37 @@ function App() {
             e.target.value = ''
           }}
         />
+        {!temp && !demo && (chatUploads.length > 0 || uploadingImages > 0) && (
+          <div className="receiptTray uploadTray" aria-label="Uploaded images">
+            <div className="receiptList">
+              {chatUploads.map((u) => (
+                <span className="receiptThumb attached" key={u.fileId}>
+                  <button
+                    type="button"
+                    className="receiptPreview"
+                    title={`Open ${u.name}`}
+                    aria-label={`Open ${u.name}`}
+                    onClick={() => u.name.endsWith('.pdf') ? openViewer(u.fileId,1) : setNotebookFileId(u.fileId)}
+                  >
+                    <span className="receiptThumbBox">
+                      {u.name.endsWith('.pdf') ? 'PDF' : <ReceiptThumb fileId={u.fileId} fit="cover" />}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="receiptRemove"
+                    aria-label={`Remove ${u.name}`}
+                    title="Remove image"
+                    onClick={() => void removeChatUpload(u.fileId)}
+                  >
+                    <X />
+                  </button>
+                </span>
+              ))}
+              {uploadingImages > 0 && <small>Uploading…</small>}
+            </div>
+          </div>
+        )}
         <textarea
           disabled={(!personal.loaded && !demo) || !!personal.viewing}
           rows={1}
@@ -3163,37 +3212,6 @@ function App() {
                           </span>
                         )
                       })}
-                    </div>
-                  </div>
-                )}
-                {!demo && (chatUploads.length > 0 || uploadingImages > 0) && (
-                  <div className="receiptTray uploadTray" aria-label="Uploaded images">
-                    <div className="receiptList">
-                      {chatUploads.map((u) => (
-                        <span className="receiptThumb attached" key={u.fileId}>
-                          <button
-                            type="button"
-                            className="receiptPreview"
-                            title={`Open ${u.name}`}
-                            aria-label={`Open ${u.name}`}
-                            onClick={() => u.name.endsWith('.pdf') ? openViewer(u.fileId,1) : setNotebookFileId(u.fileId)}
-                          >
-                            <span className="receiptThumbBox">
-                              {u.name.endsWith('.pdf') ? 'PDF' : <ReceiptThumb fileId={u.fileId} />}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="receiptRemove"
-                            aria-label={`Remove ${u.name}`}
-                            title="Remove image"
-                            onClick={() => void removeChatUpload(u.fileId)}
-                          >
-                            <X />
-                          </button>
-                        </span>
-                      ))}
-                      {uploadingImages > 0 && <small>Uploading…</small>}
                     </div>
                   </div>
                 )}
