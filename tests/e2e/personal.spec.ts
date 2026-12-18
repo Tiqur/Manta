@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { createCanvas } from '@napi-rs/canvas'
 import Fastify from 'fastify'
 import serveStatic from '@fastify/static'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -1456,6 +1457,65 @@ test('chat accepts uploaded and pasted images, removes pending ones and persists
   }
 })
 
+test('clicking an uploaded image opens a fit full-screen viewer with zoom and Esc to close', async ({ page }) => {
+  const { app, url } = await setup()
+  try {
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await page.goto(url)
+    const canvas = createCanvas(1600, 900)
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#336699'
+    ctx.fillRect(0, 0, 1600, 900)
+    const png = canvas.toBuffer('image/png')
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      name: 'wide-shot.png',
+      mimeType: 'image/png',
+      buffer: png,
+    })
+    const tray = page.getByLabel('Uploaded images')
+    await tray.getByRole('button', { name: 'Open wide-shot.png' }).click()
+    const viewer = page.getByRole('dialog', { name: 'wide-shot.png' })
+    await expect(viewer).toBeVisible()
+    await expect(viewer.locator('.notebookCanvas')).toBeVisible()
+    const fitBox = (await viewer.locator('.notebookCanvasWrap').boundingBox())!
+    expect(fitBox.width).toBeLessThan(1200)
+    expect(fitBox.height).toBeLessThan(800)
+    expect(fitBox.width / fitBox.height).toBeCloseTo(1600 / 900, 2)
+    const fitPercent = `${Math.round((fitBox.width / 1600) * 100)}%`
+    await expect(viewer.locator('.notebookZoomValue')).toHaveText(fitPercent)
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+
+    const composer = page.getByLabel('Message tutor')
+    await composer.fill('what is in this image')
+    await composer.press('Enter')
+    await expect(page.getByText('I see a test image.', { exact: true })).toBeVisible()
+    const attachment = page.locator('.userTurn').last().locator('.userAttachment')
+    await attachment.click()
+    const reopened = page.getByRole('dialog', { name: 'wide-shot.png' })
+    await expect(reopened).toBeVisible()
+    await expect(reopened.getByRole('link', { name: /Download wide-shot.png/ })).toHaveAttribute(
+      'href',
+      /^blob:/,
+    )
+    const before = (await reopened.locator('.notebookCanvasWrap').boundingBox())!
+    await reopened.getByRole('button', { name: 'Zoom in' }).click()
+    const zoomed = (await reopened.locator('.notebookCanvasWrap').boundingBox())!
+    expect(zoomed.width).toBeGreaterThan(before.width)
+    expect(zoomed.height).toBeGreaterThan(before.height)
+    await expect(reopened.locator('.notebookZoomValue')).not.toHaveText(fitPercent)
+    await reopened.getByRole('button', { name: 'Fit' }).click()
+    const fitted = (await reopened.locator('.notebookCanvasWrap').boundingBox())!
+    expect(fitted.width).toBeCloseTo(fitBox.width, 0)
+    expect(fitted.height).toBeCloseTo(fitBox.height, 0)
+    await reopened.getByRole('button', { name: 'Close notebook page' }).click()
+    await expect(reopened).toHaveCount(0)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('composer wraps many uploaded files, grows vertically and caps at 50', async ({ page }) => {
   const { app, url } = await setup()
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -2484,6 +2544,8 @@ test('sent Supernote page shows in the message and annotated pages pop up bottom
     await reopen.click()
     await expect(popover).toBeVisible()
     await expect(popover).toContainText('Check this line')
+    await page.keyboard.press('Escape')
+    await expect(popover).toHaveCount(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

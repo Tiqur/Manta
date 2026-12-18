@@ -787,6 +787,16 @@ function PageAnnotationPopover({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [pages.length])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [onClose])
   return (
     <aside className="pagePopover" aria-label="Page annotations">
       <header className="pagePopoverHeader">
@@ -3496,66 +3506,57 @@ function App() {
         </div>
       )}
       {notebookFileId && (
-        <div
-          role="dialog"
-          aria-label="Notebook page"
-          style={{
-            position: 'fixed',
-            inset: 20,
-            zIndex: 30,
-            background: 'var(--raised)',
-            border: '1px solid var(--edge)',
-            borderRadius: 10,
-            overflow: 'hidden',
-          }}
-        >
-          <Notebook
-            fileId={notebookFileId}
-            title={
-              allReceipts.find((r) => r.fileId === notebookFileId)?.noteName ?? 'Notebook page'
+        <Notebook
+          fileId={notebookFileId}
+          title={
+            allReceipts.find((r) => r.fileId === notebookFileId)?.noteName ??
+            chatUploads.find((u) => u.fileId === notebookFileId)?.name ??
+            [...personal.messages, ...(personal.viewing?.messages ?? []), ...personal.orchestratorMessages]
+              .flatMap((m) => m.attachments ?? [])
+              .find((a) => a.fileId === notebookFileId)?.noteName ??
+            'Notebook page'
+          }
+          marks={(personal.viewing?.messages ?? personal.messages).flatMap((m) =>
+            m.artifact?.type === 'marks' && m.artifact.pageId === notebookFileId
+              ? m.artifact.marks
+              : [],
+          )}
+          versions={(() => {
+            const cur = allReceipts.find((r) => r.fileId === notebookFileId)
+            if (!cur?.pageKey) return undefined
+            const seen = new Set<string>()
+            return allReceipts
+              .filter((r) => r.pageKey === cur.pageKey && r.pageNum === cur.pageNum && r.fileId)
+              .filter((r) => (seen.has(r.fileId!) ? false : (seen.add(r.fileId!), true)))
+              .map((r) => ({
+                fileId: r.fileId!,
+                label: `p.${r.pageNum ?? '?'} · ${r.payloadType} · ${new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+              }))
+          })()}
+          onVersion={setNotebookFileId}
+          onClose={() => setNotebookFileId(null)}
+          onRectAction={(action, box) => {
+            const r = allReceipts.find((x) => x.fileId === notebookFileId)
+            const label = `notebook page ${r?.noteName ?? ''} p.${r?.pageNum ?? '?'} box [${box.map((n) => n.toFixed(2)).join(', ')}]`
+            const verb =
+              action === 'explain' ? 'Explain' : action === 'check' ? 'Check' : 'Scratch'
+            const prompt = `${verb} this selected part of my ${label}: `
+            setNotebookFileId(null)
+            if (action === 'scratch' && personal.discussing) return
+            if (action === 'scratch') {
+              openScratch(true)
+              noteSet(prompt)
+            } else {
+              type(draft ? draft + '\n' + prompt : prompt)
+              if (r && r.state === 'staged' && personal.active)
+                void api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
+                  blockId: personal.active.id,
+                })
+                  .then(loadReceipts)
+                  .catch(() => {})
             }
-            marks={(personal.viewing?.messages ?? personal.messages).flatMap((m) =>
-              m.artifact?.type === 'marks' && m.artifact.pageId === notebookFileId
-                ? m.artifact.marks
-                : [],
-            )}
-            versions={(() => {
-              const cur = allReceipts.find((r) => r.fileId === notebookFileId)
-              if (!cur?.pageKey) return undefined
-              const seen = new Set<string>()
-              return allReceipts
-                .filter((r) => r.pageKey === cur.pageKey && r.pageNum === cur.pageNum && r.fileId)
-                .filter((r) => (seen.has(r.fileId!) ? false : (seen.add(r.fileId!), true)))
-                .map((r) => ({
-                  fileId: r.fileId!,
-                  label: `p.${r.pageNum ?? '?'} · ${r.payloadType} · ${new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-                }))
-            })()}
-            onVersion={setNotebookFileId}
-            onClose={() => setNotebookFileId(null)}
-            onRectAction={(action, box) => {
-              const r = allReceipts.find((x) => x.fileId === notebookFileId)
-              const label = `notebook page ${r?.noteName ?? ''} p.${r?.pageNum ?? '?'} box [${box.map((n) => n.toFixed(2)).join(', ')}]`
-              const verb =
-                action === 'explain' ? 'Explain' : action === 'check' ? 'Check' : 'Scratch'
-              const prompt = `${verb} this selected part of my ${label}: `
-              setNotebookFileId(null)
-              if (action === 'scratch' && personal.discussing) return
-              if (action === 'scratch') {
-                openScratch(true)
-                noteSet(prompt)
-              } else {
-                type(draft ? draft + '\n' + prompt : prompt)
-                if (r && r.state === 'staged' && personal.active)
-                  void api(`relay/receipts/${r.room}/${r.deliveryId}/associate`, {
-                    blockId: personal.active.id,
-                  })
-                    .then(loadReceipts)
-                    .catch(() => {})
-              }
-            }}
-          />
-        </div>
+          }}
+        />
       )}
       {!demo && memoryOpen && <MemoryPage
         onBack={() => {

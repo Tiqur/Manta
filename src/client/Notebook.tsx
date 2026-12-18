@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Download, X } from 'lucide-react'
 import type { PageMark } from '../shared/chat.ts'
 import { tintDarkCanvas, useDarkPages } from './Courses.tsx'
 
@@ -30,19 +31,33 @@ export function Notebook({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const wrap = useRef<HTMLDivElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const dark = useDarkPages()
-  const [scale, setScale] = useState(1)
+  const [image, setImage] = useState<{ url: string; width: number; height: number } | null>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [stageBox, setStageBox] = useState({ width: 0, height: 0 })
+  const [fitMode, setFitMode] = useState(true)
+  const [manualScale, setManualScale] = useState(1)
   const [showMarks, setShowMarks] = useState(true)
   const [highlight, setHighlight] = useState(-1)
   const [pendingBox, setPendingBox] = useState<[number, number, number, number] | null>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
   const [dragBox, setDragBox] = useState<[number, number, number, number] | null>(null)
-  const [imgTick, setImgTick] = useState(0)
 
   useEffect(() => {
-    let revoke = ''
     let cancelled = false
+    let revoke = ''
+    imgRef.current = null
+    setImage(null)
+    setStatus('loading')
+    setFitMode(true)
+    setManualScale(1)
+    setHighlight(-1)
+    setPendingBox(null)
+    setDragBox(null)
+    drag.current = null
     void (async () => {
       const res = await fetch(`/api/files/${fileId}/original`, {
         headers: { 'x-manta': '1' },
@@ -54,8 +69,11 @@ export function Notebook({
       await img.decode()
       if (cancelled) return
       imgRef.current = img
-      setImgTick((t) => t + 1)
-    })().catch(() => {})
+      setImage({ url: revoke, width: img.naturalWidth, height: img.naturalHeight })
+      setStatus('ready')
+    })().catch(() => {
+      if (!cancelled) setStatus('error')
+    })
     return () => {
       cancelled = true
       if (revoke) URL.revokeObjectURL(revoke)
@@ -63,9 +81,47 @@ export function Notebook({
   }, [fileId])
 
   useEffect(() => {
+    const el = stage.current
+    if (!el) return
+    function measure() {
+      const current = stage.current
+      if (!current) return
+      const style = getComputedStyle(current)
+      const width =
+        current.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      const height =
+        current.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+      setStageBox((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width: Math.max(0, width), height: Math.max(0, height) },
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    closeButton.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [onClose])
+
+  useEffect(() => {
     const img = imgRef.current
     const c = canvas.current
-    if (!img || !c) return
+    if (!img || !c || !image) return
     c.width = img.naturalWidth
     c.height = img.naturalHeight
     const ctx = c.getContext('2d')
@@ -96,11 +152,28 @@ export function Notebook({
         ctx.fillText(String(i + 1), x + size / 2, y - size / 2)
         ctx.restore()
       })
-  }, [imgTick, marks, dark, showMarks, highlight, fileId])
+  }, [image, marks, dark, showMarks, highlight, fileId])
+
+  const fallbackWidth = Math.max(1, window.innerWidth - 60)
+  const fallbackHeight = Math.max(1, window.innerHeight - 120)
+  const viewWidth = stageBox.width || fallbackWidth
+  const viewHeight = stageBox.height || fallbackHeight
+  const fitScale =
+    image && image.width > 0 && image.height > 0
+      ? Math.min(1, viewWidth / image.width, viewHeight / image.height)
+      : 1
+  const scale = fitMode ? fitScale : manualScale
+  const displayWidth = image ? Math.max(1, Math.round(image.width * scale)) : 0
+  const displayHeight = image ? Math.max(1, Math.round(image.height * scale)) : 0
+
+  function zoomBy(factor: number) {
+    setFitMode(false)
+    setManualScale(Math.max(0.1, Math.min(4, Math.round(scale * factor * 100) / 100)))
+  }
 
   const fractionFromEvent = (e: React.PointerEvent) => {
-    const rect = canvas.current?.getBoundingClientRect()
-    if (!rect) return null
+    const rect = wrap.current?.getBoundingClientRect()
+    if (!rect || !rect.width || !rect.height) return null
     return {
       x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
       y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
@@ -108,10 +181,18 @@ export function Notebook({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <div className="row between" style={{ padding: '10px 14px', gap: 10, flexWrap: 'wrap' }}>
-        <strong style={{ fontSize: 14 }}>{title}</strong>
-        <span className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div
+      className="notebookViewer"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <header className="notebookViewerHeader">
+        <div className="notebookViewerTitle">
+          <strong>{title}</strong>
           {versions && versions.length > 1 && (
             <select
               aria-label="Page version"
@@ -125,19 +206,24 @@ export function Notebook({
               ))}
             </select>
           )}
-          <button type="button" onClick={() => setScale((s) => Math.max(0.5, s - 0.25))}>
+        </div>
+        <div className="notebookViewerControls">
+          <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(0.8)}>
             −
           </button>
-          <span className="mono" style={{ fontSize: 12 }}>
-            {Math.round(scale * 100)}%
-          </span>
-          <button type="button" onClick={() => setScale((s) => Math.min(3, s + 0.25))}>
+          <span className="notebookZoomValue mono">{Math.round(scale * 100)}%</span>
+          <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.25)}>
             +
           </button>
-          <button type="button" onClick={() => setScale(1)}>
+          <button
+            type="button"
+            aria-pressed={fitMode}
+            title="Fit to screen"
+            onClick={() => setFitMode(true)}
+          >
             Fit
           </button>
-          <label className="row" style={{ alignItems: 'center', gap: 4, fontSize: 12 }}>
+          <label className="notebookViewerToggle" title="Show annotations">
             <input
               type="checkbox"
               checked={showMarks}
@@ -145,80 +231,113 @@ export function Notebook({
             />
             Annotations
           </label>
-          <button type="button" onClick={onClose} aria-label="Close notebook page">
-            ×
+          {image && (
+            <a
+              className="notebookViewerButton"
+              href={image.url}
+              download={title}
+              aria-label={`Download ${title}`}
+              title="Download"
+            >
+              <Download size={15} aria-hidden />
+            </a>
+          )}
+          <button
+            ref={closeButton}
+            type="button"
+            className="notebookViewerClose"
+            onClick={onClose}
+            aria-label="Close notebook page"
+            title="Close (Esc)"
+          >
+            <X size={16} aria-hidden />
           </button>
-        </span>
-      </div>
+        </div>
+      </header>
       <div
-        ref={wrap}
-        style={{ flex: 1, overflow: 'auto', minHeight: 0, padding: 14 }}
-        onPointerDown={(e) => {
-          const p = fractionFromEvent(e)
-          if (p) drag.current = p
-        }}
-        onPointerMove={(e) => {
-          if (!drag.current) return
-          const p = fractionFromEvent(e)
-          if (!p) return
-          setDragBox([
-            Math.min(drag.current.x, p.x),
-            Math.min(drag.current.y, p.y),
-            Math.max(drag.current.x, p.x),
-            Math.max(drag.current.y, p.y),
-          ])
-        }}
-        onPointerUp={() => {
-          if (dragBox && dragBox[2] - dragBox[0] > 0.02 && dragBox[3] - dragBox[1] > 0.02)
-            setPendingBox(dragBox)
-          drag.current = null
-          setDragBox(null)
+        ref={stage}
+        className="notebookViewerStage"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose()
         }}
       >
-        <div style={{ position: 'relative', width: `${scale * 100}%`, lineHeight: 0 }}>
-          <canvas
-            ref={canvas}
-            aria-label="Notebook page"
-            style={{ width: '100%', height: 'auto', touchAction: 'none', cursor: 'crosshair' }}
-          />
-          {dragBox && (
-            <div
-              style={{
-                position: 'absolute',
-                left: `${dragBox[0] * 100}%`,
-                top: `${dragBox[1] * 100}%`,
-                width: `${(dragBox[2] - dragBox[0]) * 100}%`,
-                height: `${(dragBox[3] - dragBox[1]) * 100}%`,
-                border: '2px solid var(--accent)',
-                background: 'rgba(128,128,128,0.25)',
-                pointerEvents: 'none',
-              }}
-            />
-          )}
-        </div>
-        {pendingBox && (
-          <div className="row" style={{ gap: 8, marginTop: 8, lineHeight: 1.4 }}>
-            <span style={{ fontSize: 12 }}>Selected region:</span>
-            {(['explain', 'check', 'scratch'] as RectAction[]).map((a) => (
-              <button
-                key={a}
-                type="button"
-                onClick={() => {
-                  onRectAction(a, pendingBox)
-                  setPendingBox(null)
+        {status === 'loading' && (
+          <div className="notebookViewerSkeleton" role="status" aria-label="Loading page" />
+        )}
+        {status === 'error' && <p className="notebookViewerError">Page preview unavailable.</p>}
+        {status === 'ready' && image && (
+          <div
+            ref={wrap}
+            className="notebookCanvasWrap"
+            style={{ width: displayWidth, height: displayHeight }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              const p = fractionFromEvent(e)
+              if (!p) return
+              e.currentTarget.setPointerCapture(e.pointerId)
+              drag.current = p
+              setDragBox(null)
+            }}
+            onPointerMove={(e) => {
+              if (!drag.current) return
+              const p = fractionFromEvent(e)
+              if (!p) return
+              const box: [number, number, number, number] = [
+                Math.min(drag.current.x, p.x),
+                Math.min(drag.current.y, p.y),
+                Math.max(drag.current.x, p.x),
+                Math.max(drag.current.y, p.y),
+              ]
+              setDragBox(box)
+            }}
+            onPointerUp={() => {
+              if (dragBox && dragBox[2] - dragBox[0] > 0.02 && dragBox[3] - dragBox[1] > 0.02)
+                setPendingBox(dragBox)
+              drag.current = null
+              setDragBox(null)
+            }}
+            onPointerCancel={() => {
+              drag.current = null
+              setDragBox(null)
+            }}
+          >
+            <canvas ref={canvas} aria-label={title} className="notebookCanvas" />
+            {dragBox && (
+              <div
+                className="notebookDragBox"
+                style={{
+                  left: `${dragBox[0] * 100}%`,
+                  top: `${dragBox[1] * 100}%`,
+                  width: `${(dragBox[2] - dragBox[0]) * 100}%`,
+                  height: `${(dragBox[3] - dragBox[1]) * 100}%`,
                 }}
-              >
-                {a[0].toUpperCase() + a.slice(1)}
-              </button>
-            ))}
-            <button type="button" onClick={() => setPendingBox(null)}>
-              Clear
-            </button>
+              />
+            )}
           </div>
         )}
       </div>
-      {showMarks && marks.length > 0 && (
-        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--line)' }}>
+      {pendingBox && (
+        <div className="notebookSelectionBar" role="group" aria-label="Selected region actions">
+          <span>Selected region</span>
+          {(['explain', 'check', 'scratch'] as RectAction[]).map((action) => (
+            <button
+              key={action}
+              type="button"
+              onClick={() => {
+                onRectAction(action, pendingBox)
+                setPendingBox(null)
+              }}
+            >
+              {action[0].toUpperCase() + action.slice(1)}
+            </button>
+          ))}
+          <button type="button" onClick={() => setPendingBox(null)}>
+            Clear
+          </button>
+        </div>
+      )}
+      {showMarks && marks.length > 0 && !pendingBox && (
+        <div className="notebookMarksList" aria-label="Page annotations">
           {marks.map((m, i) => (
             <button
               key={i}
@@ -228,21 +347,14 @@ export function Notebook({
               onFocus={() => setHighlight(i)}
               onBlur={() => setHighlight(-1)}
               onClick={() => setHighlight(i)}
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                fontSize: 12,
-                padding: '3px 6px',
-                color: MARK_COLORS[m.kind],
-              }}
+              style={{ color: MARK_COLORS[m.kind] }}
             >
               #{i + 1} {m.kind} — {m.text}
             </button>
           ))}
         </div>
       )}
-      <p style={{ margin: 0, padding: '6px 14px', fontSize: 11, color: 'var(--muted)' }}>
+      <p className="notebookViewerHint">
         Drag on the page to select a region, then Explain / Check / Scratch.
       </p>
     </div>

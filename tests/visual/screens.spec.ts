@@ -173,6 +173,18 @@ test('desktop surfaces', async ({ page, browser }) => {
   await page.reload()
   await expect(page.getByLabel('Staged notebook pages')).toBeVisible()
   await shot(page, 'desktop/09-pages-tray')
+  await page.getByRole('button', { name: 'Open Algebra II · p.3' }).click()
+  const pageViewer = page.getByRole('dialog', { name: 'Algebra II' })
+  await expect(pageViewer.locator('.notebookCanvas')).toBeVisible()
+  await shot(page, 'desktop/09b-notebook-viewer')
+  for (const theme of ['dracula', 'nord', 'gruvbox', 'manta']) {
+    await page.evaluate((t) => {
+      document.documentElement.dataset.theme = t
+    }, theme)
+    await shot(page, `viewer/notebook-viewer-${theme}`)
+  }
+  await page.keyboard.press('Escape')
+  await expect(pageViewer).toHaveCount(0)
   await page.setViewportSize({ width: 1280, height: 720 })
   await shot(page, 'laptop/01-attached')
   await page.locator('.studyBriefDropdown summary').click()
