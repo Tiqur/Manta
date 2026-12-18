@@ -349,6 +349,31 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   function block(key: string) {
     return lookup.get(key) ?? fail(404, 'Unknown block')
   }
+  function sessionPhase(key: string) {
+    return db.prepare('SELECT value FROM settings WHERE key=?').get('session-phase:'+key)?.value
+  }
+  function planningActive() {
+    return !!db.prepare(`SELECT 1 FROM blocks b JOIN settings s ON s.key='session-phase:'||b.id WHERE b.status='active' AND s.value='planning'`).get()
+  }
+  function requireStudy() {
+    if(planningActive()) fail(409,'Build the plan or start without a plan before studying.')
+  }
+  function setPhase(key:string, phase:'planning'|'started') {
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('session-phase:'+key,phase)
+    db.prepare('UPDATE blocks SET activeSince=? WHERE id=?').run(phase==='planning'?null:clock(),key)
+  }
+  app.post<{Params:{id:string};Body:{phase:string;revision:number}}>('/api/blocks/:id/phase',async req=>atomic(()=>{
+    const key=id(req.params.id), {phase,revision}=req.body
+    const current=writable(key,revision)
+    if(!current || current.mode!=='learn' || current.problem ||
+      db.prepare('SELECT 1 FROM study_cards WHERE blockId=? OR parentId=?').get(key,key) ||
+      db.prepare("SELECT 1 FROM turns WHERE blockId=? AND status='pending'").get(key)) fail(409,'Session changed')
+    if(phase!=='planning' && phase!=='started') fail(400,'Invalid phase')
+    if(sessionPhase(key)==='started' || (!sessionPhase(key) && db.prepare("SELECT 1 FROM turns WHERE blockId=? AND status='complete'").get(key))) fail(409,'Already started')
+    setPhase(key,phase)
+    db.prepare('UPDATE blocks SET revision=revision+1 WHERE id=?').run(key)
+    return workspace()
+  }))
   function workspace() {
     const blocks = db
       .prepare(
@@ -368,6 +393,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       staleDay: lastDay && lastDay<studyDayKey(clock(),boundary) ? lastDay : undefined,
       blocks,
       activeId: activeId ?? null,
+      sessionPhase: activeId ? sessionPhase(activeId) : undefined,
       active: activeId ? block(activeId) : null,
       orchestratorTurns: parent
         ? db
@@ -424,6 +450,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     return current
   }
   function pauseActive() {
+    requireStudy()
     idle()
     db.prepare(
       "UPDATE blocks SET status='paused',activeSince=NULL,revision=revision+1,updatedAt=? WHERE status='active'",
@@ -535,6 +562,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           fail(400, 'Invalid task')
       }
       let parent = typeof b.parent === 'string' ? b.parent : null
+      requireStudy()
       if (kind && parent === null) {
         parent = randomUUID()
         db.prepare(
@@ -692,6 +720,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         fail(400, 'Invalid action')
       const current = writable(key, b.revision, action === 'resume')
       if (!current) return reply.code(409).send({ current: block(key) })
+      if(action!=='edit') requireStudy()
       idle()
       const draft =
         b.draft === undefined && action !== 'edit' ? String(current.draft) : text(b.draft)
@@ -731,7 +760,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     atomic(() => {
       const key = id(req.params.id)
       const current = block(key)
-      if (current.status === 'active') {
+      if (current.status === 'active' && sessionPhase(key)!=='planning') {
         const at = clock()
         const since = current.activeSince as number | null
         const add = since === null ? 0 : Math.min(Math.max(at - since, 0), 15000)
@@ -884,6 +913,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const existing = replay(s)
       if (existing) return { existing }
       const b = writable(id(s.blockId), s.revision)
+      if(s.intent!=='message' || s.evidence || s.followupCard || s.openLesson) requireStudy()
       const editTarget = s.editTurnId !== undefined ? find(s.editTurnId) : undefined
       const card = s.followupCard
         ? (db
@@ -986,7 +1016,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         .prepare('SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?')
         .get(s.blockId)
       // A follow-up recaps finished work; it is never a graded attempt.
-      if (s.intent === 'message' && !automatic && s.editTurnId === undefined)
+      if (s.intent === 'message' && !automatic && s.editTurnId === undefined && !s.planSession && !planningActive())
         captureWork(db, s.turnId, s.evidence)
       else if (s.evidence !== undefined) fail(400, 'Hints are not attempts')
       db.prepare('UPDATE blocks SET draft=?,revision=revision+1,updatedAt=? WHERE id=?').run(
@@ -1043,7 +1073,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const receipt = db
         .prepare('SELECT state,turnId FROM relay_receipts WHERE room=? AND deliveryId=?')
         .get(args.room, args.deliveryId) as { state: string; turnId: string | null } | undefined
-      if (!receipt || receipt.state !== 'staged' || receipt.turnId) return null
+      if (!receipt || receipt.state !== 'staged' || receipt.turnId || planningActive()) return null
       const b = db
         .prepare('SELECT id,title,mode,problem,cardBrief,status,revision FROM blocks WHERE id=?')
         .get(id(args.blockId)) as
@@ -1120,7 +1150,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           answer,
           id(key),
         )
-      if (status === 'complete') commitAssessment?.(key, clock())
+      if (status === 'complete') {
+        commitAssessment?.(key, clock())
+        if(artifacts?.some(a=>a.type==='plan-trace')) {
+          const owner=String(get(key).blockId)
+          if(sessionPhase(owner)!=='started') setPhase(owner,'started')
+        }
+      }
       return get(key)
     })
   }
@@ -1202,7 +1238,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
   return {
     get,
     replay,
-    begin, contextRows,
+    begin, contextRows, sessionPhase, planningActive,
     beginRelay,
     armedImages,
     uploadedImages,

@@ -351,7 +351,7 @@ export function Today({
                     <button
                       type="button"
                       className="planQuickCheckBtn"
-                      disabled={busy}
+                      disabled={busy || queueBusy}
                       onClick={() => void quickCheck(task)}
                     >
                       Quick Check
@@ -363,7 +363,7 @@ export function Today({
                 task.targetId &&
                 !task.complete &&
                 ['definition', 'theorem'].includes(task.kind ?? '') && (
-                  <button disabled={busy} onClick={() => void quickCheck(task)}>
+                  <button disabled={busy || queueBusy} onClick={() => void quickCheck(task)}>
                     Quick Check
                   </button>
                 )}

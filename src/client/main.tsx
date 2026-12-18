@@ -1272,7 +1272,11 @@ function App() {
   const [planOpen, openPlan] = useState(false)
   const [planMinutes, setPlanMinutes] = useState(45)
   const [replanning, setReplanning] = useState(false)
-  const hasBriefing = personal.messages.some(m=>!!m.briefing)
+  const discussing = !demo && personal.discussing && !personal.viewing
+  const choosePhase = async (phase:'planning'|'started')=>{
+    wait(true)
+    try { await personal.choosePhase(phase) } finally { wait(false) }
+  }
   const [capacityHours,setCapacityHours]=useState('')
   const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
@@ -1691,14 +1695,14 @@ function App() {
         setMobile(false)
         openScratch(false)
       }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'j') {
+      if (!personal.discussing && (e.ctrlKey || e.metaKey) && e.key === 'j') {
         e.preventDefault()
         openScratch((v) => !v)
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [])
+  }, [personal.discussing])
   function navigate(id: number, done = false) {
     setMobile(false)
     if (busy || id === current.id) return
@@ -1988,7 +1992,7 @@ function App() {
               ? 'Ask a side question…'
               : personal.inCard && !personal.viewing
                 ? 'Answer or ask your tutor…'
-                : 'Ask a question, paste a problem, or plan today…'
+                : discussing ? 'Discuss your goals or attach materials…' : 'Ask a question, paste a problem, or plan today…'
           }
         />
         <div className="row between">
@@ -2009,7 +2013,7 @@ function App() {
                     <ImagePlus />
                   </button>
                 )}
-                {!demo && targets.length > 0 && (
+                {!demo && !discussing && targets.length > 0 && (
                   <select
                     aria-label="Assess this submission"
                     className={target ? 'assessment selectedTarget' : 'assessment'}
@@ -2029,7 +2033,7 @@ function App() {
                 <button
                   type="button"
                   title={detour ? 'Finish the detour first (no nesting)' : 'Scratch chat (Ctrl+J)'}
-                  disabled={!!detour}
+                  disabled={!!detour || personal.discussing}
                   onClick={() => openScratch(true)}
                 >
                   <MessageSquareDashed />
@@ -2165,7 +2169,7 @@ function App() {
                     <section key="Study">
                       <h4>
                         Session
-                        {!personal.inCard && (
+                        {!personal.inCard && !personal.discussing && (
                           <button
                             aria-label="New session"
                             title="End current session and start a new one"
@@ -2218,7 +2222,7 @@ function App() {
                           {pausedLegacySessions.map((b) => (
                             <button
                               key={b.id}
-                              disabled={busy}
+                              disabled={busy || personal.discussing}
                               className="sideClosedItem"
                               onClick={() => void personal.switchTo(b.id)}
                             >
@@ -2269,7 +2273,7 @@ function App() {
                                   {children.map((c) => (
                                     <button
                                       key={c.blockId}
-                                      disabled={busy}
+                                      disabled={busy || (personal.discussing && c.status==='paused')}
                                       className={`sideChildItem${personal.viewing?.id === c.blockId ? ' selected' : ''}`}
                                       onClick={() =>
                                         c.status === 'paused'
@@ -2444,7 +2448,7 @@ function App() {
           )}
         </header>
         <div className="workspaceBody">
-          <div className={`chatPane ${!demo && personal.inCard && !personal.viewing ? 'studyFocus' : ''}`}>
+          <div className={`chatPane ${discussing?'planningFocus':!demo && personal.inCard && !personal.viewing ? 'studyFocus' : ''}`}>
             <main
               ref={timeline}
               onScroll={(e) => {
@@ -2628,12 +2632,12 @@ function App() {
                               </>
                             }
                           />
-                        ) : (personal.messages.length > 0 || personal.active?.problem) ? (
+                        ) : (discussing || personal.started || personal.messages.length > 0 || personal.active?.problem) ? (
                           <BlockHeader
-                            role="Orchestrator"
+                            role={discussing?'Orchestrator · Planning':'Orchestrator'}
                             title={personal.active?.title}
-                            status={personal.active?.mode}
-                            timer={format(personal.elapsedSec)}
+                            status={discussing?undefined:personal.active?.mode}
+                            timer={discussing?undefined:format(personal.elapsedSec)}
                             className="orchestratorRole"
                           />
                         ) : (
@@ -2655,7 +2659,8 @@ function App() {
                                   ? 'Plan my session (wrapping up last session…)'
                                   : 'Plan my session'}
                               </button>
-                              <small>Uses your message and files below. Send to chat first.</small>
+                              <button disabled={busy || !personal.ready} onClick={()=>void choosePhase('planning')}>Discuss first</button>
+                              <button disabled={busy || !personal.ready} onClick={()=>void choosePhase('started')}>Start without a plan</button>
                             </div>
                           </section>
                         )}
@@ -2994,7 +2999,7 @@ function App() {
                       : personal.active?.problem?.trim() ||
                           personal.messages.length > 0 ||
                           draft.trim()
-                        ? <>{!personal.inCard && <span className="elapsed"> · Session elapsed {format(personal.elapsedSec)}</span>}{!!personal.active?.assistanceUsed && ' · assistance used'}</>
+                        ? <>{discussing ? ' · Planning' : !personal.inCard && personal.started && <span className="elapsed"> · Session elapsed {format(personal.elapsedSec)}</span>}{!!personal.active?.assistanceUsed && ' · assistance used'}</>
                         : personal.active?.assistanceUsed
                           ? 'Assistance used'
                           : 'Today'}
@@ -3192,7 +3197,7 @@ function App() {
                     </div>
                   </div>
                 )}
-                {!demo && !personal.inCard && !personal.viewing && !busy && (personal.messages.length > 0 || personal.active?.problem) && (!hasBriefing || replanning) && (
+                {!demo && !personal.inCard && !personal.viewing && !busy && (discussing || replanning) && (
                   <div className="quickPlanning row">
                     <details>
                       <summary>{formatMinutes(planMinutes)} · {planEnergy} ▾</summary>
@@ -3200,8 +3205,8 @@ function App() {
                         {planControls}
                       </div>
                     </details>
-                    <button type="button" className="primary" disabled={!personal.ready || !!uploadingImages} onClick={()=>void handlePlanSession()}>{hasBriefing?'Update plan':'Plan my session'}</button>
-                    {hasBriefing && <button onClick={()=>setReplanning(false)}>Cancel</button>}
+                    <button type="button" className="primary" disabled={!personal.ready || !!uploadingImages} onClick={()=>void handlePlanSession()}>{discussing?'Build plan & begin':'Update plan'}</button>
+                    {discussing ? <button onClick={()=>void choosePhase('started')}>Start without a plan</button> : <button onClick={()=>setReplanning(false)}>Cancel</button>}
                   </div>
                 )}
                 {composer()}
@@ -3210,7 +3215,7 @@ function App() {
           </div>
           {!demo && (
             <Today
-              replan={hasBriefing && !replanning && !busy && !personal.inCard && !personal.viewing ? ()=>{openPlan(false);setReplanning(true)} : undefined}
+              replan={personal.started && !replanning && !busy && !personal.inCard && !personal.viewing ? ()=>{openPlan(false);setReplanning(true)} : undefined}
               rollover={personal.staleDay ? {day:personal.staleDay,start: !busy && !draft && !personal.inCard && !personal.viewing && !activeReceiptCount && !chatUploads.length && !uploadingImages && personal.active ? async()=>{
                 const current=personal.active!
                 if (await confirm({title:'Start a new study day?',message:'Close this session and keep its work in Memory?',confirmLabel:'Start new day'})) {
@@ -3225,7 +3230,7 @@ function App() {
               reload={personal.reload}
               studyQueue={studyQueue}
               onOpenStudy={(item) => void openQueueStudy(item)}
-              queueBusy={busy || startingCard || !personal.ready}
+              queueBusy={busy || startingCard || !personal.ready || personal.discussing}
             />
           )}
         </div>
@@ -3516,6 +3521,7 @@ function App() {
                 action === 'explain' ? 'Explain' : action === 'check' ? 'Check' : 'Scratch'
               const prompt = `${verb} this selected part of my ${label}: `
               setNotebookFileId(null)
+              if (action === 'scratch' && personal.discussing) return
               if (action === 'scratch') {
                 openScratch(true)
                 noteSet(prompt)
@@ -3647,7 +3653,7 @@ function App() {
               {panel === 'Courses' && (
                 <CoursesPanel
                   choice={resolvedChoice('orchestrator')}
-                  resume={async id=>{await personal.switchTo(id);show(null)}}
+                  resume={personal.discussing?undefined:async id=>{await personal.switchTo(id);show(null)}}
                   fail={fail}
                   openViewer={openViewer}
                   openBlock={(blockId) => {
@@ -3655,7 +3661,7 @@ function App() {
                     void personal.viewBlock(blockId)
                   }}
                   startCard={
-                    !busy && !startingCard && personal.ready && !personal.inCard
+                    !busy && !startingCard && personal.ready && !personal.inCard && !personal.discussing
                       ? async (offer) => {
                           setStartingCard(true)
                           try {

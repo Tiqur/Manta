@@ -39,6 +39,7 @@ export type Active = Summary & {
 }
 export type Parked = { id: string; blockId: string; question: string; createdAt: number }
 type Snapshot = {
+  sessionPhase?: 'planning'|'started'
   orchestratorTurns?: Turn[]
   cards: {
     blockId: string
@@ -125,6 +126,8 @@ export function usePersonal(
   const elapsedBase = useRef({ ms: 0, at: performance.now() })
   const pending = state?.turns.at(-1)?.status === 'pending' ? state.turns.at(-1)!.id : undefined
   const activeId = state?.active?.id
+  const discussing = state?.sessionPhase === 'planning'
+  const timed = !discussing && (state?.sessionPhase==='started' || !!state?.turns.length || !!state?.active?.problem || !!state?.cards.length)
 
   function applySnapshot(snapshot: Snapshot, preserveDraft = false) {
     const keep = preserveDraft && activeRef.current?.id === snapshot.active?.id
@@ -221,7 +224,8 @@ export function usePersonal(
   }, [])
   // Session elapsed: local monotonic display plus server heartbeat checkpoints.
   useEffect(() => {
-    if (demo || !activeId) return
+    if (demo || !activeId || !timed) return
+    elapsedBase.current.at = performance.now()
     const tick = () =>
       setElapsedSec(
         Math.floor((elapsedBase.current.ms + performance.now() - elapsedBase.current.at) / 1000),
@@ -253,7 +257,7 @@ export function usePersonal(
       clearInterval(heart)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [activeId])
+  }, [activeId,timed])
   function enqueue(task: () => Promise<boolean>) {
     const run = chainRef.current.then(task, task)
     chainRef.current = run.then(
@@ -953,6 +957,19 @@ export function usePersonal(
     viewing: viewing ? { ...viewing, messages: toMessages(viewing.turns) } : undefined,
     saveStatus,
     elapsedSec,
+    discussing,
+    started: timed,
+    async choosePhase(phase:'planning'|'started') {
+      if (!(await flush()) || conflictRef.current) return
+      try {
+        if(!activeRef.current) {
+          const b=await api('blocks',{id:crypto.randomUUID(), title:'Study session',mode:'learn',problem:'',draft:draftRef.current})
+          patchState(b)
+        }
+        const b=activeRef.current!
+        applySnapshot(await api(`blocks/${b.id}/phase`,{revision:b.revision,phase}),true)
+      } catch { fail('Could not change session mode. Refresh and try again.') }
+    },
     submit,
     flush,
     stopper,

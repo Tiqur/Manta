@@ -201,7 +201,7 @@ export function registerChat(
           ...(policy.planner ? [] : ['present_openui']),
           ...makeHistoryTools(store.db, store.historyFts).map((t) => t.name),
         ]
-    if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),'change_course','offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : []))
+    if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),...(store.sessionPhase(id)==='planning'?[]:['change_course','offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : [])]))
     if (!policy.cold && b.mode==='practice') tools.push('record_observations')
     if (!policy.cold && store.db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'").get(id)) tools.push('set_study_step')
     return {...report,tools}
@@ -347,6 +347,7 @@ export function registerChat(
   })
   for (const path of ['scratch', 'demo'])
     app.post('/api/' + path, async (req, res) => {
+      if(path==='scratch' && store.planningActive()) return res.code(409).send()
       const chat = req.body
       if (
         !isChat(chat) ||
@@ -397,7 +398,8 @@ export function registerChat(
       const assessment = id && lib ? assessmentFor(store.db, id) : undefined
       let visualPending = false
       const policy = accepted && id ? access(store.db,accepted.blockId,id) : undefined
-      const course=id&&correctionText&&policy?.planner&&!planSession?courseChat(store.db,id,correctionText):undefined
+      const discussing=!!accepted && !!policy?.planner && !planSession && store.sessionPhase(accepted.blockId)==='planning'
+      const course=id&&correctionText&&policy?.planner&&!planSession&&!discussing?courseChat(store.db,id,correctionText):undefined
       const guard=planSession&&policy?.planner?planGuard(store.db,store.clock,planSession.minutes??45):undefined
       const coldStart = () => !!policy?.cold
       await run(
@@ -433,7 +435,8 @@ export function registerChat(
                 policy?.planner && planSession
                   ? makePlanStepDescriber(store.db)
                   : undefined,
-              saveMemory: memory?.tool,
+              discussing,
+              saveMemory: discussing ? undefined : memory?.tool,
               changeCourse:course?.tool,
               adaptiveLesson: !coldStart() && !!accepted && !!store.db.prepare(
                 "SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'",
@@ -445,14 +448,14 @@ export function registerChat(
               historyTools: coldStart() ? undefined : makeHistoryTools(store.db, store.historyFts),
               // Offers stay available across a block's life, but never during a cold attempt.
               offerStudyCard:
-                policy?.planner
+                policy?.planner && !discussing
                   ? (offer) => cardLinks(store.db, offer)
                   : undefined,
               offerTask:
-                policy?.planner
+                policy?.planner && !discussing
                   ? (offer) => taskLinks(store.db, offer)
                   : undefined,
-              taskChange: policy?.planner
+              taskChange: policy?.planner && !discussing
                 ? taskChangeTool(store.db, (artifact) => {
                     if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
@@ -460,7 +463,7 @@ export function registerChat(
                     return true
                   })
                 : undefined,
-              cardArchive: policy?.planner
+              cardArchive: policy?.planner && !discussing
                 ? cardArchiveTool(store.db, (artifact) => {
                     if (artifacts.length >= actionCap) return false
                     artifacts.push(artifact)
@@ -469,7 +472,7 @@ export function registerChat(
                   })
                 : undefined,
               proposeProfileUpdate:
-                policy?.planner
+                policy?.planner && !discussing
                   ? (offer) => profileLinks(store.db, offer)
                   : undefined,
               allowGeneratedUi: !!accepted && !coldStart() && !policy?.planner,
@@ -485,6 +488,7 @@ export function registerChat(
                   ? '\n' + learnerNote(store.db, accepted.blockId) + offerContext(store.db, accepted.blockId, store.clock())
                   : ''),
               onArtifact: (artifact: ToolArtifact) => {
+                if(discussing && !['search','read'].includes(artifact.type)) return
                 if(guard){const checked=guard.check(artifact);if(!checked)return;artifact=checked}
                 if (planSession && (artifact.type === 'search' || artifact.type === 'read')) return
                 if (artifact.type === 'study-step' && artifacts.length >= actionCap)

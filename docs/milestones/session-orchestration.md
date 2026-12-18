@@ -27,7 +27,9 @@ Before this change, Manta had strong evidence/memory plumbing (`dossier.ts`, M8 
 
 ## 2. Core Invariants (Do Not Break)
 
-Hybrid planning (Dec 17): Plan/Replan explicitly sends the current Orchestrator draft and selected chat uploads through one existing planning submission. Keep notebook staging separate. Clear inputs only on acceptance. PDF references use local text extraction, not vision or paid transcription; never import into a study course. Show the compact controls after chat and move Replan to Session Plan after a briefing. Normal discussion bypasses the planning barrier.
+Hybrid planning (Dec 17): Plan/Replan explicitly sends the current Orchestrator draft and selected chat uploads through one existing planning submission. Keep notebook staging separate. Clear inputs only on acceptance. PDF references use local text extraction, not vision or paid transcription; never import into a study course.
+
+**Discuss first** persists a planning phase by session ID in settings. The Orchestrator can consult materials and history; no study offers, task mutations, assessment capture, Scratch, automatic relay submission, active study timer or starting/resuming work. Discussion turns skip the compile barrier. **Build plan & begin** runs the briefing and switches phases at successful completion, not dispatch. **Start without a plan** preserves the draft and switches immediately. The normal welcome-screen planning action still runs a single briefing. Active study only shows Replan in Session Plan. Live sidebar blocks are one level below their session.
 
 Future agents modifying sessions, planning, or history MUST preserve these invariants:
 

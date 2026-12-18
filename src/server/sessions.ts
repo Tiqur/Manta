@@ -1195,6 +1195,7 @@ export function registerSessions(
     const result = atomic(() => {
       const now = clock()
       // Flush active timer on any active block
+      if (db.prepare(`SELECT 1 FROM blocks b JOIN settings s ON s.key='session-phase:'||b.id WHERE b.status='active' AND s.value='planning'`).get()) return null
       if (db.prepare("SELECT 1 FROM turns t JOIN blocks b ON b.id=t.blockId WHERE t.status='pending' AND b.status='active'").get()) return null
       if (b.rollover !== undefined) {
         const active=db.prepare("SELECT id,revision,draft FROM blocks WHERE status='active'").get()

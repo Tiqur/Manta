@@ -97,6 +97,11 @@ async function setup(holdVisual?: Promise<void>, options: {
       prompts.push(chat.messages.map((m) => m.text))
       imageCounts.push(_images?.length ?? 0)
       const last = chat.messages.at(-1)?.text ?? ''
+      if (last === 'Should I prioritize algebra?') {
+        if(!toolKit?.discussing || toolKit.offerStudyCard || toolKit.offerTask || !toolKit.planningTools) throw Error('Wrong planning kit')
+        emit('Let’s discuss priorities.')
+        return
+      }
       if (last.startsWith('Plan my session') && toolKit?.planSession) {
         planSessions.push(toolKit.planSession)
         planningInputs.push(toolKit.dossier ?? '')
@@ -1334,6 +1339,30 @@ test('failed closed-session narrative retries from saved facts without touching 
   }
 })
 
+test('discussion blocks starts across tabs until explicit skip, keeping the draft',async({page})=>{
+  const {app,url}=await setup()
+  try {
+    await page.goto(url)
+    await page.getByRole('button',{name:'Discuss first'}).click()
+    await expect(page.locator('.planningFocus')).toBeVisible()
+    const post=(url:string,payload:object)=>app.inject({method:'POST',url:'/api/'+url,payload})
+    const {active}= (await app.inject('/api/workspace')).json()
+    const request={id:'child',title:'Lesson',mode:'learn',problem:'Uniform limits',parent:active.id,parentRevision:active.revision,cardKind:'lesson'}
+    expect((await post('blocks',request)).statusCode).toBe(409)
+    expect((await post('sessions/start',{id:'other'})).statusCode).toBe(409)
+    expect((await post('scratch',{})).statusCode).toBe(409)
+    expect((await post(`blocks/${active.id}/heartbeat`,{})).json().activeSince).toBeNull()
+    const composer=page.getByLabel('Message tutor')
+    await composer.fill('Keep this draft')
+    await page.getByRole('button',{name:'Start without a plan'}).click()
+    await expect(page.locator('.planningFocus')).toHaveCount(0)
+    await page.reload();await expect(composer).toHaveValue('Keep this draft')
+    const begun=(await app.inject('/api/workspace')).json()
+    expect(begun.sessionPhase).toBe('started')
+    expect((await post('blocks',{...request,parentRevision:begun.active.revision})).statusCode).toBe(200)
+  }finally{app.server.closeAllConnections();await app.close()}
+})
+
 test('discuss then plan with draft and PDF, preserve on rejection and replan after reload',async({page})=>{
   const {app,url,prompts,planSessions}=await setup()
   try{
@@ -1343,10 +1372,17 @@ test('discuss then plan with draft and PDF, preserve on rejection and replan aft
     await page.setViewportSize({width:1800,height:900})
     await page.goto(url)
     await page.getByRole('button',{name:'Tired',exact:true}).click()
+    await page.getByRole('button',{name:'Discuss first'}).click()
+    await expect(page.locator('.planningFocus')).toBeVisible()
     const draft=page.getByLabel('Message tutor')
     await draft.fill('Should I prioritize algebra?');await draft.press('Enter')
+    await expect(page.getByText('Let’s discuss priorities.')).toBeVisible()
+    await page.reload()
+    await expect(page.locator('.planningFocus')).toBeVisible()
+    await expect(page.locator('.elapsed')).toHaveCount(0)
     const compact=page.locator('.quickPlanning')
     await compact.locator('summary').first().click()
+    await compact.getByRole('button',{name:'Tired'}).click()
     await compact.getByRole('button',{name:'25m'}).click()
     await compact.locator('summary').first().click()
     await draft.fill('Focus on homework')
@@ -1354,13 +1390,15 @@ test('discuss then plan with draft and PDF, preserve on rejection and replan aft
     const file=page.getByLabel('Remove sheet.pdf')
     await expect(file).toBeVisible()
     await page.route('**/api/chat',route=>route.fulfill({status:400}),{times:1})
-    const plan=compact.getByRole('button',{name:'Plan my session'})
+    const plan=compact.getByRole('button',{name:'Build plan & begin'})
     await plan.click();await expect(plan).toBeEnabled()
     await expect(draft).toHaveValue('Focus on homework');await expect(file).toBeVisible()
     await plan.click()
     await expect(page.getByRole('region',{name:'Deep session briefing'})).toBeVisible()
     await expect(file).toHaveCount(0);await expect(draft).toHaveValue('')
     await expect.poll(()=>planSessions.length).toBe(1)
+    await expect(page.locator('.planningFocus')).toHaveCount(0)
+    expect((await app.inject('/api/workspace')).json().sessionPhase).toBe('started')
     expect(planSessions[0]).toMatchObject({minutes:25,energy:'tired'})
     for(const bit of ['Should I prioritize algebra?','Focus on homework','prove compactness'])expect(prompts.at(-1)?.join(' ')).toContain(bit)
     await page.reload();await page.getByRole('button',{name:'Replan',exact:true}).click()

@@ -17,6 +17,7 @@
   --edge: #434343;
   --focus: #707070;
   --accent: #e6e6e6;
+  --planning-rail: #b9a3eb;
   --accent-hover: #ffffff;
   --accent-text: #141414;
   --link: #a8c8e8;
@@ -74,6 +75,7 @@
   --edge: #5b5f7a;
   --focus: #ff79c6;
   --accent: #ff79c6;
+  --planning-rail: #bd93f9;
   --accent-hover: #ff92d0;
   --accent-text: #1e1f29;
   --link: #8be9fd;
@@ -119,6 +121,7 @@
   --edge: #566174;
   --focus: #5e81ac;
   --accent: #88c0d0;
+  --planning-rail: #b48ead;
   --accent-hover: #a3d0dd;
   --accent-text: #232831;
   --link: #88c0d0;
@@ -164,6 +167,7 @@
   --edge: #504945;
   --focus: #a89984;
   --accent: #fabd2f;
+  --planning-rail: #d3869b;
   --accent-hover: #ffd166;
   --accent-text: #282828;
   --link: #83a598;
@@ -2832,6 +2836,9 @@ input[type='checkbox']:disabled {
 }
 
 /* Empty-session Plan my session hero */
+.chatPane.planningFocus { --orch-rail: var(--planning-rail); }
+.chatPane.planningFocus .composer { border-color: var(--planning-rail); }
+.chatPane.planningFocus .quickPlanning { flex-wrap:wrap; }
 .quickPlanning { position:relative; justify-content:center; margin-bottom:6px; font-size:13px; }
 .quickPlanning > details > summary { cursor:pointer; list-style:none; padding:5px 12px; border:1px solid var(--card-border); border-radius:20px; }
 .quickPlanning .sessionBriefingHero { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); width:min(100%,520px); max-height:50dvh; overflow:auto; z-index:5; margin:0 0 8px; }
