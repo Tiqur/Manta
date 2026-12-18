@@ -730,7 +730,10 @@ test('recovery: autosave, new session, park and two-tab conflict', async ({ page
     await expect(page.getByText('Draft saved')).toBeVisible()
     await page.reload()
     await expect(draft).toHaveValue('first draft')
+    await expect(page.getByText(/Session elapsed/)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Start without a plan' }).click()
     await expect(page.getByText(/Session elapsed/)).toBeVisible()
+    await expect(draft).toHaveValue('first draft')
 
     await page.getByRole('button', { name: 'New session' }).click()
     await expect(draft).toHaveValue('')
