@@ -636,6 +636,8 @@ export type Turn = {
   artifacts?: ToolArtifact[]
   attachments?: TurnAttachment[]
 }
+export const MAX_MESSAGE_ATTACHMENTS = 50
+
 export function isSubmission(value: unknown): value is Submission {
   const v = value as Submission
   const extras = (v.evidence === undefined ? 0 : 1) + (v.followupCard === undefined ? 0 : 1) + (v.openLesson === undefined ? 0 : 1) + (v.editTurnId === undefined ? 0 : 1) + (v.uploadIds === undefined ? 0 : 1) + (v.planSession === undefined ? 0 : 1)
@@ -663,7 +665,7 @@ export function isSubmission(value: unknown): value is Submission {
     !!v &&
     Object.keys(v).length === 8 + extras &&
     (v.uploadIds === undefined ||
-      (Array.isArray(v.uploadIds) && v.uploadIds.length >= 1 && v.uploadIds.length <= 4 &&
+      (Array.isArray(v.uploadIds) && v.uploadIds.length >= 1 && v.uploadIds.length <= MAX_MESSAGE_ATTACHMENTS &&
         v.uploadIds.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) &&
         new Set(v.uploadIds).size === v.uploadIds.length &&
         v.intent === 'message' && v.followupCard === undefined && v.openLesson === undefined &&

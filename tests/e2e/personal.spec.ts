@@ -1456,6 +1456,43 @@ test('chat accepts uploaded and pasted images, removes pending ones and persists
   }
 })
 
+test('composer wraps many uploaded files, grows vertically and caps at 50', async ({ page }) => {
+  const { app, url } = await setup()
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  try {
+    await page.setViewportSize({ width: 1800, height: 900 })
+    await page.goto(url)
+    const form = page.locator('footer .composer')
+    const tray = form.getByLabel('Uploaded images')
+    const input = page.locator('.composer input[type="file"]')
+    const files = (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `image-${start + i}.png`,
+        mimeType: 'image/png',
+        buffer: Buffer.from(png, 'base64'),
+      }))
+    const before = (await form.boundingBox())!.height
+    await input.setInputFiles(files(0, 10))
+    await expect(tray.locator('.receiptThumb')).toHaveCount(10)
+    const first = (await tray.locator('.receiptThumb').first().boundingBox())!
+    const last = (await tray.locator('.receiptThumb').last().boundingBox())!
+    expect(last.y).toBeGreaterThan(first.y)
+    expect(await tray.locator('.receiptList').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const wrappedHeight = (await form.boundingBox())!.height
+    expect(wrappedHeight).toBeGreaterThan(before + 72)
+    await input.setInputFiles(files(10, 40))
+    await expect(tray.locator('.receiptThumb')).toHaveCount(50)
+    expect((await form.boundingBox())!.height).toBeGreaterThan(wrappedHeight)
+    await expect(page.getByRole('button', { name: 'Upload image or PDF' })).toBeDisabled()
+    await input.setInputFiles(files(50, 1))
+    await expect(page.getByRole('alert')).toContainText('Up to 50 files can be attached to one message.')
+    await expect(tray.locator('.receiptThumb')).toHaveCount(50)
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('Orchestrator sees the study queue and archives a queued card only after confirmation', async ({ page }) => {
   const { app, url } = await setup()
   try {

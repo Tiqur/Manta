@@ -494,6 +494,20 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
         }),
       ).toBe(true)
 
+      const attachments = Array.from({ length: 50 }, (_, i) => `upload-${i}`)
+      const base = {
+        provider: 'openrouter' as const,
+        model: 'deepseek/deepseek-v4.1-flash-1214',
+        effort: 'high' as const,
+        blockId: 'b1',
+        turnId: 't1',
+        revision: 0,
+        text: 'Attached files',
+        intent: 'message' as const,
+      }
+      expect(isSubmission({ ...base, uploadIds: attachments })).toBe(true)
+      expect(isSubmission({ ...base, uploadIds: [...attachments, 'upload-50'] })).toBe(false)
+
       expect(
         parseNarrativeJson(
           '```json\n{"title":"Limits Review","narrative":"Practiced factoring.","openThreads":["0/0 forms"],"nextCue":"Try conjugates"}\n```',

@@ -49,6 +49,7 @@ import { api, defaultModel, stream, type Status } from './api.ts'
 import { formatMinutes, formatMinutesLong } from '../shared/pacing.ts'
 import {
   DEFAULT_OPENROUTER_MODEL,
+  MAX_MESSAGE_ATTACHMENTS,
   type Choice,
   type Message,
   type ModelRole,
@@ -1199,8 +1200,8 @@ function App() {
   }
   async function addChatUpload(file: File) {
     if (demo) return
-    if (chatUploadsRef.current.length >= 4) {
-      fail('Up to 4 images can be attached to one message.')
+    if (chatUploadsRef.current.length >= MAX_MESSAGE_ATTACHMENTS) {
+      fail(`Up to ${MAX_MESSAGE_ATTACHMENTS} files can be attached to one message.`)
       return
     }
     if (file.size > 8_000_000) {
@@ -1218,9 +1219,9 @@ function App() {
       })
       if (!res.ok) throw Error()
       const uploaded = (await res.json()) as { fileId: string; name: string }
-      if (chatUploadsRef.current.length >= 4) {
+      if (chatUploadsRef.current.length >= MAX_MESSAGE_ATTACHMENTS) {
         void api(`chat-uploads/${encodeURIComponent(uploaded.fileId)}`, {}, 'DELETE').catch(() => {})
-        fail('Up to 4 images can be attached to one message.')
+        fail(`Up to ${MAX_MESSAGE_ATTACHMENTS} files can be attached to one message.`)
         return
       }
       setUploads([...chatUploadsRef.current, { fileId: uploaded.fileId, name: uploaded.name }])
@@ -1794,7 +1795,7 @@ function App() {
           ...(intent === 'message' && !withoutPages && includePagesRef.current && personal.active
             ? stagedReceipts
                 .filter((r) => r.targetBlockId === personal.active!.id && r.fileId)
-                .slice(0, 4)
+                .slice(0, MAX_MESSAGE_ATTACHMENTS)
                 .map((r) => ({
                   fileId: r.fileId!,
                   bbox: r.bbox,
@@ -2056,7 +2057,7 @@ function App() {
                     type="button"
                     title={uploadingImages ? 'Uploading…' : 'Attach image or PDF (text only)'}
                     aria-label="Upload image or PDF"
-                    disabled={busy || uploadingImages > 0 || chatUploads.length >= 4}
+                    disabled={busy || uploadingImages > 0 || chatUploads.length >= MAX_MESSAGE_ATTACHMENTS}
                     onClick={() => chatUploadInput.current?.click()}
                   >
                     <ImagePlus />

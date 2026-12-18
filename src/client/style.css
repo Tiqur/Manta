@@ -751,8 +751,12 @@ footer {
   margin: 0 0 8px;
 }
 .composer .uploadTray .receiptList {
-  padding: 0 4px;
+  padding: 0 4px 2px;
   gap: 10px;
+  flex-wrap: wrap;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: min(42dvh, 360px);
 }
 .composer .uploadTray .receiptThumbBox {
   width: 72px;

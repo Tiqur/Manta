@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import {
+  MAX_MESSAGE_ATTACHMENTS,
   lessonOpening,
   legacyOpening,
   parseArtifacts,
@@ -1202,7 +1203,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       .prepare(
         `SELECT room,deliveryId,fileId FROM relay_receipts
          WHERE state='staged' AND targetBlockId=? AND fileId IS NOT NULL
-         ORDER BY createdAt,rowid LIMIT 4`,
+         ORDER BY createdAt,rowid LIMIT ${MAX_MESSAGE_ATTACHMENTS}`,
       )
       .all(blockId) as { room: string; deliveryId: string; fileId: string }[]
     const images: { type: 'image'; data: string; mimeType: string }[] = []
