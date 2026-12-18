@@ -18,10 +18,10 @@
 | [MP9c](course-intelligence.md#mp9c) | Build course from materials and reconcile new sources | 47+ / 57+ | Implemented · stubbed model and local headings |
 | [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Implemented · scripted Orchestrator |
 | [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Implemented · stubbed extraction and card start |
-| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Implemented offline · independent review and release acceptance pending |
+| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · offer scope and semester acceptance |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Planned |
 
-**Next gate:** independent review of the [course intelligence implementation and semester acceptance evidence](course-intelligence.md#verification-record), through 60+ for MP9f. The owner requested the combined MP9–MP9f implementation. MP10 remains gated.
+**Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17) and complete semester acceptance before MP10 integration.
 
 **MP9–MP9f offline verification (2026-12-16):** `./scripts/study run build` passed; `./scripts/study test` 149/149 tests in 19 files; `./scripts/study run test:e2e` 48/48 browser tests. Local commits `ca4d2ba` through `fce2c4a`. Production preview [4317](http://127.0.0.1:4317/). Pi calls scripted; opt-in visual suite and independent review pending.
 

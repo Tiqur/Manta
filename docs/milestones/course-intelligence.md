@@ -130,6 +130,19 @@ Carry one deterministic seeded story from MP9a through MP9f. Freeze local time a
 
 ## Verification record
 
+### Review 2026-12-17
+
+**Hold release.** Two temporary negative assertions in the `week six` fixture (`tests/unit/readiness.test.ts`, Vitest, isolated SQLite) failed on `f192774`. With a fresh `planGuard` and 25 minutes each, `check` returned both cards below unchanged. These are offer-time failures, not proof of a successful card start.
+
+- P1: after skipping Chapter 6, `{kind:'lesson',courseId:'ra',topic:skip.title,targetIds:[]}` survives: `semester.ts` checks an empty ID list vacuously. Require stable included section identity for curriculum-only offers and validate it again at start. Preserve manual direct study for included outline-only sections.
+- P1: `{kind:'problem',courseId:'la',topic:'Wrong course',targetIds:uniform.targets}` survives with Real Analysis IDs. Validate membership in the declared course for every ID, not just global eligibility. Repeat after a concurrent exclusion.
+- P1 by inspection: `course-chat.ts` permits an unrelated verbatim substring as authority. For example, a quote of “hello” plus a valid revision and unique section ID can stage an exclusion. Test an unrelated message, ambiguous same-course labels and assessment-only amendments before trusting automatic writes.
+- P2 by inspection: `course-build.ts` accepts a focused proposal by matching only page and kind; `curriculum.ts` marks it mapped by count. Two different skills with the same citation/kind can replace one another while retaining the count. Bind each submitted row to a unique saved proposal row and verify omitted skills leave partial coverage.
+
+The split fixtures below do not establish the continuous dispute → reload → replan flow. Full semester and opt-in visual acceptance remain open.
+
+### Implementation evidence
+
 - [Resettable walkthrough](http://127.0.0.1:4317/?course-walkthrough) (`CourseWalkthrough.tsx`) mounts instead of the personal app. `tests/e2e/workspace.spec.ts` checks first visit → scope correction → week six → Undo → study → reset, 390×780 layout and zero API requests. This is a simulation. Production entry: Courses → Curriculum on the standard preview.
 - `src/server/scope.ts`, `curriculum.ts`, `library.ts`, `course-plan.ts` and `src/shared/curriculum.ts`: schema 23. Existing section keys remain course-local selectors; new sections receive UUIDs. The editable document, change ledger and restricted target IDs travel with library exports. Import validates the document inside the archive transaction. Older archives derive legacy labels without claiming known boundaries. Analysis jobs stay local. Revision conflicts reject stale writes and Undo. `tests/unit/readiness.test.ts` exercises a shared skill in two same-parent sections, parent exclusion and restoration, selected assessment rename, archive import, deadline competition and unmapped sections.
 - `course-build.ts`, `Curriculum.tsx`, `Courses.tsx`: the 400-page fixture in `tests/unit/library.test.ts` finds 18 chapters, flags blank page 41 and accepts seven included from a scripted response. One outline call, one focused call, duplicate request rejected. Separate test reclassifies a source mid-dispatch; result rejected, deletion and archive round-trip do not revive the skill. `tests/e2e/personal.spec.ts` exercises the actual browser review, reload and card launch with excerpt pages [1,2,3] then [2], no extra call on reopen. Manual setup, exclusion, Undo and draft survival use no model.
