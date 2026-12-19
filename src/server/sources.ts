@@ -3,12 +3,21 @@ import type { DatabaseSync } from 'node:sqlite'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CHAT_UPLOADS_COURSE } from '../shared/chat.ts'
-import {outline} from './outline.ts'
+import {
+  buildSectionsFromToc,
+  enrichSectionTitles,
+  outlineWithSource,
+  savedOutline,
+  type Section,
+} from './outline.ts'
 import {
   roles,
   visionModel,
   visionModels,
   transcriptOutputLimit,
+  type ConversionMode,
+  type OutlineSource,
+  type TocCandidate,
   type VisionModel,
   type ConversionQuote,
   type ConversionProgress,
@@ -27,6 +36,7 @@ export function registerSources(
   filesDir: string,
   atomic: <T>(fn: () => T) => T,
   index: (file: string) => void,
+  indexPage: (file: string, number: number) => void,
   convert?: Convert,
 ) {
   // Keep the original binary solution gate for older clients and readers.
@@ -35,11 +45,18 @@ export function registerSources(
     CREATE TABLE IF NOT EXISTS transcripts(fileId TEXT REFERENCES files(id) ON DELETE CASCADE,number INTEGER,
       status TEXT NOT NULL,markdown TEXT,model TEXT,error TEXT,version INTEGER NOT NULL,PRIMARY KEY(fileId,number)) STRICT;
     CREATE TABLE IF NOT EXISTS conversion_policy(id INTEGER PRIMARY KEY CHECK(id=1),config TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS file_outlines(
+      fileId TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('bookmarks','headings','toc_vision')),
+      offset INTEGER,
+      sectionsJson TEXT NOT NULL,
+      tocCandidatesJson TEXT
+    ) STRICT;
     UPDATE transcripts SET status='failed',error='Interrupted' WHERE status='running'`)
   const jobs = new Map<string, { controller: AbortController; progress: ConversionProgress }>()
   const offers = new Map<
     string,
-    { quote: ConversionQuote; numbers: number[]; expires: number; rate: VisionModel }
+    { quote: ConversionQuote; numbers: number[]; expires: number; rate: VisionModel; mode: ConversionMode }
   >()
   const timings = new Map<string, number[]>()
   const preferred = () => {
@@ -71,6 +88,40 @@ export function registerSources(
   app.addHook('onClose', async () => {
     for (const id of jobs.keys()) cancel(id)
   })
+  function saveOutline(
+    fileId: string,
+    source: OutlineSource,
+    offset: number | null,
+    sections: Section[],
+    tocCandidates: TocCandidate[],
+  ) {
+    if (source === 'none') return
+    const enriched = enrichSectionTitles(db, fileId, sections)
+    db.prepare('INSERT OR REPLACE INTO file_outlines VALUES(?,?,?,?,?)').run(
+      fileId,
+      source,
+      offset,
+      JSON.stringify(enriched),
+      tocCandidates.length ? JSON.stringify(tocCandidates) : null,
+    )
+  }
+  for (const row of db
+    .prepare(
+      "SELECT fileId,offset,sectionsJson,tocCandidatesJson FROM file_outlines WHERE source='bookmarks'",
+    )
+    .all() as {
+    fileId: string
+    offset: number | null
+    sectionsJson: string
+    tocCandidatesJson: string | null
+  }[]) {
+    try {
+      const sections = JSON.parse(row.sectionsJson) as Section[]
+      if (Array.isArray(sections)) {
+        saveOutline(row.fileId, 'bookmarks', row.offset, sections, [])
+      }
+    } catch {}
+  }
   function classify(id: string, role: unknown, professor: unknown) {
     const category = sourceRole(role)
     if (professor !== 'same' && professor !== 'other' && professor !== 'unknown')
@@ -80,6 +131,9 @@ export function registerSources(
       category === 'solutions' ? 'solutions' : 'material',
       id,
     )
+    if (category === 'solutions') {
+      db.prepare('DELETE FROM file_outlines WHERE fileId=?').run(id)
+    }
     index(id)
   }
   const page = db.prepare('SELECT * FROM transcripts WHERE fileId=? AND number=?')
@@ -118,33 +172,61 @@ export function registerSources(
       .filter((p) => p.status === 'raw' || p.status === 'failed')
       .map((p) => Number(p.number))
   }
-  async function estimate(id: string, model: unknown, range: unknown) {
+  async function estimate(id: string, model: unknown, range: unknown, mode: unknown = 'pages') {
+    if (mode !== 'pages' && mode !== 'toc-probe') reject('Invalid conversion mode')
     await connected()
-    eligible(id)
+    const f = eligible(id)
     if (jobs.size) reject('Wait for the current transcription to finish.', 409)
     const rate =
       visionModels.find((m) => m.id === (model ?? preferred())) ??
       reject('Unsupported vision model')
-    const numbers = unfinished(id, range)
-    if (!numbers.length) reject('No unfinished pages in this selection', 409)
-    const samples = timings.get(rate.id) ?? []
-    const seconds = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : 20
-    const pages = numbers.length
-    const quote = {
-      token: crypto.randomUUID(),
-      model: rate.id,
-      pages,
-      estimateUsd: Math.ceil((pages * (3000 * rate.prompt + 1800 * rate.completion)) / 10000) / 100,
-      ceilingUsd:
-        Math.ceil(
-          (pages * (rate.context * rate.prompt + transcriptOutputLimit * rate.completion)) / 10000,
-        ) / 100,
-      seconds: Math.ceil(pages * seconds),
-      measured: samples.length,
+    let numbers: number[]
+    let quote: ConversionQuote
+    if (mode === 'toc-probe') {
+      if (f.kind !== 'pdf' || !convert?.probeToc)
+        reject('TOC detection unavailable for this file', 409)
+      const allPages = list(id)
+      numbers = allPages.slice(0, 16).map((p) => Number(p.number))
+      if (!numbers.length) reject('No pages to scan', 409)
+      quote = {
+        token: crypto.randomUUID(),
+        model: rate.id,
+        pages: numbers.length,
+        estimateUsd:
+          Math.ceil((numbers.length * 800 * rate.prompt + 1200 * rate.completion) / 10000) / 100,
+        ceilingUsd:
+          Math.ceil((rate.context * rate.prompt + transcriptOutputLimit * rate.completion) / 10000) /
+          100,
+        seconds: 15,
+        measured: 0,
+        mode: 'toc-probe',
+      }
+    } else {
+      numbers = unfinished(id, range)
+      if (!numbers.length) reject('No unfinished pages in this selection', 409)
+      const requestedCount = Array.isArray(range) ? new Set(range).size : list(id).length
+      const skipped = Math.max(0, requestedCount - numbers.length)
+      const samples = timings.get(rate.id) ?? []
+      const seconds = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : 20
+      const pages = numbers.length
+      quote = {
+        token: crypto.randomUUID(),
+        model: rate.id,
+        pages,
+        estimateUsd: Math.ceil((pages * (3000 * rate.prompt + 1800 * rate.completion)) / 10000) / 100,
+        ceilingUsd:
+          Math.ceil(
+            (pages * (rate.context * rate.prompt + transcriptOutputLimit * rate.completion)) / 10000,
+          ) / 100,
+        seconds: Math.ceil(pages * seconds),
+        measured: samples.length,
+        mode: 'pages',
+        skipped,
+      }
     }
     offers.delete(id)
     if (offers.size >= 64) offers.delete(offers.keys().next().value!)
-    offers.set(id, { quote, numbers, rate, expires: Date.now() + 5 * 60_000 })
+    offers.set(id, { quote, numbers, rate, mode, expires: Date.now() + 5 * 60_000 })
     return quote
   }
   async function start(id: string, token: unknown) {
@@ -154,23 +236,61 @@ export function registerSources(
     if (!offer || offer.quote.token !== token || offer.expires < Date.now())
       reject('Estimate expired or changed. Review a new estimate.', 409)
     if (jobs.size) reject('Wait for the current transcription to finish.', 409)
-    const { numbers, rate } = offer
-    if (unfinished(id, numbers).length !== numbers.length)
+    const { numbers, rate, mode } = offer
+    if (mode === 'pages' && unfinished(id, numbers).length !== numbers.length)
       reject('Pages changed. Review a new estimate.', 409)
     offers.delete(id)
     db.prepare('INSERT OR REPLACE INTO conversion_policy VALUES(1,?)').run(
       JSON.stringify({ model: rate.id }),
     )
-    const job = {
+    const job: { controller: AbortController; progress: ConversionProgress } = {
       controller: new AbortController(),
-      progress: { active: true, total: numbers.length, done: 0, failed: 0 },
+      progress:
+        mode === 'toc-probe'
+          ? { active: true, total: 1, done: 0, failed: 0, mode: 'toc-probe' }
+          : { active: true, total: numbers.length, done: 0, failed: 0, mode: 'pages' },
     }
     jobs.set(id, job)
     async function run() {
       let bytes: Buffer | undefined, doc: ReturnType<typeof rasterSession> | undefined
       try {
+        if (mode === 'toc-probe') {
+          try {
+            const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(90000)])
+            bytes ??= await readFile(join(filesDir, String(f.storageKey)), { signal })
+            signal.throwIfAborted()
+            doc ??= rasterSession(bytes, String(f.kind))
+            const result = await convert!.probeToc!(numbers, signal, rate, doc)
+            signal.throwIfAborted()
+            const candidates: TocCandidate[] = result.entries.map((e) => ({
+              title: e.title,
+              chapter: e.chapter ?? '',
+              printedPage: e.printedPage,
+            }))
+            const totalPages = list(id).length
+            if (
+              candidates.length > 0 &&
+              result.firstBodyPdfPage &&
+              result.firstBodyPdfPage <= totalPages &&
+              candidates[0].printedPage === 1
+            ) {
+              const offset = result.firstBodyPdfPage - 1
+              const sections = buildSectionsFromToc(candidates, offset, totalPages)
+              saveOutline(id, 'toc_vision', offset, sections, candidates)
+            } else {
+              saveOutline(id, 'toc_vision', null, [], candidates)
+            }
+            job.progress.done++
+          } catch {
+            if (jobs.get(id) === job && !job.controller.signal.aborted) {
+              job.progress.failed++
+            }
+          }
+          return
+        }
         for (const n of numbers) {
           if (jobs.get(id) !== job || job.controller.signal.aborted) break
+          job.progress.currentPage = n
           write.run(id, n, 'running', null, rate.id, null)
           try {
             const at = performance.now()
@@ -178,12 +298,23 @@ export function registerSources(
             bytes ??= await readFile(join(filesDir, String(f.storageKey)), { signal })
             signal.throwIfAborted()
             doc ??= rasterSession(bytes, String(f.kind))
-            const result = await convert!(bytes, String(f.kind), n, signal, rate, doc)
+            let prevTail: string | undefined
+            if (n > 1) {
+              const prev = page.get(id, n - 1) as { status?: string; markdown?: string } | undefined
+              if (
+                (prev?.status === 'ready' || prev?.status === 'manual') &&
+                typeof prev.markdown === 'string' &&
+                prev.markdown.trim()
+              ) {
+                prevTail = prev.markdown.slice(-500)
+              }
+            }
+            const result = await convert!(bytes, String(f.kind), n, signal, rate, doc, prevTail)
             signal.throwIfAborted()
             if (!validTranscript(result)) throw Error('Invalid math')
             atomic(() => {
               write.run(id, n, 'ready', result, rate.id, null)
-              index(id)
+              indexPage(id, n)
             })
             timings.set(rate.id, [
               ...(timings.get(rate.id) ?? []).slice(-11),
@@ -212,12 +343,28 @@ export function registerSources(
   app.get<Params>('/api/files/:id/source', async (req) => {
     const { id } = req.params,
       f = get(id)
+    const isSolutions = f.role === 'solutions'
+    const detected = isSolutions
+      ? { source: 'none' as OutlineSource, sections: [] as Section[] }
+      : outlineWithSource(db, id)
+    const saved = isSolutions ? null : savedOutline(db, id)
+    const hasTextLayer = isSolutions
+      ? false
+      : Boolean(
+          db
+            .prepare('SELECT 1 FROM pages WHERE fileId=? AND length(trim(text))>=50 LIMIT 1')
+            .get(id),
+        )
     return {
       role: f.category,
       professor: f.professor,
       pages: list(id),
       running: jobs.has(id),
-      outline: jobs.has(id)||f.role==='solutions'?[]:outline(db,id),
+      outline: detected.sections,
+      outlineSource: detected.source,
+      hasTextLayer,
+      pageOffset: saved?.offset ?? null,
+      tocCandidates: saved?.tocCandidates ?? [],
       progress: jobs.get(id)?.progress,
       model: preferred(),
     }
@@ -234,6 +381,9 @@ export function registerSources(
       markdown: string
       model?: string
       token?: string
+      mode?: ConversionMode
+      printedPage?: number
+      pdfPage?: number
     }
     switch (b?.action) {
       case 'classify':
@@ -253,14 +403,36 @@ export function registerSources(
         cancel(id)
         atomic(() => {
           write.run(id, b.number, 'manual', b.markdown, null, null)
-          index(id)
+          indexPage(id, b.number)
         })
         break
       case 'estimate':
-        return estimate(id, b.model, b.pages)
+        return estimate(id, b.model, b.pages, b.mode)
       case 'convert':
         await start(id, b.token)
         break
+      case 'calibrate-toc': {
+        eligible(id)
+        if (jobs.has(id)) reject('Wait for the current transcription to finish.', 409)
+        const printedPage = Number(b.printedPage)
+        const pdfPage = Number(b.pdfPage)
+        const totalPages = list(id).length
+        if (
+          !Number.isSafeInteger(printedPage) ||
+          printedPage < 1 ||
+          !Number.isSafeInteger(pdfPage) ||
+          pdfPage < 1 ||
+          pdfPage > totalPages
+        )
+          reject('Invalid page offset')
+        const saved = savedOutline(db, id)
+        if (!saved?.tocCandidates.length) reject('No detected Table of Contents to calibrate', 409)
+        const offset = pdfPage - printedPage
+        const sections = buildSectionsFromToc(saved.tocCandidates, offset, totalPages)
+        if (!sections.length) reject('Could not build sections from that offset')
+        atomic(() => saveOutline(id, 'toc_vision', offset, sections, saved.tocCandidates))
+        break
+      }
       default:
         reject('Unknown action')
     }
@@ -290,5 +462,27 @@ export function registerSources(
       } else write.run(id, n, 'failed', null, null, 'Incomplete conversion')
     }
   }
-  return { cancel, classify, restore, page }
+  function restoreOutlines(rows: Record<string, unknown>[], newFiles: Set<string>) {
+    for (const r of rows) {
+      const fileId = String(r.fileId)
+      if (!newFiles.has(fileId)) continue
+      const f = get(fileId)
+      if (f.role === 'solutions') continue
+      const src = String(r.source)
+      if (!['bookmarks', 'headings', 'toc_vision'].includes(src))
+        reject('Invalid outline source')
+      const offset =
+        r.offset === null || r.offset === undefined
+          ? null
+          : Number.isSafeInteger(r.offset)
+            ? Number(r.offset)
+            : reject('Invalid outline offset')
+      const sections = JSON.parse(String(r.sectionsJson ?? '[]'))
+      const tocCandidates = r.tocCandidatesJson ? JSON.parse(String(r.tocCandidatesJson)) : []
+      if (!Array.isArray(sections) || !Array.isArray(tocCandidates))
+        reject('Invalid outline data')
+      saveOutline(fileId, src as OutlineSource, offset, sections, tocCandidates)
+    }
+  }
+  return { cancel, classify, restore, page, saveOutline, restoreOutlines }
 }

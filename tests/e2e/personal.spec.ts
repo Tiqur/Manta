@@ -3246,3 +3246,171 @@ test('course vision: switch courses, review without spending, confirm, stop and 
     await app.close()
   }
 })
+
+function makeMultiPagePdf(texts: string[]) {
+  const esc = (s: string) => s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')
+  const objs: string[] = []
+  const count = texts.length
+  const pageIds = Array.from({ length: count }, (_, i) => 4 + i * 2)
+  objs.push('1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj')
+  objs.push(`2 0 obj<< /Type /Pages /Count ${count} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>endobj`)
+  objs.push('3 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj')
+  texts.forEach((line, i) => {
+    const pid = 4 + i * 2
+    const cid = pid + 1
+    const stream = `BT /F1 12 Tf 40 700 Td (${esc(line)}) Tj ET`
+    objs.push(`${pid} 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${cid} 0 R >>endobj`)
+    objs.push(`${cid} 0 obj<< /Length ${stream.length} >>stream\n${stream}\nendstream endobj`)
+  })
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = [0]
+  for (const obj of objs) {
+    offsets.push(body.length)
+    body += obj + '\n'
+  }
+  const xref = body.length
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+  for (const off of offsets.slice(1)) body += `${String(off).padStart(10, '0')} 00000 n \n`
+  body += `trailer<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(body)
+}
+
+test('large PDF pauses auto-accept, shows persistent chapter list, scopes runs, and retries failed pages', async ({ page }) => {
+  const calls: number[] = []
+  let releaseCh2!: () => void
+  let ch2Hold = new Promise<void>((r) => {
+    releaseCh2 = r
+  })
+  const { app, url } = await setup(undefined, {
+    convert: async (_bytes, _kind, n, signal) => {
+      calls.push(n)
+      if (n === 15) {
+        await Promise.race([
+          ch2Hold,
+          new Promise((_, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+          ),
+        ])
+      }
+      if (n === 11) return '# Chapter 1 Vector Spaces\nTranscribed page 11'
+      if (n === 12) return '# 1.1 Intro to Spaces\nTranscribed page 12'
+      if (n === 14) return '# Chapter 2 Linear Maps\nTranscribed page 14'
+      return `Transcribed page ${n}`
+    },
+  })
+  try {
+    await page.setViewportSize({ width: 1280, height: 844 })
+    await page.goto(url)
+    await page.getByRole('button', { name: 'Courses', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Courses' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await panel.getByLabel('Course title').fill('MATH 110')
+    await button('Add course').click()
+    await expect(panel.getByLabel('Current course')).toContainText('MATH 110')
+    await expect(panel.getByLabel('Auto-accept paid vision on upload')).toBeChecked()
+
+    // 1. Short 5-page PDF auto-starts
+    const shortPages = Array.from({ length: 5 }, (_, i) => `Short sheet page ${i + 1}`)
+    await panel.locator('input[type=file]').first().setInputFiles({
+      name: 'hw1.pdf',
+      mimeType: 'application/pdf',
+      buffer: makeMultiPagePdf(shortPages),
+    })
+    await expect.poll(() => calls.length, { timeout: 10000 }).toBe(5)
+    calls.length = 0
+
+    // 2. Large 25-page PDF pauses auto-accept (0 calls) and opens chapter panel
+    const bookPages = Array.from({ length: 25 }, (_, i) => {
+      const p = i + 1
+      if (p === 1) return 'Front cover'
+      if (p === 11) return 'Chapter 1 Vector Spaces'
+      if (p === 12) return '1.1 Intro to Spaces'
+      if (p === 14) return 'Chapter 2 Linear Maps'
+      return `Body text on page ${p}`
+    })
+    await panel.locator('input[type=file]').first().setInputFiles({
+      name: 'textbook.pdf',
+      mimeType: 'application/pdf',
+      buffer: makeMultiPagePdf(bookPages),
+    })
+    const vision = panel.getByRole('region', { name: 'Vision transcription' })
+    await expect(vision.getByRole('list', { name: 'Document chapters' })).toBeVisible()
+    expect(calls).toEqual([])
+
+    // Tree format: child section is visible by default, collapses/expands, and chapter checkbox cascades
+    const sec11 = vision.getByLabel('Select 1.1 Intro to Spaces')
+    await expect(sec11).toBeVisible()
+    await vision.getByRole('button', { name: 'Collapse Chapter 1 Vector Spaces' }).click()
+    await expect(sec11).toBeHidden()
+    await vision.getByRole('button', { name: 'Expand Chapter 1 Vector Spaces' }).click()
+    await expect(sec11).toBeVisible()
+
+    // 3. Checking Chapter 1 selects all unfinished sections inside it (pp. 11–13)
+    await vision.getByLabel('Select Chapter 1 Vector Spaces').check()
+    await expect(sec11).toBeChecked()
+    await button('Review estimate').click()
+    await expect(vision.getByText(/3 pages/)).toBeVisible()
+    await button('Start paid transcription').click()
+    await expect.poll(() => calls.slice().sort((a, b) => a - b), { timeout: 10000 }).toEqual([11, 12, 13])
+    const ch1Row = vision.getByRole('listitem').filter({ hasText: 'Chapter 1 Vector Spaces' }).first()
+    await expect(ch1Row.getByLabel('Transcribed', { exact: true }).first()).toBeVisible()
+    await expect(vision.getByRole('list', { name: 'Document chapters' })).toBeVisible()
+
+    // Clicking chapter title opens the document viewer at Chapter 1 start page (11)
+    await ch1Row.getByRole('button', { name: 'Chapter 1 Vector Spaces', exact: true }).click()
+    const docDialog = page.getByRole('dialog', { name: 'Document' })
+    await expect(docDialog.getByLabel('PDF page')).toBeVisible()
+    const editor = docDialog.locator('.pageEditor')
+    const visionMode = editor.getByRole('button', { name: 'Vision transcription', exact: true })
+    const rawMode = editor.getByRole('button', { name: 'Raw PDF text', exact: true })
+    await expect(visionMode).toHaveAttribute('aria-pressed', 'true')
+    await expect(editor.locator('.scanMath')).toContainText('Transcribed page 11')
+    await rawMode.click()
+    await expect(editor.getByLabel('Raw PDF text')).toContainText('Chapter 1 Vector Spaces')
+    await visionMode.click()
+    await expect(editor.locator('.scanMath')).toContainText('Transcribed page 11')
+    const nextBtn = docDialog.getByRole('button', { name: 'Next', exact: true })
+    await nextBtn.click()
+    await expect(editor.locator('.scanMath')).toContainText('Transcribed page 12')
+    await nextBtn.click()
+    await expect(editor.locator('.scanMath')).toContainText('Transcribed page 13')
+    await nextBtn.click()
+    await expect(docDialog.getByText(/p\.14\s*\/\s*25/)).toBeVisible()
+    await expect(editor.getByText('Page 14 has not been vision transcribed yet.')).toBeVisible()
+    await editor.getByRole('button', { name: 'Show raw PDF text', exact: true }).click()
+    await expect(editor.getByLabel('Raw PDF text')).toContainText('Chapter 2 Linear Maps')
+    const viewerClose = docDialog.getByRole('button', { name: /Close|Done/i }).first()
+    if (await viewerClose.isVisible()) await viewerClose.click()
+
+    // Reopen Courses if closing the viewer closed the drawer
+    if (!(await panel.isVisible())) {
+      await page.getByRole('button', { name: 'Courses', exact: true }).click()
+    }
+    if (!(await vision.isVisible())) {
+      await panel.getByRole('button', { name: 'Chapters & transcription' }).first().click()
+    }
+
+    // 4. Start Chapter 2 (pp. 14–25), cancel mid-run at p.15, reload, retry failed
+    await vision.getByLabel('Select Chapter 2 Linear Maps').check()
+    await button('Review estimate').click()
+    await button('Start paid transcription').click()
+    await expect.poll(() => calls.includes(15), { timeout: 10000 }).toBe(true)
+    await button('Stop transcription').click()
+    await expect(vision.getByText(/1 not completed/)).toBeVisible({ timeout: 10000 })
+
+    // Reload and verify partial state persists
+    await page.reload()
+    await page.getByRole('button', { name: 'Courses', exact: true }).click()
+    const reloadedPanel = page.getByRole('dialog', { name: 'Courses' })
+    await reloadedPanel.getByRole('button', { name: 'Chapters & transcription' }).first().click()
+    const reloadedVision = reloadedPanel.getByRole('region', { name: 'Vision transcription' })
+    const ch2Row = reloadedVision.getByRole('listitem').filter({ hasText: 'Chapter 2 Linear Maps' }).first()
+    await expect(ch2Row.getByLabel('Partially transcribed', { exact: true })).toBeVisible()
+    await reloadedPanel.getByRole('button', { name: 'Retry failed (1)', exact: true }).click()
+    await expect(reloadedVision.getByText(/1 page/)).toBeVisible()
+  } finally {
+    releaseCh2()
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})

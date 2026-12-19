@@ -2384,6 +2384,29 @@ input[type='checkbox']:disabled {
 .contextDrawer { width: min(540px, 100%); }
 .drawer:has(.sourceCompare) { width: min(1120px,100%); }
 .sourceCompare { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:start; gap:24px; overflow-wrap:anywhere; }
+.transcriptionHeader { flex-wrap: wrap; gap: 8px; align-items: center; }
+.transcriptionToggle { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.transcriptionToggle button {
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.transcriptionToggle button + button { border-left: 1px solid var(--line) !important; }
+.transcriptionToggle button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
+.rawPageText { white-space: pre-wrap; max-height: 62vh; overflow: auto; font: 13px/1.55 var(--chrome); color: var(--text); }
+.visionPageEmpty {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--study-bg);
+}
+.visionPageEmpty button { border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
 .sourceSettings, .pageEditor { border:1px solid var(--line); border-radius:12px; padding:14px; }
 .sourceSettings summary, .pageEditor summary { cursor:pointer; }
 .pageEditor, .sourceSettings form { display:grid; gap:12px; min-width:0; }
@@ -4252,4 +4275,77 @@ button.skillTile:hover, button.skillTile:focus-visible { transform: scale(1.3); 
   .notebookViewerTitle { max-width: 100%; }
   .notebookViewerStage { padding: 10px 12px 44px; }
   .notebookMarksList { left: 12px; }
+}
+.chapterSection { display: grid; gap: 6px; }
+.chapterHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.chapterList {
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px;
+  background: var(--raised);
+}
+.chapterGroup { display: grid; gap: 1px; }
+.chapterChildren {
+  display: grid;
+  gap: 1px;
+  margin-left: 20px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.chapterToggle {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.chapterToggle:hover { background: var(--hover); color: var(--text); }
+.chapterToggleSpacer { width: 18px; flex: none; }
+.chapterRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.chapterParent .chapterTitle { font-weight: 500; }
+.chapterChild .chapterTitle { font-size: 13px; color: var(--muted); }
+.chapterChild:hover .chapterTitle { color: var(--text); }
+.chapterRow:hover { background: var(--hover); }
+.chapterRow input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.chapterTitle {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+  padding: 2px 4px;
+  font: 14px/1.35 var(--reading);
+  color: var(--text);
+}
+.chapterMeta { font: 11px var(--chrome); color: var(--muted); white-space: nowrap; flex: none; }
+.chDone { color: var(--green); font-family: var(--chrome); flex: none; }
+.chPartial { color: var(--gold); font-family: var(--chrome); flex: none; }
+.chRaw { color: var(--muted); font-family: var(--chrome); flex: none; }
+.chFail { color: var(--danger); }
+.tocCallout,
+.tocCalibrate {
+  display: grid;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--study-bg);
+  border: 1px solid var(--edge);
 }

@@ -65,7 +65,8 @@ export type ContextSnapshot = {
   limit: number
 }
 export type ContextReport = {role:string;model:string;window:number;reserve:number;overhead:number;images:number;dossier:number;problem:number;messages:number;omitted:number;reason:string;prefix?:string;tools?:string[]}
-export type SearchHit = { fileId: string; name: string; page: number; snippet: string }
+export type TextSource = 'vision' | 'manual' | 'raw'
+export type SearchHit = { fileId: string; name: string; page: number; snippet: string; textSource?: TextSource }
 export type MarkKind = 'correction' | 'hint' | 'key'
 export type PageMark = {
   kind: MarkKind
@@ -307,7 +308,7 @@ export type ToolArtifact =
       name: string
       from: number
       to: number
-      excerpts: { page: number; text: string }[]
+      excerpts: { page: number; text: string; textSource?: TextSource }[]
     }
   | { type: 'marks'; pageId: string; marks: PageMark[] }
   | CardOffer
@@ -473,6 +474,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
     return [v.input, v.output, v.context, v.limit, v.seconds].every(nonnegative) &&
       (v.usd === null || nonnegative(v.usd)) && typeof v.billed === 'boolean'
   }
+  const validTextSource = (v: unknown) => v === undefined || v === 'vision' || v === 'manual' || v === 'raw'
   if (v.type === 'search')
     return (
       str(v.query, 500) &&
@@ -485,7 +487,8 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
           id((h as SearchHit).fileId) &&
           str((h as SearchHit).name, 300) &&
           Number.isSafeInteger((h as SearchHit).page) &&
-          str((h as SearchHit).snippet, 2000),
+          str((h as SearchHit).snippet, 2000) &&
+          validTextSource((h as SearchHit).textSource),
       )
     )
   if (v.type === 'marks')
@@ -530,7 +533,8 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
           e &&
           typeof e === 'object' &&
           Number.isSafeInteger((e as { page: number }).page) &&
-          str((e as { text: string }).text, 4000),
+          str((e as { text: string }).text, 4000) &&
+          validTextSource((e as { textSource?: unknown }).textSource),
       )
     )
   return false

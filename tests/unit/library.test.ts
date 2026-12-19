@@ -440,3 +440,207 @@ test('export/import restores courses, files and search into a fresh install', as
     .then((r) => r.json())
   expect(again.counts.files).toBe(0)
 })
+
+test('cross-page prevTail skips failed pages and preserves manual edits', async ({
+  onTestFinished,
+}) => {
+  const seen: { page: number; prevTail?: string }[] = []
+  const convert: Convert = async (_bytes, _kind, page, _signal, _model, _doc, prevTail) => {
+    seen.push({ page, prevTail })
+    if (page === 1) return 'Start '.repeat(120) + 'END_OF_PAGE_1'
+    if (page === 2) return '$x^{broken$'
+    if (page === 3) return 'Proof continues with eigenvalue lemma $Ax=\\lambda x$.'
+    return 'Page 4 conclusion.'
+  }
+  const a = setup(undefined, convert)
+  onTestFinished(async () => {
+    await a.app.close()
+    rmSync(a.dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'math', title: 'Math' })
+  const pdf = await a.upload('math', 'proofs.pdf', makePdf('raw', 4), 'textbook')
+  const path = `files/${pdf.id}/source`
+  const q1 = (await post(path, { action: 'estimate' })).json()
+  expect((await post(path, { action: 'convert', token: q1.token })).statusCode).toBe(200)
+  await vi.waitFor(
+    async () => expect((await a.app.inject('/api/' + path)).json().running).toBe(false),
+    { timeout: 5000 },
+  )
+  expect(seen).toHaveLength(4)
+  expect(seen[0]).toMatchObject({ page: 1, prevTail: undefined })
+  expect(seen[1].page).toBe(2)
+  expect(seen[1].prevTail?.length).toBeLessThanOrEqual(500)
+  expect(seen[1].prevTail?.endsWith('END_OF_PAGE_1')).toBe(true)
+  expect(seen[2]).toMatchObject({ page: 3, prevTail: undefined })
+  expect(seen[3].page).toBe(4)
+  expect(seen[3].prevTail).toContain('eigenvalue lemma')
+
+  expect(
+    (await post(path, { action: 'correct', number: 2, markdown: 'Manual fix for page 2' }))
+      .statusCode,
+  ).toBe(200)
+  const q2 = await post(path, { action: 'estimate', pages: [2, 3] })
+  expect(q2.statusCode).toBe(409)
+
+  // Clear page 3 transcript via DB to verify [2, 3] quotes only page 3 and skips manual page 2
+  a.store.db.prepare('DELETE FROM transcripts WHERE fileId=? AND number=3').run(pdf.id)
+  const q3 = (await post(path, { action: 'estimate', pages: [2, 3] })).json()
+  expect(q3).toMatchObject({ pages: 1, skipped: 1 })
+  expect((await post(path, { action: 'convert', token: q3.token })).statusCode).toBe(200)
+  await vi.waitFor(
+    async () => expect((await a.app.inject('/api/' + path)).json().running).toBe(false),
+    { timeout: 5000 },
+  )
+  const p2 = (await a.app.inject(`/api/files/${pdf.id}/pages/2`)).json()
+  expect(p2.transcript.status).toBe('manual')
+  expect(p2.transcript.markdown).toBe('Manual fix for page 2')
+})
+
+test('toc-probe, manual calibration, archive round-trip, and solutions gate', async ({
+  onTestFinished,
+}) => {
+  const convert: Convert = async () => 'unused'
+  convert.probeToc = async () => ({
+    tocPages: [2, 3],
+    entries: [
+      { title: 'Ch 1', chapter: '', printedPage: 1 },
+      { title: 'Ch 2', chapter: '', printedPage: 15 },
+    ],
+    firstBodyPdfPage: null,
+  })
+  const a = setup(undefined, convert)
+  const b = setup(undefined, convert)
+  onTestFinished(async () => {
+    await a.app.close()
+    await b.app.close()
+    rmSync(a.dir, { recursive: true, force: true })
+    rmSync(b.dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'scan', title: 'Scanned Book' })
+  const pdf = await a.upload('scan', 'scanned.pdf', makePdf('', 30), 'textbook')
+  const path = `files/${pdf.id}/source`
+
+  const before = (await a.app.inject('/api/' + path)).json()
+  expect(before.hasTextLayer).toBe(false)
+
+  const quote = (await post(path, { action: 'estimate', mode: 'toc-probe' })).json()
+  expect(quote).toMatchObject({ mode: 'toc-probe', pages: 16 })
+  expect((await post(path, { action: 'convert', token: quote.token })).statusCode).toBe(200)
+  await vi.waitFor(
+    async () => expect((await a.app.inject('/api/' + path)).json().running).toBe(false),
+    { timeout: 5000 },
+  )
+
+  const probed = (await a.app.inject('/api/' + path)).json()
+  expect(probed.tocCandidates).toHaveLength(2)
+  expect(probed.pageOffset).toBeNull()
+
+  const cal = await post(path, { action: 'calibrate-toc', printedPage: 1, pdfPage: 6 })
+  expect(cal.statusCode, cal.body).toBe(200)
+  const calibrated = (await a.app.inject('/api/' + path)).json()
+  expect(calibrated.outlineSource).toBe('toc_vision')
+  expect(calibrated.pageOffset).toBe(5)
+  expect(calibrated.outline).toEqual([
+    { title: 'Front matter', chapter: '', from: 1, to: 5 },
+    { title: 'Ch 1', chapter: '', from: 6, to: 19 },
+    { title: 'Ch 2', chapter: '', from: 20, to: 30 },
+  ])
+
+  const exported = (await a.app.inject('/api/export')).json()
+  expect((await b.app.inject({ method: 'POST', url: '/api/import', payload: exported })).statusCode).toBe(200)
+  const restored = (await b.app.inject('/api/' + path)).json()
+  expect(restored.outlineSource).toBe('toc_vision')
+  expect(restored.outline).toEqual(calibrated.outline)
+
+  await post(path, { action: 'classify', role: 'solutions', professor: 'unknown' })
+  const hidden = (await a.app.inject('/api/' + path)).json()
+  expect(hidden.outline).toEqual([])
+  expect(hidden.tocCandidates).toEqual([])
+  expect((await post(path, { action: 'calibrate-toc', printedPage: 1, pdfPage: 6 })).statusCode).toBe(400)
+})
+
+test('search and read report text provenance for raw, vision, and manual pages', async ({
+  onTestFinished,
+}) => {
+  const convert: Convert = async () => 'Vision text uniquevisionword'
+  const a = setup(undefined, convert)
+  onTestFinished(async () => {
+    await a.app.close()
+    rmSync(a.dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'prov', title: 'Provenance' })
+  const pdf = await a.upload('prov', 'sheet.pdf', makePdf('Raw extract uniquerawword'), 'material')
+  expect(a.lib.searchFiles({ query: 'uniquerawword' }).hits[0]).toMatchObject({
+    page: 1,
+    textSource: 'raw',
+  })
+  expect(a.lib.readPages({ fileId: pdf.id, from: 1, to: 1 }).excerpts[0]).toMatchObject({
+    page: 1,
+    textSource: 'raw',
+  })
+  const path = `files/${pdf.id}/source`
+  const q = (await post(path, { action: 'estimate', pages: [1] })).json()
+  expect((await post(path, { action: 'convert', token: q.token })).statusCode).toBe(200)
+  await vi.waitFor(
+    () => expect(a.lib.searchFiles({ query: 'uniquevisionword' }).hits[0]?.textSource).toBe('vision'),
+    { timeout: 5000 },
+  )
+  expect(a.lib.readPages({ fileId: pdf.id, from: 1, to: 1 }).excerpts[0]).toMatchObject({
+    textSource: 'vision',
+  })
+  expect(
+    (
+      await post(path, {
+        action: 'correct',
+        number: 1,
+        markdown: 'Manual text uniquemanualword',
+      })
+    ).statusCode,
+  ).toBe(200)
+  expect(a.lib.searchFiles({ query: 'uniquemanualword' }).hits[0]).toMatchObject({
+    textSource: 'manual',
+  })
+  expect(a.lib.searchFiles({ query: 'uniquevisionword' }).hits).toEqual([])
+  expect(a.lib.readPages({ fileId: pdf.id, from: 1, to: 1 }).excerpts[0]).toMatchObject({
+    textSource: 'manual',
+  })
+})
+
+test('per-page FTS5 indexing preserves hits from other pages', async ({ onTestFinished }) => {
+  const convert: Convert = async (_bytes, _kind, page) => {
+    if (page === 1) return 'UniqueTermAlpha on page one'
+    if (page === 2) return 'UniqueTermBeta on page two'
+    return 'UniqueTermGamma on page three'
+  }
+  const a = setup(undefined, convert)
+  onTestFinished(async () => {
+    await a.app.close()
+    rmSync(a.dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object) =>
+    a.app.inject({ method: 'POST', url: '/api/' + url, payload })
+  await post('courses', { id: 'fts', title: 'FTS' })
+  const pdf = await a.upload('fts', 'book.pdf', makePdf('raw', 3), 'textbook')
+  const path = `files/${pdf.id}/source`
+  const q12 = (await post(path, { action: 'estimate', pages: [1, 2] })).json()
+  await post(path, { action: 'convert', token: q12.token })
+  await vi.waitFor(
+    async () => expect((await a.app.inject('/api/' + path)).json().running).toBe(false),
+    { timeout: 5000 },
+  )
+  const q3 = (await post(path, { action: 'estimate', pages: [3] })).json()
+  await post(path, { action: 'convert', token: q3.token })
+  await vi.waitFor(
+    async () => expect((await a.app.inject('/api/' + path)).json().running).toBe(false),
+    { timeout: 5000 },
+  )
+  expect(a.lib.searchFiles({ query: 'UniqueTermAlpha' }).hits.map((h) => h.page)).toEqual([1])
+  expect(a.lib.searchFiles({ query: 'UniqueTermBeta' }).hits.map((h) => h.page)).toEqual([2])
+  expect(a.lib.searchFiles({ query: 'UniqueTermGamma' }).hits.map((h) => h.page)).toEqual([3])
+})

@@ -21,6 +21,25 @@ export const visionModels = [
 ] as const
 export type VisionModel = (typeof visionModels)[number]
 export const transcriptOutputLimit = 4096
+export const AUTO_VISION_MAX_PAGES = 20
+
+export type OutlineSource = 'bookmarks' | 'headings' | 'toc_vision' | 'none'
+
+export type OutlineSection = {
+  title: string
+  chapter: string
+  from: number
+  to: number
+}
+
+export type TocCandidate = {
+  title: string
+  chapter: string
+  printedPage: number
+}
+
+export type ConversionMode = 'pages' | 'toc-probe'
+
 export type ConversionQuote = {
   token: string
   model: string
@@ -29,5 +48,14 @@ export type ConversionQuote = {
   ceilingUsd: number
   seconds: number
   measured: number
+  mode?: ConversionMode
+  skipped?: number
 }
-export type ConversionProgress = { total: number; done: number; failed: number; active: boolean }
+export type ConversionProgress = {
+  total: number
+  done: number
+  failed: number
+  active: boolean
+  currentPage?: number
+  mode?: ConversionMode
+}

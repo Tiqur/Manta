@@ -1,5 +1,5 @@
 import { registerSources, sourceRole } from './sources.ts'
-import {outline} from './outline.ts'
+import { extractPdfBookmarks, outline, type PdfOutlineNode, type Section } from './outline.ts'
 import type { Convert } from './transcribe.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { exportEvidence, importEvidence, rebuildHistory } from './evidence.ts'
@@ -81,13 +81,14 @@ function chunkText(raw: string): string[] {
 async function extract(
   kind: FileRow['kind'],
   buf: Buffer,
-): Promise<{ pages: string[]; status: 'ready' | 'failed' }> {
+): Promise<{ pages: string[]; status: 'ready' | 'failed'; bookmarks: Section[] }> {
   try {
-    if (kind === 'image') return { pages: [''], status: 'ready' }
+    if (kind === 'image') return { pages: [''], status: 'ready', bookmarks: [] }
     if (kind === 'text')
       return {
         pages: chunkText(new TextDecoder('utf-8', { fatal: true }).decode(buf)),
         status: 'ready',
+        bookmarks: [],
       }
     const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as {
       getDocument: (opts: { data: Uint8Array; standardFontDataUrl?: string }) => {
@@ -96,6 +97,9 @@ async function extract(
           getPage: (n: number) => Promise<{
             getTextContent: () => Promise<{ items: { str: string; hasEOL?: boolean }[] }>
           }>
+          getOutline?: () => Promise<PdfOutlineNode[] | null>
+          getDestination?: (dest: string) => Promise<unknown[] | null>
+          getPageIndex?: (ref: unknown) => Promise<number>
         }>
       }
     }
@@ -111,9 +115,10 @@ async function extract(
       const tc = await page.getTextContent()
       pages.push(tc.items.map((i) => (i.hasEOL ? i.str + '\n' : i.str)).join(' '))
     }
-    return { pages: pages.length ? pages : [''], status: 'ready' }
+    const bookmarks = await extractPdfBookmarks(doc)
+    return { pages: pages.length ? pages : [''], status: 'ready', bookmarks }
   } catch {
-    return { pages: [], status: 'failed' }
+    return { pages: [], status: 'failed', bookmarks: [] }
   }
 }
 
@@ -138,7 +143,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   function getFile(key: string) {
     return fileRow(key) ?? fail(404, 'Unknown file')
   }
-  const sources = registerSources(app, db, filesDir, atomic, indexPages, convert)
+  const sources = registerSources(app, db, filesDir, atomic, indexPages, indexPage, convert)
   const restorePlan=registerPlans(app,db,atomic,compile)
   registerCurriculum(app,db,atomic,store.clock)
   registerBuild(app,db,atomic,compile,store.clock)
@@ -152,6 +157,12 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       'notebook-captures',
       fileId,
     )
+  }
+  function indexPage(fileId: string, number: number) {
+    db.prepare('DELETE FROM pages_fts WHERE fileId=? AND number=?').run(fileId, number)
+    db.prepare(
+      `INSERT INTO pages_fts(text,fileId,number) ${effective} AND p.fileId=? AND p.number=?`,
+    ).run(CHAT_UPLOADS_COURSE, 'notebook-captures', fileId, number)
   }
   atomic(() => {
     if (
@@ -180,10 +191,11 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
     if (!q) return []
     const terms = (q.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 16).map((t) => `"${t}"`)
     const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 10
-    const base = `FROM pages_fts p JOIN files f ON f.id=p.fileId WHERE f.role!='solutions' AND (? IS NULL OR f.courseId=?)`
+    const base = `FROM pages_fts p JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t ON t.fileId=p.fileId AND t.number=p.number WHERE f.role!='solutions' AND (? IS NULL OR f.courseId=?)`
+    const textSource = `CASE t.status WHEN 'ready' THEN 'vision' WHEN 'manual' THEN 'manual' ELSE 'raw' END AS textSource`
     const literal = db
       .prepare(
-        `SELECT p.fileId,f.name,p.number page,substr(p.text,max(1,instr(lower(p.text),lower(?))-70),240) snippet
+        `SELECT p.fileId,f.name,p.number page,substr(p.text,max(1,instr(lower(p.text),lower(?))-70),240) snippet,${textSource}
       ${base} AND instr(lower(p.text),lower(?))>0 ORDER BY p.fileId,p.number LIMIT ?`,
       )
       .all(q, courseId, courseId, q, cap) as SearchHit[]
@@ -195,12 +207,12 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       const patterns = terms.map((t) => t.slice(1, -1).toLowerCase())
       return db
         .prepare(
-          `SELECT p.fileId,f.name,p.number page,substr(p.text,1,240) snippet ${base} AND (${patterns.map(() => 'instr(lower(p.text),?)>0').join(' OR ')}) ORDER BY p.fileId,p.number LIMIT ?`,
+          `SELECT p.fileId,f.name,p.number page,substr(p.text,1,240) snippet,${textSource} ${base} AND (${patterns.map(() => 'instr(lower(p.text),?)>0').join(' OR ')}) ORDER BY p.fileId,p.number LIMIT ?`,
         )
         .all(courseId, courseId, ...patterns, cap) as SearchHit[]
     }
     const find =
-      db.prepare(`SELECT p.fileId,f.name,p.number page,snippet(pages_fts,0,'<mark>','</mark>','…',16) snippet
+      db.prepare(`SELECT p.fileId,f.name,p.number page,snippet(pages_fts,0,'<mark>','</mark>','…',16) snippet,${textSource}
       ${base} AND pages_fts MATCH ? ORDER BY bm25(pages_fts),p.fileId,p.number LIMIT ?`)
     for (const match of new Set([
       terms.join(' AND '),
@@ -228,26 +240,44 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   }
   function readPages(args: { fileId: string; from: number; to: number }) {
     const row = typeof args.fileId === 'string' ? fileRow(args.fileId) : undefined
-    if (!row) return { error: 'unknown-file', excerpts: [] as { page: number; text: string }[] }
+    if (!row)
+      return {
+        error: 'unknown-file',
+        excerpts: [] as { page: number; text: string; textSource: 'vision' | 'manual' | 'raw' }[],
+      }
     if (row.role === 'solutions' || [CHAT_UPLOADS_COURSE, 'notebook-captures'].includes(row.courseId))
-      return { error: 'solutions-not-available', excerpts: [] as { page: number; text: string }[] }
+      return {
+        error: 'solutions-not-available',
+        excerpts: [] as { page: number; text: string; textSource: 'vision' | 'manual' | 'raw' }[],
+      }
     const numbers = db
       .prepare('SELECT number FROM pages WHERE fileId=? ORDER BY number')
       .all(row.id) as { number: number }[]
-    if (!numbers.length) return { name: row.name, excerpts: [] as { page: number; text: string }[] }
+    if (!numbers.length)
+      return {
+        name: row.name,
+        excerpts: [] as { page: number; text: string; textSource: 'vision' | 'manual' | 'raw' }[],
+      }
     const from = Math.max(1, Math.floor(args.from) || 1)
     const last = numbers.at(-1)!.number
     const to = Math.min(last, Math.max(from, Math.floor(args.to) || from), from + 4)
     const excerpts = db
       .prepare(
-        'SELECT number,text FROM pages_fts WHERE fileId=? AND number BETWEEN ? AND ? ORDER BY number',
+        `SELECT p.number,p.text,
+          CASE t.status WHEN 'ready' THEN 'vision' WHEN 'manual' THEN 'manual' ELSE 'raw' END AS textSource
+         FROM pages_fts p LEFT JOIN transcripts t ON t.fileId=p.fileId AND t.number=p.number
+         WHERE p.fileId=? AND p.number BETWEEN ? AND ? ORDER BY p.number`,
       )
-      .all(row.id, from, to) as { number: number; text: string }[]
+      .all(row.id, from, to) as { number: number; text: string; textSource: 'vision' | 'manual' | 'raw' }[]
     return {
       name: row.name,
       from,
       to,
-      excerpts: excerpts.map((e) => ({ page: e.number, text: e.text.slice(0, 2000) })),
+      excerpts: excerpts.map((e) => ({
+        page: e.number,
+        text: e.text.slice(0, 2000),
+        textSource: e.textSource,
+      })),
     }
   }
   function courseNote() {
@@ -294,7 +324,10 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
     if (!course) fail(404, 'Unknown course')
     return db
       .prepare(
-        `SELECT f.*,coalesce(m.role,f.role) category,m.professor, (SELECT COUNT(*) FROM pages p WHERE p.fileId=f.id) AS pageCount
+        `SELECT f.*,coalesce(m.role,f.role) category,m.professor,
+          (SELECT COUNT(*) FROM pages p WHERE p.fileId=f.id) AS pageCount,
+          (SELECT COUNT(*) FROM transcripts t WHERE t.fileId=f.id AND t.status IN ('ready','manual')) AS transcribedCount,
+          (SELECT COUNT(*) FROM transcripts t WHERE t.fileId=f.id AND t.status='failed') AS failedCount
          FROM files f LEFT JOIN source_meta m ON m.fileId=f.id WHERE f.courseId=? ORDER BY f.createdAt DESC`,
       )
       .all(req.params.id)
@@ -354,6 +387,9 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
         )
         sources.classify(row.id, category, 'unknown')
         replacePages(row.id, extracted.pages)
+        if (extracted.bookmarks.length && role !== 'solutions') {
+          sources.saveOutline(row.id, 'bookmarks', null, extracted.bookmarks, [])
+        }
       })
       return { ...row, pageCount: extracted.pages.length }
     },
@@ -452,6 +488,9 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
     atomic(() => {
       db.prepare('UPDATE files SET status=? WHERE id=?').run(extracted.status, row.id)
       replacePages(row.id, extracted.pages)
+      if (extracted.bookmarks.length && row.role !== 'solutions') {
+        sources.saveOutline(row.id, 'bookmarks', null, extracted.bookmarks, [])
+      }
     })
     return { ...fileRow(row.id), pageCount: extracted.pages.length }
   })
@@ -484,6 +523,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
       coursePlans: db.prepare('SELECT courseId FROM course_plans').all().map(({courseId})=>({courseId,data:JSON.stringify(restorePlan.snapshot(String(courseId)).plan)})),
       files,
       sourceMeta: db.prepare('SELECT * FROM source_meta').all(),
+      fileOutlines: db.prepare('SELECT * FROM file_outlines').all(),
       transcripts: db.prepare('SELECT * FROM transcripts').all(),
       pages: db.prepare('SELECT * FROM pages ORDER BY fileId,number').all(),
       blocks: db.prepare('SELECT * FROM blocks').all(),
@@ -573,6 +613,10 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
           sources.classify(key, fileRow(key)?.role === 'solutions' ? 'solutions' : m.role, m.professor)
       }
       sources.restore(b.transcripts === undefined ? [] : arr('transcripts', 200000), added)
+      sources.restoreOutlines(
+        b.fileOutlines === undefined ? [] : arr('fileOutlines', 1000),
+        added,
+      )
       for (const fileId of added) indexPages(fileId)
       const insBlock = db.prepare(
         `INSERT OR IGNORE INTO blocks(id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,creationHash,assistanceUsed,archivedAt)

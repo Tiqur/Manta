@@ -3,6 +3,7 @@ import { api } from './api.ts'
 import { PageEditor } from './Sources.tsx'
 import { VisionTranscription } from './VisionTranscription.tsx'
 import type { Choice, CardOffer, SearchHit } from '../shared/chat.ts'
+import { AUTO_VISION_MAX_PAGES } from '../shared/sources.ts'
 import { CoursePlan } from './CoursePlan.tsx'
 import { Curriculum } from './Curriculum.tsx'
 import { CourseReadinessView } from './CourseReadiness.tsx'
@@ -17,6 +18,8 @@ type FileMeta = {
   category?:string
   status: string
   pageCount?: number
+  transcribedCount?: number
+  failedCount?: number
   pageNumbers?: number[]
 }
 
@@ -127,12 +130,17 @@ export function CoursesPanel({
     setBusy(true)
     try {
       const saved = await upload(selected, file, role) as FileMeta & {duplicate?:boolean}
-      if(auto && role==='material' && !saved.duplicate && canTranscribe(saved)) {
-        const path=`files/${saved.id}/source`
+      const withinAutoCap =
+        saved.kind === 'image' || (saved.pageCount ?? 0) <= AUTO_VISION_MAX_PAGES
+      if (auto && role === 'material' && !saved.duplicate && canTranscribe(saved) && withinAutoCap) {
+        const path = `files/${saved.id}/source`
         try {
-          const quote=await api(path,{action:'estimate'})
-          if(localStorage.getItem('manta-auto-vision')!=='off')await api(path,{action:'convert',token:quote.token})
-        } catch {fail('File saved. Check vision status before retrying; another job may be active.')}
+          const quote = await api(path, { action: 'estimate' })
+          if (localStorage.getItem('manta-auto-vision') !== 'off')
+            await api(path, { action: 'convert', token: quote.token })
+        } catch {
+          fail('File saved. Check vision status before retrying; another job may be active.')
+        }
       }
       await loadFiles(selected)
       await loadCourses(selected)
@@ -211,7 +219,7 @@ export function CoursesPanel({
             </button>
           ))}
           <label className="autoVision"><input type="checkbox" checked={auto} disabled={busy} onChange={e=>{localStorage.setItem('manta-auto-vision',e.target.checked?'on':'off');setAuto(e.target.checked)}}/>Auto-accept paid vision on upload</label>
-          {auto&&<small>New material PDFs and images send all pages to OpenRouter using your last vision model.</small>}
+          {auto&&<small>New material images and PDFs up to {AUTO_VISION_MAX_PAGES} pages send all pages to OpenRouter automatically. Longer PDFs pause for chapter selection.</small>}
           <div className="row">
             <label className="file">
               Add material
@@ -239,6 +247,9 @@ export function CoursesPanel({
                 <span>
                   {f.kind} · p.{f.pageCount ?? 0}
                   {` · ${f.category ?? f.role}`}
+                  {canTranscribe(f) && (f.pageCount ?? 0) > 0
+                    ? ` · ${f.transcribedCount ?? 0}/${f.pageCount} transcribed`
+                    : ''}
                   {f.status === 'failed' ? ' · extraction failed' : ''}
                 </span>
                 {f.name}
@@ -271,8 +282,12 @@ export function CoursesPanel({
                 Delete
               </button>
               </div>
-              {canTranscribe(f)&&<><button className="courseVisionToggle" aria-expanded={vision===f.id} onClick={()=>setVision(vision===f.id?undefined:f.id)}>Vision transcription</button>
-                {vision===f.id&&<VisionTranscription key={f.id} id={f.id}/>}</>}
+              {canTranscribe(f)&&<>
+                <button className="courseVisionToggle" aria-expanded={vision===f.id} onClick={()=>setVision(vision===f.id?undefined:f.id)}>
+                  {f.kind === 'pdf' && (f.pageCount ?? 0) > 1 ? 'Chapters & transcription' : 'Vision transcription'}
+                </button>
+                {vision===f.id&&<VisionTranscription key={f.id} id={f.id} onOpenPage={(p)=>openViewer(f.id,p)} onSettled={()=>void loadFiles(selected)}/>}
+              </>}
             </article>
           ))}
           {!files.length&&<small>No course files yet.</small>}

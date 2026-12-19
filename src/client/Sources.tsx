@@ -4,9 +4,17 @@ import { roles } from '../shared/sources.ts'
 import { VisionTranscription, type VisionSource } from './VisionTranscription.tsx'
 import { Prose } from './Prose.tsx'
 
+export function renderableMarkdown(markdown: string) {
+  return markdown
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => `\n\n$$\n${body.trim()}\n$$\n\n`)
+    .replace(/\\\((.*?)\\\)/g, (_, body: string) => `$${body.trim()}$`)
+}
+
 export function PageEditor({ id, page, kind }: { id: string; page: number; kind: string }) {
   const [source, set] = useState<VisionSource>()
   const [draft, edit] = useState('')
+  const [rawText, setRawText] = useState('')
+  const [viewMode, setViewMode] = useState<'vision' | 'raw'>('vision')
   const [dirty, mark] = useState(false)
   const [message, tell] = useState('')
   const [version, refresh] = useState(0)
@@ -37,7 +45,9 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
     let disposed = false
     void api(`files/${id}/pages/${page}`)
       .then((p) => {
-        if (!disposed) edit(p.transcript?.markdown ?? p.text)
+        if (disposed) return
+        setRawText(p.text ?? '')
+        edit(p.transcript?.markdown ?? p.text)
       })
       .catch(() => tell('Page unavailable.'))
     return () => {
@@ -57,6 +67,7 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
       wait(false)
     }
   }
+  const isVisioned = current?.status === 'ready' || current?.status === 'manual'
   return (
     <section className="pageEditor" aria-label="Page transcription">
       {source && (
@@ -93,12 +104,48 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
               </select>
             </label>
           </div>
-          <strong>
-            Transcription · p.{page} · {current?.status}
-          </strong>
-          {draft && kind !== 'text' && <Prose className="scanMath" text={draft
-            .replace(/\\\[([\s\S]*?)\\\]/g, (_, body:string)=>`\n\n$$\n${body.trim()}\n$$\n\n`)
-            .replace(/\\\((.*?)\\\)/g, (_, body:string)=>`$${body.trim()}$`)}/>}
+          <div className="row between transcriptionHeader">
+            <strong>
+              p.{page} · {current?.status ?? 'loading'}
+            </strong>
+            {kind !== 'text' && (
+              <div className="transcriptionToggle" role="group" aria-label="Transcription view">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'vision'}
+                  onClick={() => setViewMode('vision')}
+                >
+                  Vision transcription
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'raw'}
+                  onClick={() => setViewMode('raw')}
+                >
+                  Raw PDF text
+                </button>
+              </div>
+            )}
+          </div>
+          {kind !== 'text' &&
+            (viewMode === 'raw' ? (
+              <div className="prose rawPageText" aria-label="Raw PDF text">
+                {rawText.trim() ? rawText : '(no extractable text)'}
+              </div>
+            ) : isVisioned || dirty ? (
+              draft ? (
+                <Prose className="scanMath" text={renderableMarkdown(draft)} />
+              ) : (
+                <small>Loading vision transcription…</small>
+              )
+            ) : (
+              <div className="visionPageEmpty">
+                <small>Page {page} has not been vision transcribed yet.</small>
+                <button type="button" onClick={() => setViewMode('raw')}>
+                  Show raw PDF text
+                </button>
+              </div>
+            ))}
           {current?.error && <span role="alert">{current.error}</span>}
           <details open={kind==='text'||!draft||dirty}>
           <summary>Edit transcription</summary>
@@ -126,6 +173,7 @@ export function PageEditor({ id, page, kind }: { id: string; page: number; kind:
           ) : (
             kind !== 'text' && (
               <VisionTranscription
+                compact
                 key={`${id}:${page}:${version}`}
                 id={id}
                 initialRange={String(page)}
