@@ -2297,9 +2297,15 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
     const taskRow = planner.locator('li.planItem').filter({ hasText: 'Test task 2' })
     await expect(taskRow.locator('.taskModeBadge.mode-practice')).toHaveText('Practice')
-    expect(await taskRow.locator('.planTitleBtn').evaluate(el=>getComputedStyle(el).color)).toBe(
-      await taskRow.evaluate(el=>getComputedStyle(el).color),
-    )
+    const titleColors = await taskRow.locator('.planTitleBtn').evaluate(el => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--text)'
+      el.append(probe)
+      const colors = { title: getComputedStyle(el).color, neutral: getComputedStyle(probe).color }
+      probe.remove()
+      return colors
+    })
+    expect(titleColors.title).toBe(titleColors.neutral)
     await taskRow.getByRole('button', { name: 'Test task 2', exact: true }).click()
     await expect(taskRow.getByText('Mode: Practice')).toBeVisible()
     const dock = (await planner.boundingBox())!
