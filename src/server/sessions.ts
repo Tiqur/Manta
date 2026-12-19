@@ -183,6 +183,7 @@ function taskSnapshot(
   now: number,
   day: string,
   sessionBlockIds: string[],
+  sessionId: string,
 ): SessionTaskState {
   const state = taskState(db, now)
   const credited = new Set<string>()
@@ -228,7 +229,9 @@ function taskSnapshot(
       completedHere,
     }
   }
-  const all = state.tasks as unknown as {
+  const byId = new Map(state.tasks.map(task=>[String(task.id),task]))
+  const all = (db.prepare('SELECT taskId FROM session_plan_tasks WHERE sessionId=? ORDER BY position,rowid').all(sessionId)
+    .flatMap(row=>byId.get(String(row.taskId)) ?? [])) as unknown as {
     id: string
     title: string
     targetId: string | null
@@ -241,6 +244,7 @@ function taskSnapshot(
   const complete = completeAll.slice(0, MAX_TASK_TITLES).map(toSnapshot)
   return {
     day,
+    scope: 'session',
     open,
     complete,
     omittedOpen: Math.max(0, openAll.length - open.length),
@@ -543,7 +547,7 @@ export function compileDeterministicSession(
     observations: { independent, assisted, missed },
     failureModes,
     parkedQuestions,
-    tasks: taskSnapshot(db, now, day, blockIds),
+    tasks: taskSnapshot(db, now, day, blockIds, sessionId),
   }
 
   const { highlights, omitted } = childHighlights(db, now, childRows, obsRows)
@@ -1242,6 +1246,7 @@ export function registerSessions(
           .prepare('SELECT 1 FROM study_cards WHERE parentId=? LIMIT 1')
           .get(session.id)
         endedSessionIds.push(session.id)
+        const hasPlan = !!db.prepare('SELECT 1 FROM session_plan_tasks WHERE sessionId=? LIMIT 1').get(session.id)
         if (hasTurns || hasChildren) {
           // Only run async LLM compile on the most recent non-empty session; older
           // legacy paused sessions close deterministically. A requested compile
@@ -1255,7 +1260,7 @@ export function registerSessions(
           } else {
             compileDeterministicSession(db, session.id, now, 'ready')
           }
-        }
+        } else if (hasPlan) compileDeterministicSession(db, session.id, now, 'ready')
       }
 
       // Pause any active child study block so the new Orchestrator session can be the unique active block

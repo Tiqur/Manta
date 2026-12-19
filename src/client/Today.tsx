@@ -32,6 +32,7 @@ export function Today({
   flush,
   reload,
   revision,
+  sessionId,
   studyQueue = [],
   onOpenStudy,
   queueBusy = false,
@@ -43,11 +44,14 @@ export function Today({
   flush: () => Promise<boolean>
   reload: () => Promise<void>
   revision: string
+  sessionId?: string
   studyQueue?: StudyQueueItem[]
   onOpenStudy?: (item: StudyQueueItem) => void
   queueBusy?: boolean
 }) {
   const [tasks, setTasks] = useState<Task[]>()
+  const [unscheduled, setUnscheduled] = useState<Task[]>([])
+  const [change, refresh] = useState(0)
   const [dismissed,dismiss] = useState('')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -63,7 +67,10 @@ export function Today({
     let current = true
     void api('today')
       .then((data) => {
-        if (current) setTasks(data.tasks)
+        if (current) {
+          setTasks(data.sessionId === sessionId ? data.plan : [])
+          setUnscheduled(data.unscheduled)
+        }
       })
       .catch(() => {
         if (current) fail('Could not load session plan.')
@@ -71,13 +78,13 @@ export function Today({
     return () => {
       current = false
     }
-  }, [revision])
+  }, [revision,sessionId,change])
 
   async function toggle(task: Task) {
     wait(true)
     fail('')
     try {
-      await api('today', { action: 'toggle', id: task.id })
+      await api('today', { action: 'toggle', id: task.id,sessionId })
       setTasks((items) =>
         items?.map((item) => (item.id === task.id ? { ...item, complete: !item.complete } : item)),
       )
@@ -92,7 +99,7 @@ export function Today({
     if (
       !(await confirm({
         title: 'Remove task?',
-        message: `Remove “${task.title}” from Session Plan?`,
+        message: `Remove “${task.title}” from this Session Plan? The to-do stays saved.`,
         confirmLabel: 'Remove',
         danger: true,
       }))
@@ -101,13 +108,25 @@ export function Today({
     wait(true)
     fail('')
     try {
-      await api('today', { action: 'manage', id: task.id, operation: 'delete' })
+      await api('today', { action: 'unschedule', id: task.id,sessionId })
       setTasks((items) => items?.filter((item) => item.id !== task.id))
+      refresh(n=>n+1)
     } catch {
       fail('Could not remove task.')
     } finally {
       wait(false)
     }
+  }
+
+  async function schedule(task: Task) {
+    wait(true)
+    fail('')
+    try {
+      await api('today',{action:'schedule',id:task.id,sessionId})
+      refresh(n=>n+1)
+    } catch {
+      fail('Could not add that to-do to this session.')
+    } finally { wait(false) }
   }
 
   async function archiveStudy(item: StudyQueueItem) {
@@ -161,6 +180,7 @@ export function Today({
       await api('today', {
         action: 'edit',
         id: task.id,
+        sessionId,
         title,
         groupTitle,
         deadline,
@@ -204,7 +224,7 @@ export function Today({
     wait(true)
     fail('')
     try {
-      await api('today', { action: 'reorder', ids: next.map((item) => item.id) })
+      await api('today', { action: 'reorder', ids: next.map((item) => item.id),sessionId })
       setTasks(next)
     } catch (e) {
       fail((e as Error).message || 'Could not reorder tasks.')
@@ -252,7 +272,7 @@ export function Today({
     const hasDetails = !!(task.reason || task.deadline || task.schedule?.lastFailureMode || task.kind || task.mode)
 
     return (
-      <li key={task.id} className={`planItem ${statusClass}${task.mode ? ` planMode-${task.mode}` : ''}`}>
+      <li key={task.id} className={`planItem ${statusClass}`}>
         {task.targetId ? (
           <span
             className={`planStatusMark ${task.complete ? 'done' : isOverdue ? 'overdue' : ''}`}
@@ -352,6 +372,7 @@ export function Today({
                 >
                   <Prose text={task.title} />
                 </button>
+                {task.mode && <span className={`taskModeBadge mode-${task.mode}`}>{taskModeLabels[task.mode]}</span>}
                 {task.kind && <span className={`planKindBadge kind-${task.kind}`}>{task.kind}</span>}
               </div>
               {isExpanded && (
@@ -436,7 +457,7 @@ export function Today({
             <button
               className="removeTask"
               aria-label={`Remove ${task.title}`}
-              title="Remove task"
+              title="Remove from plan · keep to-do"
               disabled={busy}
               onClick={() => void remove(task)}
             >
@@ -494,6 +515,15 @@ export function Today({
           </details>
         )
       })}
+      {unscheduled.length > 0 && (
+        <details className="planGroup unscheduledTasks">
+          <summary className="planGroupHeader">Unscheduled to-dos <small className="planGroupCount">{unscheduled.length}</small></summary>
+          <ul>{unscheduled.map(task=><li className="row between" key={task.id}>
+            <div><Prose text={task.title} />{task.mode && <span className={`taskModeBadge mode-${task.mode}`}>{taskModeLabels[task.mode]}</span>}{task.deadline && <small> Due {task.deadline}</small>}</div>
+            <button type="button" disabled={!sessionId || queueBusy || busy} aria-label={`Add to plan: ${task.title}`} onClick={()=>void schedule(task)}>Add to plan</button>
+          </li>)}</ul>
+        </details>
+      )}
       {studyQueue.length > 0 && (
         <section className="studyQueue" aria-label="Study queue">
           <h2>Study queue</h2>

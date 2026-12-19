@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { registerToday, TODAY_SQL } from './today.ts'
+import { activePlanSession, registerToday, SESSION_PLAN_SQL, TODAY_SQL } from './today.ts'
 import { registerMemory, detachSources } from './memory.ts'
 import { installScope } from './scope.ts'
 import { studyDayKey, studyDayStartHour } from './reviews.ts'
@@ -154,7 +154,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
       version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
-      version === 21 || version === 22 || version === 23 || version === 24
+      version === 21 || version === 22 || version === 23 || version === 24 || version === 25
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -272,7 +272,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       db.exec(`ALTER TABLE study_cards ADD COLUMN sourceBlockId TEXT REFERENCES study_cards(blockId);
         ALTER TABLE study_cards ADD COLUMN carryAction TEXT CHECK(carryAction IN ('resume','adapt'))`)
     }
-    db.exec('PRAGMA user_version=24')
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='session_plan_tasks'").get()) {
+      db.exec(SESSION_PLAN_SQL)
+      const session = activePlanSession(db)
+      if (session) db.prepare(`INSERT INTO session_plan_tasks
+        SELECT ?,id,row_number() OVER (ORDER BY position IS NULL,position,deadline IS NULL,deadline,rowid)-1
+        FROM tasks WHERE dismissed=0`).run(session)
+    }
+    db.exec('PRAGMA user_version=25')
   })
   function makeHistoryFts(handle: typeof db) {
     try {
@@ -314,7 +321,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       INSERT INTO history_fts SELECT * FROM history_copy; DROP TABLE history_copy;`)
   })
   registerEvidence(app, db, clock, atomic)
-  registerToday(app, db, clock)
+  registerToday(app, db, clock, atomic)
   registerMemory(app, db, clock)
   const lookup = db.prepare(
     'SELECT id,title,mode,problem,cardBrief,status,draft,elapsedMs,activeSince,revision,updatedAt,assistanceUsed FROM blocks WHERE id=?',

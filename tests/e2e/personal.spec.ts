@@ -950,6 +950,7 @@ test('visualize: eigen visual persists, resets, attaches values; Stop leaves no 
 test('Today saves the draft and starts a private focused recall check', async ({ page }) => {
   const { app, url } = await setup()
   try {
+    await app.inject({method:'POST',url:'/api/sessions/start',payload:{id:'recall-session'}})
     const target = await app.inject({
       method: 'POST',
       url: '/api/targets',
@@ -1003,9 +1004,39 @@ test('Today saves the draft and starts a private focused recall check', async ({
   }
 })
 
+test('ending a plan-only session archives its checklist and leaves its to-dos unscheduled',async ({page})=>{
+  const {app,url}=await setup()
+  try {
+    await app.inject({method:'POST',url:'/api/sessions/start',payload:{id:'plan-only'}})
+    await app.inject({method:'POST',url:'/api/today',payload:{action:'add',title:'Review subspaces'}})
+    const taskId=(await app.inject('/api/today')).json().plan[0].id
+    await page.setViewportSize({width:1850,height:900})
+    await page.goto(url)
+    const plan=page.getByRole('region',{name:'Session Plan'})
+    await expect(plan.getByRole('checkbox',{name:'Review subspaces'})).toBeVisible()
+    await page.getByRole('button',{name:'New session'}).click()
+    await expect(plan.getByText(/No steps yet/)).toBeVisible()
+    const saved=(await app.inject('/api/today')).json()
+    expect(saved.plan).toEqual([])
+    expect(saved.unscheduled).toMatchObject([{id:taskId,title:'Review subspaces'}])
+    await page.getByText('Unscheduled to-dos').click()
+    await page.getByRole('button',{name:'Add to plan: Review subspaces'}).click()
+    await expect(plan.getByRole('checkbox',{name:'Review subspaces'})).toBeVisible()
+    await plan.getByRole('checkbox',{name:'Review subspaces'}).click()
+    await expect.poll(async()=>(await app.inject('/api/today')).json().tasks[0]).toMatchObject({id:taskId,complete:true})
+    await page.getByRole('button',{name:'Past sessions',exact:true}).click()
+    await page.getByRole('dialog',{name:'Past sessions',exact:true}).getByRole('button',{name:/Open session:/}).click()
+    const summary=page.getByRole('region',{name:'Session summary'})
+    await expect(summary.getByText(/Plan at close · 1 open/)).toBeVisible()
+    await expect(summary.getByText('Review subspaces',{exact:true})).toBeVisible()
+    expect((await app.inject('/api/blocks/plan-only')).json().sessionDigest.summary.tasks.open[0].complete).toBe(false)
+  } finally {app.server.closeAllConnections();await app.close()}
+})
+
 test('Session Plan supports inline editing, deadline and group changes, and reordering', async ({ page }) => {
   const { app, url } = await setup()
   try {
+    await app.inject({method:'POST',url:'/api/sessions/start',payload:{id:'edit-plan-session'}})
     for (const title of ['First step', 'Second step', 'Third step']) {
       await app.inject({
         method: 'POST',
@@ -2265,8 +2296,10 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
     const taskRow = planner.locator('li.planItem').filter({ hasText: 'Test task 2' })
-    await expect(taskRow).toHaveClass(/planMode-practice/)
-    await expect(taskRow.locator('.taskModeBadge')).toHaveCount(0)
+    await expect(taskRow.locator('.taskModeBadge.mode-practice')).toHaveText('Practice')
+    expect(await taskRow.locator('.planTitleBtn').evaluate(el=>getComputedStyle(el).color)).toBe(
+      await taskRow.evaluate(el=>getComputedStyle(el).color),
+    )
     await taskRow.getByRole('button', { name: 'Test task 2', exact: true }).click()
     await expect(taskRow.getByText('Mode: Practice')).toBeVisible()
     const dock = (await planner.boundingBox())!
@@ -2287,12 +2320,14 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await expect(checkbox).not.toBeChecked()
     await planner.getByRole('button', { name: 'Remove Test task 2', exact: true }).click()
     const removeDialog = page.getByRole('alertdialog', { name: 'Remove task?' })
-    await expect(removeDialog).toContainText('Remove “Test task 2” from Session Plan?')
+    await expect(removeDialog).toContainText('The to-do stays saved.')
     await removeDialog.getByRole('button', { name: 'Remove' }).click()
     await expect(checkbox).toHaveCount(0)
     await page.reload()
     await expect(planner.getByText('Test task 3', { exact: true })).toBeVisible()
     await expect(checkbox).toHaveCount(0)
+    await planner.getByText('Unscheduled to-dos',{exact:false}).click()
+    await expect(planner.getByRole('button',{name:'Add to plan: Test task 2'})).toBeVisible()
   } finally {
     app.server.closeAllConnections()
     await app.close()

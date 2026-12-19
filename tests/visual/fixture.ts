@@ -11,6 +11,7 @@ import { registerSessions } from '../../src/server/sessions.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
 export const chatWidthVariants = [740, 820] as const
+export const archivedPlanFixtureTask = 'Warmup: state the eigenvalue definition'
 
 /**
  * A throwaway Manta server for screenshot capture: real store, library and chat
@@ -121,7 +122,7 @@ export async function fixture() {
         type: 'task-offer' as const,
         planTitle: '45-minute eigenvalues session',
         tasks: [
-          { title: 'Warmup: state the eigenvalue definition', groupTitle: 'Phase 1 · Warmup', reason: 'Due review today' },
+          { title: archivedPlanFixtureTask, groupTitle: 'Phase 1 · Warmup', reason: 'Due review today' },
           { title: 'Prove the diagonalizability criterion', groupTitle: 'Phase 2 · Proof', reason: 'Builds on the definition' },
         ],
       }

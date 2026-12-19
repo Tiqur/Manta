@@ -1808,6 +1808,13 @@ input[type='checkbox']:disabled {
   overflow-wrap: anywhere;
   font: 14px/1.35 var(--reading);
 }
+.planPanel .unscheduledTasks li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.unscheduledTasks .prose p { margin: 0; font: inherit; }
+.unscheduledTasks li small { color: var(--muted); }
+.unscheduledTasks li button { white-space: nowrap; }
 .taskCheck {
   display: inline-flex;
   align-items: center;
@@ -3162,9 +3169,6 @@ input[type='checkbox']:disabled {
 .planItem-target {
   border-left-color: var(--link);
 }
-.planItem.planMode-first-pass { border-left-color: var(--link); }
-.planItem.planMode-practice { border-left-color: var(--planning-rail); }
-.planItem.planMode-check { border-left-color: var(--gold); }
 .planStatusMark.done {
   color: var(--green);
   font-weight: 700;
@@ -3178,11 +3182,11 @@ input[type='checkbox']:disabled {
   gap: 6px;
   flex-wrap: wrap;
 }
-.planTitleBtn {
+.taskBody .planTitleBtn {
   padding: 0;
   background: none;
   border: 0;
-  color: inherit;
+  color: var(--text);
   font: inherit;
   text-align: left;
   white-space: normal;

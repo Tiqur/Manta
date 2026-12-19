@@ -261,6 +261,25 @@ function observe(
 }
 
 describe('session orchestration, lifecycle & nested Session Plan', () => {
+  it('reuses persistent task IDs, rejects stale agenda writes and does not partially accept a proposal', async()=>{
+    const ctx=setup()
+    const post=(url:string,payload:object)=>ctx.app.inject({method:'POST',url:`/api/${url}`,payload})
+    const state=async()=>(await ctx.app.inject('/api/today')).json()
+    try {
+      await post('sessions/start',{id:'first-plan'})
+      await post('today',{action:'add',title:'Retained task',mode:'practice'})
+      const [{id}]=(await state()).plan
+      await post('sessions/start',{id:'next-plan'})
+      expect((await state()).plan).toEqual([])
+      expect((await post('today',{action:'schedule',sessionId:'first-plan',id})).statusCode).toBe(409)
+      expect((await post('today',{action:'accept-plan',sessionId:'next-plan',tasks:[{title:'Half a batch'},{title:'Bad ID',taskId:'missing'}]})).statusCode).toBe(400)
+      expect((await state()).tasks).toHaveLength(1)
+      expect((await post('today',{action:'accept-plan',sessionId:'next-plan',tasks:[{title:'Do not rewrite',taskId:id}]})).statusCode).toBe(200)
+      expect((await state()).plan).toMatchObject([{id,title:'Retained task',mode:'practice'}])
+      expect((await post('today',{action:'unschedule',sessionId:'next-plan',id})).statusCode).toBe(200)
+      expect((await state()).unscheduled).toMatchObject([{id,title:'Retained task'}])
+    } finally {await ctx.cleanup()}
+  })
   it('closes open orchestrator sessions deterministically, discards empty ones, and indexes digests into history_fts', async () => {
     const ctx = setup()
     try {

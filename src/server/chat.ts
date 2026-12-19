@@ -458,7 +458,7 @@ export function registerChat(
                   : undefined,
               offerTask:
                 policy?.planner && !discussing
-                  ? (offer) => taskLinks(store.db, offer)
+                  ? (offer) => taskLinks(store.db, offer, store.clock())
                   : undefined,
               taskChange: policy?.planner && !discussing
                 ? taskChangeTool(store.db, (artifact) => {

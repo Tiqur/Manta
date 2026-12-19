@@ -191,6 +191,7 @@ export type SessionTaskSnapshot = {
   completedHere: boolean
 }
 export type SessionTaskState = {
+  scope?: 'session'
   day: string
   open: SessionTaskSnapshot[]
   complete: SessionTaskSnapshot[]
@@ -282,6 +283,7 @@ export const taskModeLabels: Record<TaskMode, string> = {
   check: 'Check',
 }
 export type TaskOfferItem = {
+  taskId?: string
   title: string
   mode?: TaskMode
   groupTitle?: string
@@ -420,6 +422,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
         const t = task as TaskOfferItem
         return (
           title(t.title, 200) &&
+          (t.taskId === undefined || (!!t.taskId && id(t.taskId))) &&
           (t.mode === undefined || taskModes.includes(t.mode)) &&
           (t.groupTitle === undefined || title(t.groupTitle, 120)) &&
           (t.reason === undefined || title(t.reason, 200)) &&

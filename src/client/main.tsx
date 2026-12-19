@@ -1325,18 +1325,9 @@ function App() {
   const [capacityHours,setCapacityHours]=useState('')
   const [planEnergy, setPlanEnergy] = useState<'fresh' | 'tired'>('fresh')
   const [addingTask, setAddingTask] = useState(false)
+  const planSessionId = personal.activeCard?.parentId ?? personal.active?.id
   const addOfferedTasks = async (tasks: TaskOffer['tasks']) => {
-    for (const task of tasks) {
-      await api('today', {
-        action: 'add',
-        title: task.title,
-        ...(task.mode ? { mode: task.mode } : {}),
-        ...(task.groupTitle ? { groupTitle: task.groupTitle } : {}),
-        ...(task.targetId ? { targetId: task.targetId } : {}),
-        ...(task.deadline ? { deadline: task.deadline } : {}),
-        reason: task.reason ?? 'Suggested by tutor',
-      })
-    }
+    await api('today', {action:'accept-plan',sessionId:planSessionId,tasks})
     refreshPlan((n) => n + 1)
   }
   const saveProfileOffer = async (offer: ProfileOffer) => {
@@ -3164,6 +3155,8 @@ function App() {
           </div>
           {!demo && (
             <Today
+              key={planSessionId ?? 'no-session'}
+              sessionId={planSessionId}
               replan={personal.started && !replanning && !busy && !personal.inCard && !personal.viewing ? ()=>{openPlan(false);setReplanning(true)} : undefined}
               rollover={personal.staleDay ? {day:personal.staleDay,start: !busy && !draft && !personal.inCard && !personal.viewing && !activeReceiptCount && !chatUploads.length && !uploadingImages && personal.active ? async()=>{
                 const current=personal.active!

@@ -5,7 +5,7 @@ import {
   studyDayStartHour,
   type TargetSchedule,
 } from './reviews.ts'
-import { taskState } from './today.ts'
+import { sessionPlanTasks, taskState } from './today.ts'
 import { agenda } from './agenda.ts'
 import {semesterContext} from './semester.ts'
 import {retentionSlot} from './retention.ts'
@@ -501,10 +501,11 @@ export function buildSemesterDossier(
     courseKey ? `[${courseKey}] ${courseLabel(courseKey)}` : '(no course)'
 
   const openTasks = tasks.filter((task) => !task.complete && !dismissed(task))
-  const todayTasks = tasks.filter((task) => task.day === today && !dismissed(task))
+  const planned = opts.sessionId ? new Set(sessionPlanTasks(db,opts.sessionId)) : undefined
+  const todayTasks = tasks.filter((task) => (planned ? planned.has(task.id) : task.day === today) && !dismissed(task))
     .sort((a, b) => Number(a.complete) - Number(b.complete))
   const carryoverAll = openTasks
-    .filter((task) => task.day < today)
+    .filter((task) => planned ? !planned.has(task.id) : task.day < today)
     .sort((a, b) => compare(b.day, a.day) || (taskOrder.get(a.id) ?? 0) - (taskOrder.get(b.id) ?? 0))
   const upcomingDeadlines = openTasks
     .filter((task) => !!task.deadline && task.deadline >= today)
@@ -885,14 +886,14 @@ export function buildSemesterDossier(
       lines.push(`- (${recentBlocks.length - config.recentLimit} older recent blocks omitted)`)
 
     lines.push('', `## Today & open loops (${today})`)
-    lines.push('Today tasks:')
+    lines.push(planned ? 'Current Session Plan:' : 'Today tasks:')
     if (!todayTasks.length) lines.push('- (none)')
     for (const task of todayTasks.slice(0, config.todayTaskLimit)) lines.push(taskLine(task, true))
     if (config.todayTaskLimit < todayTasks.length)
       lines.push(`- (${todayTasks.length - config.todayTaskLimit} more today tasks omitted)`)
 
     if (carryoverAll.length) {
-      lines.push('Carryover (unfinished from earlier study days):')
+      lines.push(planned ? 'Unscheduled to-dos (optional; use the saved task ID to include an existing to-do):' : 'Carryover (unfinished from earlier study days):')
       for (const task of carryoverAll.slice(0, config.carryoverLimit))
         lines.push(`${taskLine(task, false)} | from:${task.day}`)
       if (config.carryoverLimit < carryoverAll.length)

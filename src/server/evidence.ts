@@ -119,6 +119,7 @@ const tables = [
   'target_links',
   'settings',
   'tasks',
+  'session_plan_tasks',
   'focus',
   'profiles',
   'study_cards',
@@ -136,6 +137,7 @@ const optionalTables: readonly string[] = [
   'target_links',
   'settings',
   'tasks',
+  'session_plan_tasks',
   'focus',
   'profiles',
   'study_cards',
@@ -177,6 +179,8 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
               ? db
                   .prepare('SELECT * FROM section_targets WHERE targetId=? AND section=?')
                   .get(key, String(row.section))
+              : table === 'session_plan_tasks'
+                ? db.prepare('SELECT * FROM session_plan_tasks WHERE sessionId=? AND taskId=?').get(key,field(row.taskId,128))
               : table === 'assignment_parts'
                 ? db
                     .prepare('SELECT * FROM assignment_parts WHERE assignmentId=? AND ordinal=?')

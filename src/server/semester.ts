@@ -47,14 +47,14 @@ export function planGuard(db: DatabaseSync, now: () => number, minutes: number) 
           const r = t.targetId ? byTarget.get(t.targetId) : undefined
           if (
             t.targetId &&
-            (active.has(t.targetId) ||
+            ((!t.taskId && active.has(t.targetId)) ||
               !db.prepare('SELECT 1 FROM scoped_targets WHERE id=?').get(t.targetId))
           ) {
             omitted++
             return []
           }
           const duration = r?.minutes ?? 15
-          if (!reserve(t.targetId ?? t.title.toLowerCase().trim(), duration)) return []
+          if (!reserve(t.targetId ?? t.taskId ?? t.title.toLowerCase().trim(), duration)) return []
           return [
             {
               ...t,

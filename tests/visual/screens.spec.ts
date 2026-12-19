@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { chatWidthVariants, fixture } from './fixture.ts'
+import { archivedPlanFixtureTask, chatWidthVariants, fixture } from './fixture.ts'
 import { resetShots, shot, writeGallery } from './support.ts'
 
 /**
@@ -399,12 +399,18 @@ test('session orchestration surfaces', async ({ page }) => {
     await expect(planWidget).toContainText('Diagnosis')
     await planWidget.scrollIntoViewIfNeeded()
 
+    await page.getByRole('article', { name: 'Suggested tasks: 45-minute eigenvalues session' }).getByRole('button',{name:/Add selected/}).click()
     await page.getByRole('button', { name: 'New session' }).click()
     const confirm = page.getByRole('alertdialog', { name: 'Start a new session?' })
     await expect(confirm).toBeVisible()
     await shot(page, 'session/02c-new-session-confirm')
     await confirm.getByRole('button', { name: 'End & start new' }).click()
     await expect(page.getByRole('region', { name: 'Start session briefing' })).toBeVisible()
+    await page.getByRole('button', { name: 'Session Plan', exact: true }).click()
+    await page.getByText('Unscheduled to-dos',{exact:false}).click()
+    await expect(page.getByRole('button',{name:`Add to plan: ${archivedPlanFixtureTask}`})).toBeVisible()
+    await shot(page,'session/03a-unscheduled-todos')
+    await page.getByRole('button',{name:'Close Session Plan'}).click()
     await page.getByRole('button', { name: 'Past sessions', exact: true }).click()
     const closed = page.getByRole('dialog', { name: 'Past sessions', exact: true }).getByRole('button', { name: 'Open session: Eigenvalues Review' })
     await expect(closed).toBeVisible()
@@ -414,6 +420,7 @@ test('session orchestration surfaces', async ({ page }) => {
     await expect(page.getByRole('region', { name: 'Session summary' })).toContainText(
       'Start with a 5-minute eigenvalue definition check.',
     )
+    await expect(page.getByRole('region',{name:'Session summary'}).getByText(archivedPlanFixtureTask,{exact:true})).toBeVisible()
     await shot(page, 'session/04-closed-session')
 
     await page.getByRole('button', { name: 'Memory', exact: true }).click()

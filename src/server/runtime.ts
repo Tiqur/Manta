@@ -387,7 +387,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                 name: 'offer_task',
                 label: 'Offer tasks',
                 description:
-                  'Propose one or more Today tasks in an inline card. The learner chooses which tasks to add; nothing is saved until they click Add. Use only targetIds from the dossier; deadlines are YYYY-MM-DD; mode is first-pass, practice, or check.',
+                  'Propose tasks for this Session Plan. Nothing is saved until the learner clicks Add. To schedule an existing unfinished to-do use its taskId from the dossier instead of creating a duplicate. Its saved fields are kept. For new tasks use only targetIds from the dossier; deadlines are YYYY-MM-DD; mode is first-pass, practice, or check.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -409,6 +409,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                           groupTitle: { type: 'string', minLength: 1, maxLength: 120 },
                           reason: { type: 'string', minLength: 1, maxLength: 200 },
                           targetId: { type: 'string' },
+                          taskId: { type: 'string', description: 'Existing unfinished to-do ID, only when reusing it.' },
                           deadline: { type: 'string' },
                         },
                         required: ['title', 'mode'],
@@ -427,6 +428,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     const t = raw as Record<string, unknown>
                     return {
                       title: t.title,
+                      ...(t.taskId !== undefined ? { taskId: t.taskId } : {}),
                       ...(t.mode !== undefined ? { mode: t.mode } : {}),
                       ...(t.groupTitle !== undefined ? { groupTitle: t.groupTitle } : {}),
                       ...(t.reason !== undefined ? { reason: t.reason } : {}),
@@ -440,6 +442,8 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     tasks,
                   }
                   if (!isToolArtifact(artifact)) throw Error('Invalid task offer')
+                  if (artifact.tasks.some(task => !task.taskId && !task.mode))
+                    throw Error('Choose first-pass, practice, or check for every new task and call offer_task again.')
                   toolKit.offerTask!(artifact)
                   toolKit.onArtifact?.(artifact)
                   return {

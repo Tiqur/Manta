@@ -95,12 +95,13 @@ export function ClosedSessionSummary({
         </p>
       )}
       {tasks && (
-        <details className="closedDigestDetails">
+        <details className="closedDigestDetails" open={tasks.scope === 'session' ? true : undefined}>
           <summary>
-            Today at close · {tasks.open.length} open
+            {tasks.scope === 'session' ? 'Plan at close' : 'Today at close'} · {tasks.open.length + tasks.omittedOpen} open
             {tasks.complete.length ? ` · ${tasks.complete.length} done` : ''}
             {total ? ` (Session Plan ${done}/${total} done)` : ''}
           </summary>
+          {!total && <p>No steps were scheduled in this session.</p>}
           {tasks.open.length > 0 && (
             <ul className="closedTaskList">
               {tasks.open.map((task) => (
