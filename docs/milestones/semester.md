@@ -171,6 +171,8 @@ The [implementation handoff](course-intelligence.md) is part of this plan. MP9 m
 
 Sequence: **a** clickable flow and owner approval → **b** manual workspace and shared scope → **c** initial build and incremental materials → **d** chat updates → **e** detailed skills near use → **f** adaptive planning. These decisions supersede the drawer, standalone Brief, per-target acceptance and sample-only setup UX of MP4–5. Retain their source, cost and confirmation safeguards, MP6 calendar semantics, MP7–9 evidence and review rules. No second planner or readiness score.
 
+The [MP9f delivery steps](retention.md) extend MP7–9 before MP10 integration. Verify both directions: ordinary homework must lead to dated checks, and a learner who passes every routine check must still encounter the harder work. The same due items drive planning and the all-course schedule.
+
 ## MP10
 
 **Timed diagnostics and realistic exams** — tracks 4.3, 6.7 and [M12](../learning.md#m12--realistic-exams). One server-enforced sitting engine for 15-minute quizzes and full exams. Map the proposal's submitted state to frozen timed answers; keep optional unaided extension and assisted review separate. Never build a second mock-only grading ledger.

@@ -251,6 +251,8 @@ Treat elapsed time as a reason to sample again. For example: **“Last passed af
 
 ### Proposed starting rules
 
+The examples below illustrate the teaching loop. The implemented M9 intervals are **1, 3, 7, 14, 30, 60 study days**. See [from homework to finals](docs/milestones/retention.md) for what works today and the planned checks for recall, application, problem selection and unfamiliar full problems.
+
 | Observation | Next action |
 |---|---|
 | Untested | Sample in a coverage block once taught. No failure or overdue label. |

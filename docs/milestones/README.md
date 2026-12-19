@@ -18,14 +18,18 @@
 | [MP9c](course-intelligence.md#mp9c) | Build course from materials and reconcile new sources | 47+ / 57+ | Implemented · stubbed model and local headings |
 | [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Implemented · scripted Orchestrator |
 | [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Implemented · stubbed extraction and card start |
-| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · offer scope and semester acceptance |
+| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · resolve scope and evidence findings, then complete the four steps below |
+| [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Homework → linked skill → first cold check | 47+ / 57+ | Planned · include courses starting with zero mapped skills |
+| [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate theorem demands, full solutions and transfer; protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
+| [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Weekly cumulative work, harder unseen problems and pre-exam retests | 52+ / 57+ | Planned · daily review advice exists |
+| [MP9f.4](retention.md#mp9f4--one-review-dashboard) | All-course review schedule and skill breakdown | 41+ / 55+ | Planned · per-course Readiness exists |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Started · isolated timed-answer transitions |
 
 **MP10 start (2026-12-17):** `src/server/sitting.ts` and `tests/unit/sitting.test.ts` exercise exact cutoff, serialized state recovery, stale saves/submits, duplicate submit and separate extension answers for a shared engine. No schema/archive changes or live routes. Pending: persistence and process restart tests, assistance locks, generation, grading and UI. `./scripts/study run build` passed, `./scripts/study test` 152/152, `./scripts/study run test:e2e` 48/48 (existing flows, mocked providers; no exam UI).
 
-**Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17) and complete semester acceptance before MP10 integration.
+**Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17), then [MP9f.1–4](retention.md) and semester acceptance before MP10 integration.
 
-**Finals preparation · required, pending implementation and verification:** [MP9f weekly planning and advanced retention](course-intelligence.md#keeping-advanced-work-in-review) must bring back full exam-style problems even during a streak of easy successes. [MP10](semester.md#mp10) tests that ability under time and feeds mock and returned-exam losses into the next plan.
+**Retention audit (2026-12-19, `9c81e7f`):** `./scripts/study test` (163 passed) and `./scripts/study run test:e2e -- --grep 'readiness:'` (2 passed, isolated browser fixtures) cover the existing baseline. [Scheduler counterexample and release tests](retention.md) are additional requirements. Following recommendations must expose forgotten skills **and** exam demands never tested by homework. [MP10](semester.md#mp10) adds timed performance and returned-exam feedback.
 
 **MP9–MP9f offline verification (2026-12-16):** `./scripts/study run build` passed; `./scripts/study test` 149/149 tests in 19 files; `./scripts/study run test:e2e` 48/48 browser tests. Local commits `ca4d2ba` through `fce2c4a`. Production preview [4317](http://127.0.0.1:4317/). Pi calls scripted; opt-in visual suite and independent review pending.
 
