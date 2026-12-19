@@ -1945,10 +1945,6 @@ input[type='checkbox']:disabled {
   color: var(--muted);
   font-size: 12px;
 }
-.taskOfferDone {
-  color: var(--muted);
-  text-decoration: line-through;
-}
 .taskChangeHeader {
   display: flex;
   align-items: center;
@@ -3118,8 +3114,6 @@ input[type='checkbox']:disabled {
 }
 .planGroup {
   margin-top: 10px;
-  border-left: 2px solid var(--line);
-  padding-left: 10px;
 }
 .planGroupHeader {
   display: flex;
@@ -3153,6 +3147,9 @@ input[type='checkbox']:disabled {
 .planItem-target {
   border-left-color: var(--link);
 }
+.planItem.planMode-first-pass { border-left-color: var(--link); }
+.planItem.planMode-practice { border-left-color: var(--planning-rail); }
+.planItem.planMode-check { border-left-color: var(--gold); }
 .planStatusMark.done {
   color: var(--green);
   font-weight: 700;
@@ -3199,6 +3196,7 @@ input[type='checkbox']:disabled {
 .taskModeBadge {
   display: inline-flex;
   align-items: center;
+  flex: none;
   font: 600 9.5px var(--chrome);
   letter-spacing: 0.02em;
   padding: 1px 6px;

@@ -2192,10 +2192,13 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     const card = page.getByLabel('Suggested tasks: Ten task test')
     await expect(card).toBeVisible()
     await expect(card.locator('.taskModeBadge').first()).toBeVisible()
+    const badge = card.locator('.taskModeBadge').first()
+    expect((await badge.boundingBox())!.width).toBeLessThan(150)
     await expect(card.getByRole('checkbox')).toHaveCount(10)
     await card.getByRole('checkbox', { name: 'Test task 1', exact: true }).uncheck()
     await card.getByRole('button', { name: 'Add selected (9)' }).click()
     await expect(card).toContainText('Added 9 tasks to Session Plan.')
+    await expect(card.getByText('Test task 2', { exact: true })).toHaveCSS('text-decoration-line', 'none')
     const today = (await app.inject('/api/today')).json()
     expect(today.tasks.map((task: { title: string }) => task.title)).toEqual(
       Array.from({ length: 9 }, (_, i) => `Test task ${i + 2}`),
@@ -2203,7 +2206,11 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     expect(today.tasks[0].mode).toBe('practice')
     const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
-    await expect(planner.locator('.taskModeBadge.mode-practice').first()).toBeVisible()
+    const taskRow = planner.locator('li.planItem').filter({ hasText: 'Test task 2' })
+    await expect(taskRow).toHaveClass(/planMode-practice/)
+    await expect(taskRow.locator('.taskModeBadge')).toHaveCount(0)
+    await taskRow.getByRole('button', { name: 'Test task 2', exact: true }).click()
+    await expect(taskRow.getByText('Mode: Practice')).toBeVisible()
     const dock = (await planner.boundingBox())!
     const chat = (await page.locator('footer .column').boundingBox())!
     expect(dock.width).toBeGreaterThanOrEqual(300)

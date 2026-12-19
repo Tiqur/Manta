@@ -160,14 +160,14 @@ function TaskOfferCard({
                 }
               />
               <span>
-                <span className={added !== null ? 'taskOfferDone' : undefined}>
-                  {task.title}
-                </span>{' '}
-                {task.mode && (
-                  <span className={`taskModeBadge mode-${task.mode}`}>
-                    {taskModeLabels[task.mode]}
-                  </span>
-                )}
+                <span className="taskOfferTitleRow">
+                  <span>{task.title}</span>
+                  {task.mode && (
+                    <span className={`taskModeBadge mode-${task.mode}`}>
+                      {taskModeLabels[task.mode]}
+                    </span>
+                  )}
+                </span>
                 {task.reason && <small>{task.reason}</small>}
                 {task.deadline && <small>Due {task.deadline}</small>}
               </span>

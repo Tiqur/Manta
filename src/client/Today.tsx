@@ -249,10 +249,10 @@ export function Today({
         : task.targetId
           ? 'planItem-target'
           : 'planItem-manual'
-    const hasDetails = !!(task.reason || task.deadline || task.schedule?.lastFailureMode || task.kind)
+    const hasDetails = !!(task.reason || task.deadline || task.schedule?.lastFailureMode || task.kind || task.mode)
 
     return (
-      <li key={task.id} className={`planItem ${statusClass}`}>
+      <li key={task.id} className={`planItem ${statusClass}${task.mode ? ` planMode-${task.mode}` : ''}`}>
         {task.targetId ? (
           <span
             className={`planStatusMark ${task.complete ? 'done' : isOverdue ? 'overdue' : ''}`}
@@ -352,17 +352,13 @@ export function Today({
                 >
                   <Prose text={task.title} />
                 </button>
-                {task.mode && (
-                  <span className={`taskModeBadge mode-${task.mode}`}>
-                    {taskModeLabels[task.mode]}
-                  </span>
-                )}
                 {task.kind && <span className={`planKindBadge kind-${task.kind}`}>{task.kind}</span>}
               </div>
               {isExpanded && (
                 <div className="planItemDetails">
                   {task.reason && <p className="planReason">{task.reason}</p>}
                   <div className="planDetailMeta">
+                    {task.mode && <span>Mode: {taskModeLabels[task.mode]}</span>}
                     {task.deadline && <span>Due {task.deadline}</span>}
                     {task.schedule?.due && !task.complete && (
                       <span className="planOverdueTag">Review due</span>
