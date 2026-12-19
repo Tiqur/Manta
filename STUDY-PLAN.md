@@ -2,7 +2,21 @@
 
 **The question this site should answer:** Given the time I have today, what should I practice so I can solve unfamiliar problems on my own when the clock is running?
 
-The profile points to a gap between supported study and independent exam performance. It doesn't tell us how much comes from recall, choosing a method, finishing a proof, or pacing. The daily routine should help distinguish those possibilities while you study real coursework.
+## Learning goals
+
+**Build mathematical ability that carries across the degree.** Each semester should give you more tools for the next one. The advantage is being able to recognize a familiar idea in an unfamiliar setting, decide when it applies, combine it with new material and defend a complete solution without waiting for a hint.
+
+The failure to catch early is a productive-looking week of review where every routine exercise goes well, but the last time you solved a whole exam problem was two months ago. By finals, the individual steps still look familiar and the route through the problem is gone. Manta should uncover that gap while there are still weeks to work on it.
+
+| When | What Manta should take care of | What you should be able to do |
+|---|---|---|
+| Today | Pick a feasible mix of current coursework, older challenges and urgent gaps. Explain any shortfall. | Open one study stream and start meaningful work without organizing a second planner. |
+| Next week | Bring back the step that needed help in a changed problem, before any hint or related warmup. | Choose a method, explain why it works and carry it through on your own. |
+| Across the semester | Keep full problems in rotation alongside the basics. Increase complexity as independence grows. If a skill slips, isolate the first lost step and return to the full problem. | Combine topics and finish complete arguments even after weeks away. |
+| Before finals | Use the instructor's expectations, permitted aids, past papers and marking criteria to set the standard. Leave time to act on a realistic mock and retest the biggest losses. | Earn points on unseen work by the cutoff and know which demands remain untested. |
+| Across courses | Revisit older ideas where a new course genuinely needs them. Once core demands are secure, offer unfamiliar variations that stretch beyond the usual exam format. | Recognize useful mathematics even when the notation, context and question have changed. |
+
+**Manta is accountable for the practice it chooses.** If regular work improves drill scores but independent performance stalls, inspect the written attempts. Distinguish forgetting from a missed cue, an execution error, an incomplete argument or a time constraint. Change the next week's teaching and check whether it helped on fresh work. [Measure progress](#6-how-youll-know-whether-its-working) against comparable attempts, including the ones left blank.
 
 ## 1. One study stream
 
@@ -131,6 +145,8 @@ Review four questions each week:
 Show counts and examples, especially with little data. Never infer active solving time from chat gaps. A topic can have strong theory evidence, shaky execution, and unknown speed at once.
 
 **First month:** Establish a baseline in week one. Use comparable weekly sets and review a fresh benchmark in week four. Look for more points by the cutoff, fewer hints on delayed variations, and fewer untouched questions without sacrificing accuracy. If drill scores rise but unseen performance stays flat, change the practice mix. The point of tracking is to make that decision easier.
+
+**Next semester:** Suppose you learned diagonalization in linear algebra. In differential equations, a new problem asks how two interacting populations evolve from given initial values. Present the system without naming a method. Can you find a viable approach, justify it, use the initial conditions and interpret the result? Record the independent start and the complete solution separately. A different valid approach earns credit for solving the problem; it leaves unobserved techniques open for another check.
 
 ## 7. What progress attaches to
 

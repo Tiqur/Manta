@@ -1,6 +1,8 @@
 # Semester plan · MP1–MP10
 
-**Goal:** open Manta, do the work it recommends, come back later and solve unfamiliar problems independently. The learner should not have to maintain a second planner. Calendar, course and context views explain and correct the plan; studying still happens in the centered stream.
+**Goal:** carry the semester's organization so the learner can show up and study. Judge the plan by what the learner can solve independently next week, under time on the final and in a different course next semester. See [learning goals](../../STUDY-PLAN.md#learning-goals). Calendar, course and context views explain and correct the plan; studying still happens in the centered stream.
+
+**Decision rule for MP9f and MP10:** if a learner could follow the recommendations for weeks, succeed on every suggested drill and reach the final without attempting the required complex work, the plan has failed. Bring the gap forward while there is time to teach, practice and retest. When time or evidence is insufficient, name the outstanding work and the risk.
 
 The [index](README.md) owns current status, model tiers and review gates. This document owns implementation decisions. The [imported handoff](memory-pedagogy-upgrades.md) supplies detailed track numbers, examples, UI states, API sketches and additional test cases where consistent. Do **not** implement its A–E batches or paste its migration wholesale. These are specifications, not claims about shipped features.
 

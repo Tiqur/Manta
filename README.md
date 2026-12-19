@@ -1,6 +1,10 @@
 # Manta
 
-Personal math tutor, designed around one question: after help today, can I make that move on my own in a different problem next week?
+Manta is a personal tutor for an applied mathematics degree. Its goal is to organize the semester so you can spend your study time learning to solve unfamiliar problems independently.
+
+After help today, can you make that move on a different problem next week? Can you finish the full problem under exam conditions months later? Can you spot when to use the same idea in a new course next year?
+
+See the [learning goals](STUDY-PLAN.md#learning-goals) and [implementation status](docs/milestones/README.md).
 
 ## Run locally
 
