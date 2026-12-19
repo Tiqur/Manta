@@ -1861,7 +1861,9 @@ function App() {
       if (!scratchFreeze.current || scratchFreeze.current.key !== key)
         scratchFreeze.current = {
           key,
-          base: liveBase.map((m) => ({ role: m.role, text: m.text })),
+          base: liveBase
+            .filter((m) => m.text.trim())
+            .map((m) => ({ role: m.role, text: m.text })),
         }
       base = scratchFreeze.current.base as Message[]
     }
@@ -1880,7 +1882,10 @@ function App() {
       await stream(
         {
           ...resolvedChoice(role),
-          messages: messages.slice(-16).map(({ role: messageRole, text }) => ({ role: messageRole, text })),
+          messages: messages
+            .filter(({ text }) => text.trim())
+            .slice(-16)
+            .map(({ role: messageRole, text }) => ({ role: messageRole, text })),
           topic: demo ? l.title : (personal.active?.title ?? 'Study session'),
           scratch: temp,
         },

@@ -618,6 +618,26 @@ test('personal composer: Stop, reload, retry and Hint use durable turns only', a
   }
 })
 
+test('scratch chat works when active history contains artifact-only assistant messages', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    await page.goto(url)
+    await page.getByLabel('Message tutor').fill('start topology lesson')
+    await page.getByLabel('Message tutor').press('Enter')
+    await expect(page.getByRole('article', { name: 'Suggested lesson: Topology' })).toBeVisible()
+    await page.getByTitle('Scratch chat (Ctrl+J)').click()
+    await page.getByLabel('Scratch message').fill('private side question')
+    await page.getByLabel('Scratch message').press('Enter')
+    await expect(page.locator('.scratch')).toContainText('side answer')
+    await expect(page.locator('.scratch')).not.toContainText('Could not start this turn')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('pressing Enter moves the message into chat and shows thinking before the reply', async ({ page }) => {
   const { app, url } = await setup()
   try {
