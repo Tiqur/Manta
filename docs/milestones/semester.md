@@ -177,7 +177,12 @@ Sequence: **a** clickable flow and owner approval → **b** manual workspace and
 2. Persist server start/deadline and answer versions. Enforce cutoff at every read/write and on restart. Block tutoring, history, Scratch, library, solution access, relay auto-submit and other assistance paths server-side while sitting, including other tabs. Stage late paper separately as unverified. Never let late saves replace frozen work.
 3. Grade frozen originals through the shared evidence path, idempotently and atomically. No hardcoded `independent` or `exam` from timing alone. Distinguish missing, incomplete and observed pacing failure. Retry failed grading without duplicating credit. Preserve evidence through disputes. Show timed vs extension vs assisted recovery, source-linked first lost step and next checks. Connect MP9 calibration.
 
+4. Connect [MP9f weekly review](course-intelligence.md#keeping-advanced-work-in-review) to cumulative timed sets. Include older, multi-step work at the supported exam demand. If a short quiz only samples components, keep the complete problem outstanding for a longer sitting. Compare timed results with the pre-sitting snapshot and route recurring lost points into targeted practice and a delayed full retest.
+5. For a returned graded exam the learner supplies, link lost marks to the original work and instructor feedback. Separate recorded marks from estimated explanations. Compare matched skills against an actual pre-exam snapshot if available; otherwise show the comparison as unknown. Use discrepancies to adjust the next plan. A returned paper is familiar material; importing it grants no automatic credit or schedule changes.
+
 **Pass:** reload, process restart, exact-cutoff save race, duplicate submit, direct API bypass attempts, late attachment, interrupted grading, dispute, export/import and expired sitting restoration. Test short and full formats with the same fixtures. No hints before freeze and no schedule changes from merely sitting.
+
+**Finals acceptance:** pass isolated component questions but lose marks choosing and combining methods on a timed full problem. Verify the next plan targets synthesis and retests it unseen. Repeat with a returned graded paper, with and without a pre-exam snapshot. Neither easy scores nor replaying the returned paper can close the gap.
 
 ## Relay
 

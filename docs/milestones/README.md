@@ -25,6 +25,8 @@
 
 **Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17) and complete semester acceptance before MP10 integration.
 
+**Finals preparation · required, pending implementation and verification:** [MP9f weekly planning and advanced retention](course-intelligence.md#keeping-advanced-work-in-review) must bring back full exam-style problems even during a streak of easy successes. [MP10](semester.md#mp10) tests that ability under time and feeds mock and returned-exam losses into the next plan.
+
 **MP9–MP9f offline verification (2026-12-16):** `./scripts/study run build` passed; `./scripts/study test` 149/149 tests in 19 files; `./scripts/study run test:e2e` 48/48 browser tests. Local commits `ca4d2ba` through `fce2c4a`. Production preview [4317](http://127.0.0.1:4317/). Pi calls scripted; opt-in visual suite and independent review pending.
 
 These packages replace overlapping M10–M13 work, not a second implementation of it. Then finish remaining M12/M13 acceptance gaps and M14 PWA last. M15 stays deferred. [Supernote quick-check](semester.md#relay) is a separately schedulable small change, not part of MP1. Use the [adopted plan](semester.md) over the [original proposal](memory-pedagogy-upgrades.md). After each implementation, update this table, stop for higher-tier independent review and record the result before advancing.
