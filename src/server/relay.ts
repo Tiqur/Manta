@@ -561,6 +561,7 @@ export function registerRelay(
       }
       if (!(await claim())) {
         state.phase = 'conflict'
+        state.lastError = 'room owned by another receiver'
         running = false
         return
       }
@@ -571,6 +572,7 @@ export function registerRelay(
       return
     }
     state.phase = 'polling'
+    state.lastError = undefined
     while (running) {
       aborter = new AbortController()
       try {
@@ -580,10 +582,12 @@ export function registerRelay(
         })
         if (res.status === 200) {
           const delivery = JSON.parse(await res.text()) as Record<string, unknown>
+          state.lastError = undefined
           await process(delivery)
           continue
         }
         if (res.status === 204) {
+          state.lastError = undefined
           await new Promise((r) => setTimeout(r, 200))
           continue
         }
@@ -596,6 +600,7 @@ export function registerRelay(
         if (res.status === 410) {
           if (!(await claim())) {
             state.phase = 'conflict'
+            state.lastError = 'room owned by another receiver'
             running = false
             break
           }

@@ -152,6 +152,9 @@ test('receiver never steals an owned room', async ({ onTestFinished }) => {
     return status.phase === 'polling'
   }, 'polling after force claim')
   expect(stub.claims).toBeGreaterThan(0)
+  // The previous conflict error must not linger once this receiver is polling.
+  const status = await app.inject('/api/relay/status').then((r) => r.json())
+  expect(status.lastError).toBeNull()
 })
 
 test('stages deliveries once, quarantines malformed, survives restart redelivery', async ({
