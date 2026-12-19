@@ -130,6 +130,7 @@ type TaskRow = {
   done: number
   deadline: string | null
   dismissed?: number
+  mode?: string | null
   complete: boolean
   courseId?: string | null
   kind?: string | null
@@ -649,6 +650,7 @@ export function buildSemesterDossier(
     const courseKey = target?.courseId && courseById.has(target.courseId) ? target.courseId : null
     return [
       `- [${task.id}]${withState ? ` ${task.complete ? 'done' : 'open'}` : ''} ${clip(task.title, 120)}`,
+      task.mode ? `mode:${task.mode}` : null,
       task.targetId ? `target:${task.targetId}` : null,
       task.deadline ? `due:${task.deadline}` : null,
       task.courseId && courseById.has(task.courseId) ? `course:${task.courseId}` : courseKey ? `course:${courseKey}` : null,

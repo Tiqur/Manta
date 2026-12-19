@@ -247,6 +247,7 @@ ask = Button("Ask about this value", @ToAssistant("Why does the parabola change?
           planTitle: 'Ten task test',
           tasks: Array.from({ length: 10 }, (_, i) => ({
             title: `Test task ${i + 1}`,
+            mode: (['first-pass', 'practice', 'check'] as const)[i % 3],
             reason: `Reason ${i + 1}`,
           })),
         }
@@ -627,10 +628,18 @@ test('scratch chat works when active history contains artifact-only assistant me
     await page.getByLabel('Message tutor').fill('start topology lesson')
     await page.getByLabel('Message tutor').press('Enter')
     await expect(page.getByRole('article', { name: 'Suggested lesson: Topology' })).toBeVisible()
+    await page.route('**/api/scratch', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await route.continue()
+    })
     await page.getByTitle('Scratch chat (Ctrl+J)').click()
     await page.getByLabel('Scratch message').fill('private side question')
     await page.getByLabel('Scratch message').press('Enter')
+    await expect(page.locator('.scratch').getByRole('button', { name: 'Stop' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
     await expect(page.locator('.scratch')).toContainText('side answer')
+    await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
     await expect(page.locator('.scratch')).not.toContainText('Could not start this turn')
   } finally {
     app.server.closeAllConnections()
@@ -2182,6 +2191,7 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     await expect(page.getByText('Review these tasks and choose which to add.')).toBeVisible()
     const card = page.getByLabel('Suggested tasks: Ten task test')
     await expect(card).toBeVisible()
+    await expect(card.locator('.taskModeBadge').first()).toBeVisible()
     await expect(card.getByRole('checkbox')).toHaveCount(10)
     await card.getByRole('checkbox', { name: 'Test task 1', exact: true }).uncheck()
     await card.getByRole('button', { name: 'Add selected (9)' }).click()
@@ -2190,8 +2200,10 @@ test('Orchestrator task offers show selectable tasks and add chosen ones to Toda
     expect(today.tasks.map((task: { title: string }) => task.title)).toEqual(
       Array.from({ length: 9 }, (_, i) => `Test task ${i + 2}`),
     )
+    expect(today.tasks[0].mode).toBe('practice')
     const planner = page.getByRole('region', { name: 'Session Plan' })
     await expect(planner.getByText('Test task 2', { exact: true })).toBeVisible()
+    await expect(planner.locator('.taskModeBadge.mode-practice').first()).toBeVisible()
     const dock = (await planner.boundingBox())!
     const chat = (await page.locator('footer .column').boundingBox())!
     expect(dock.width).toBeGreaterThanOrEqual(300)

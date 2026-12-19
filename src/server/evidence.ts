@@ -185,6 +185,7 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
         if (table === 'tasks' && row.position === undefined) row.position = null
+        if (table === 'tasks' && row.mode === undefined) row.mode = null
         if (table === 'targets' && row.excluded === undefined) row.excluded = 0
         if (table === 'section_targets' && row.subsection === undefined) row.subsection = null
         if (table === 'section_targets' && row.sortOrder === undefined) row.sortOrder = null
@@ -215,6 +216,14 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
             row.groupTitle.length > 120)
         )
           invalid('Invalid task group')
+        if (
+          table === 'tasks' &&
+          row.mode !== null &&
+          row.mode !== 'first-pass' &&
+          row.mode !== 'practice' &&
+          row.mode !== 'check'
+        )
+          invalid('Invalid task mode')
         if (table === 'settings' && key === 'studyMemory') {
           if (!validMemory(JSON.parse(String(row.value))) || db.prepare("SELECT 1 FROM turns WHERE status='pending'").get())
             invalid('Invalid study memory or turn in progress')

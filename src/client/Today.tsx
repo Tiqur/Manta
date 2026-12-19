@@ -4,12 +4,14 @@ import { api } from './api.ts'
 import { formatRecordedTime } from './StudyBlocks.tsx'
 import { Prose } from './Prose.tsx'
 import { useConfirm } from './ConfirmDialog.tsx'
-import type { StudyQueueItem } from '../shared/chat.ts'
+import type { StudyQueueItem, TaskMode } from '../shared/chat.ts'
+import { taskModeLabels, taskModes } from '../shared/chat.ts'
 
 type Task = {
   id: string
   title: string
   kind: string | null
+  mode?: TaskMode | null
   groupTitle?: string | null
   reason?: string | null
   deadline: string | null
@@ -52,6 +54,7 @@ export function Today({
   const [editTitle, setEditTitle] = useState('')
   const [editGroup, setEditGroup] = useState('')
   const [editDeadline, setEditDeadline] = useState('')
+  const [editMode, setEditMode] = useState<TaskMode | ''>('')
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const { confirm, dialog } = useConfirm()
@@ -135,6 +138,7 @@ export function Today({
     setEditTitle(task.title)
     setEditGroup(task.groupTitle ?? '')
     setEditDeadline(task.deadline ?? '')
+    setEditMode(task.mode ?? '')
   }
 
   function cancelEdit() {
@@ -150,6 +154,7 @@ export function Today({
     }
     const groupTitle = editGroup.trim() || null
     const deadline = editDeadline || null
+    const mode = editMode || null
     wait(true)
     fail('')
     try {
@@ -159,10 +164,11 @@ export function Today({
         title,
         groupTitle,
         deadline,
+        mode,
       })
       setTasks((items) =>
         items?.map((item) =>
-          item.id === task.id ? { ...item, title, groupTitle, deadline } : item,
+          item.id === task.id ? { ...item, title, groupTitle, deadline, mode } : item,
         ),
       )
       setEditingId(null)
@@ -296,6 +302,21 @@ export function Today({
                 />
               </label>
               <label className="planEditField">
+                <span>Mode</span>
+                <select
+                  aria-label="Task mode"
+                  value={editMode}
+                  onChange={(e) => setEditMode(e.target.value as TaskMode | '')}
+                >
+                  <option value="">No mode</option>
+                  {taskModes.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {taskModeLabels[mode]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="planEditField">
                 <span>Deadline</span>
                 <input
                   aria-label="Task deadline"
@@ -331,6 +352,11 @@ export function Today({
                 >
                   <Prose text={task.title} />
                 </button>
+                {task.mode && (
+                  <span className={`taskModeBadge mode-${task.mode}`}>
+                    {taskModeLabels[task.mode]}
+                  </span>
+                )}
                 {task.kind && <span className={`planKindBadge kind-${task.kind}`}>{task.kind}</span>}
               </div>
               {isExpanded && (

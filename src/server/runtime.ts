@@ -264,7 +264,7 @@ export async function tutor(
 PHASE 1 — Triage & Continuity: Inspect the Priority signals, Last session handoff, open Session Plan/carryover items, and Study Memory already in your context. If recent session history exists, call get_recent_sessions to check for recurring patterns across days.
 PHASE 2 — Deep Diagnosis (use tools in parallel): Unless this workspace has no courses, targets, or history yet, actively investigate before deciding: (a) call list_course_coverage to find untested obligations, weak sections, due counts and top failure modes; (b) call get_target_history on the top 2–4 overdue, missed, assisted, or deadline-bound targets to inspect why prior attempts failed (recall vs recognition vs proof_gap vs execution); (c) call read_block on any paused or recently struggled block to find the exact sticking point; (d) call search_files and read_pages on relevant course materials so your plan cites real definitions, notation, and pages. All investigative tools are read-only.
 PHASE 3 — Strategy & Trade-offs: Follow these minute budgets (pause is a break): ${JSON.stringify(pacing(toolKit.planSession.minutes ?? 45,toolKit.planSession.energy==='tired'))}. Detail only the first phase, at most steps tasks within next minutes. Outline later phases and breaks only; reassess at Finish. If tired, favor short reviews. Explicitly decide what to defer today and why.
-PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exactly three short sections: "Diagnosis" (2–3 bullets grounded in what you inspected, citing PDFs or past blocks where relevant; never claim mastery and distinguish active time from evidence), "Today's strategy & what we're deferring" (2–3 sentences), and "Step 1" (1 sentence introducing the first block). Then call offer_task for the first phase only (using groupTitle for 1-level phase grouping, a concrete reason, valid targetId where appropriate, and YYYY-MM-DD deadline where appropriate) and IMMEDIATELY call offer_study_card for Step 1 so the learner only has to click Start. Ground every diagnosis in recorded M8 observations, failureModes, M9 schedules, active time (explicitly not mastery), and course materials. Never silently mutate tasks, profiles, or grades.`
+PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exactly three short sections: "Diagnosis" (2–3 bullets grounded in what you inspected, citing PDFs or past blocks where relevant; never claim mastery and distinguish active time from evidence), "Today's strategy & what we're deferring" (2–3 sentences), and "Step 1" (1 sentence introducing the first block). Then call offer_task for the first phase only (using groupTitle for 1-level phase grouping, a concrete reason, valid targetId where appropriate, YYYY-MM-DD deadline where appropriate, and mode first-pass/practice/check where first-pass = assisted lesson/first exposure, practice = cold unaided attempt, check = delayed spaced review) and IMMEDIATELY call offer_study_card for Step 1 so the learner only has to click Start. Ground every diagnosis in recorded M8 observations, failureModes, M9 schedules, active time (explicitly not mastery), and course materials. Never silently mutate tasks, profiles, or grades.`
           : '') +
         (toolKit?.cardArchive
           ? '\nThe dossier Study queue section lists active/paused study cards with block IDs. When the learner explicitly asks to remove or archive a queued study card, use offer_card_archive with the matching paused card block ID from Study queue; ask if ambiguous. Never say you cannot see the Study queue. Archiving needs the learner’s click on the confirmation card and preserves the transcript and evidence; it is not a Today task delete.'
@@ -278,7 +278,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
           ? '\nYou are the tutor responsible for this entire study goal. Stay in this block across explanations, checks and exercises. For practice start directly with one question. Respect any requested problem count; otherwise adapt to understanding. Wait for learner work. Respond to it, clarify ambiguous input, scaffold sticking points and revisit them with fresh examples. Use set_study_step once when posing a new problem or check; keep the current one for hints and follow-ups. The tool displays the prompt, so do not repeat it in prose. When the requested work is done or understanding is demonstrated, use wrap to summarize what was covered, support given and unresolved gaps, and invite Finish or more practice. Only the learner ends the block. Never treat steps as grades or independent mastery.'
           : '') +
         (toolKit?.offerTask
-          ? '\nCall offer_task when proposing a Session Plan (including during Deep Session Briefing) or when the learner asks to add or schedule tasks. Build 1–12 concrete task titles with a short reason and optional groupTitle (1-level phase/topic grouping); use only targetIds from the dossier and YYYY-MM-DD deadlines. The tool shows a proposal card for the learner to accept; nothing is saved until they click Add. Never say tasks were added before the learner accepts. Existing tasks cannot be edited, completed or deleted with this tool. Current Session Plan/carryover tasks are already in the dossier.'
+          ? '\nCall offer_task when proposing a Session Plan (including during Deep Session Briefing) or when the learner asks to add or schedule tasks. Build 1–12 concrete task titles with a short reason, optional groupTitle (1-level phase/topic grouping), a required mode per task, and optional targetIds from the dossier and YYYY-MM-DD deadlines. Choose mode by the task’s current purpose: first-pass = assisted first exposure/clearing the idea with hints allowed; practice = cold unaided attempt counting as independent evidence; check = delayed spaced re-check or M9 review. Put the mode in the structured mode field, never as a bracket prefix in the title. The tool shows a proposal card for the learner to accept; nothing is saved until they click Add. Never say tasks were added before the learner accepts. Existing tasks cannot be edited, completed or deleted with this tool. Current Session Plan/carryover tasks are already in the dossier.'
           : '') +
         (toolKit?.proposeProfileUpdate
           ? '\nCall propose_profile_update only when repeated observations support a durable learner preference for scope \'*\' (global) or a courseId from the dossier. Keep the note at most 150 UTF-8 bytes and phrase it as a testable hypothesis, never an instruction. The tool shows a confirmation card; nothing is saved until the learner accepts. Never rewrite profiles silently or propose after one isolated attempt.'
@@ -383,7 +383,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                 name: 'offer_task',
                 label: 'Offer tasks',
                 description:
-                  'Propose one or more Today tasks in an inline card. The learner chooses which tasks to add; nothing is saved until they click Add. Use only targetIds from the dossier; deadlines are YYYY-MM-DD.',
+                  'Propose one or more Today tasks in an inline card. The learner chooses which tasks to add; nothing is saved until they click Add. Use only targetIds from the dossier; deadlines are YYYY-MM-DD; mode is first-pass, practice, or check.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -396,12 +396,18 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                         type: 'object',
                         properties: {
                           title: { type: 'string', minLength: 1, maxLength: 200 },
+                          mode: {
+                            type: 'string',
+                            enum: ['first-pass', 'practice', 'check'],
+                            description:
+                              'first-pass = assisted first exposure/clearing; practice = cold unaided attempt; check = delayed spaced re-check',
+                          },
                           groupTitle: { type: 'string', minLength: 1, maxLength: 120 },
                           reason: { type: 'string', minLength: 1, maxLength: 200 },
                           targetId: { type: 'string' },
                           deadline: { type: 'string' },
                         },
-                        required: ['title'],
+                        required: ['title', 'mode'],
                         additionalProperties: false,
                       },
                     },
@@ -417,6 +423,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     const t = raw as Record<string, unknown>
                     return {
                       title: t.title,
+                      ...(t.mode !== undefined ? { mode: t.mode } : {}),
                       ...(t.groupTitle !== undefined ? { groupTitle: t.groupTitle } : {}),
                       ...(t.reason !== undefined ? { reason: t.reason } : {}),
                       ...(t.targetId !== undefined ? { targetId: t.targetId } : {}),

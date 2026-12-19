@@ -3196,6 +3196,26 @@ input[type='checkbox']:disabled {
 .planKindBadge.kind-proof {
   color: var(--accent);
 }
+.taskModeBadge {
+  display: inline-flex;
+  align-items: center;
+  font: 600 9.5px var(--chrome);
+  letter-spacing: 0.02em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  white-space: nowrap;
+}
+.taskModeBadge.mode-first-pass { color: var(--link); }
+.taskModeBadge.mode-practice { color: var(--planning-rail); }
+.taskModeBadge.mode-check { color: var(--gold); }
+.taskOfferTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .planItemDetails {
   margin-top: 6px;
   padding: 7px 9px;
@@ -3256,7 +3276,8 @@ input[type='checkbox']:disabled {
   font: 500 10.5px var(--chrome);
   color: var(--muted);
 }
-.planEditField input {
+.planEditField input,
+.planEditField select {
   width: 100%;
   padding: 5px 8px;
   border-radius: 6px;
@@ -3265,7 +3286,8 @@ input[type='checkbox']:disabled {
   color: var(--text);
   font: 13px var(--reading);
 }
-.planEditField input:focus-visible {
+.planEditField input:focus-visible,
+.planEditField select:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

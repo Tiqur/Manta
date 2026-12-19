@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import type { ToolArtifact } from '../shared/chat.ts'
+import type { ToolArtifact, TaskMode } from '../shared/chat.ts'
 import { randomUUID } from 'node:crypto'
 import { allSchedules, studyDayKey, studyDayStartHour } from './reviews.ts'
 
-export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT, dismissed INTEGER NOT NULL DEFAULT 0) STRICT;
+export const TODAY_SQL = `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, targetId TEXT REFERENCES targets(id), day TEXT NOT NULL, reason TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, deadline TEXT, dismissed INTEGER NOT NULL DEFAULT 0, mode TEXT CHECK(mode IS NULL OR mode IN ('first-pass','practice','check'))) STRICT;
 CREATE TABLE IF NOT EXISTS focus(blockId TEXT PRIMARY KEY REFERENCES blocks(id), taskId TEXT NOT NULL REFERENCES tasks(id), format TEXT NOT NULL CHECK(format IN ('written','recall'))) STRICT;
 CREATE TABLE IF NOT EXISTS study_cards(blockId TEXT PRIMARY KEY REFERENCES blocks(id), parentId TEXT NOT NULL REFERENCES blocks(id), afterOrdinal INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('lesson','problem','check'))) STRICT;
 CREATE TABLE IF NOT EXISTS profiles(scope TEXT PRIMARY KEY, note TEXT NOT NULL) STRICT;
@@ -74,11 +74,22 @@ function taskDate(value: unknown) {
   return value
 }
 
+function taskMode(value: unknown): TaskMode | null {
+  if (value === null || value === undefined || value === '') return null
+  if (value === 'first-pass' || value === 'practice' || value === 'check') return value
+  reject('Invalid task mode')
+}
+
 function editTask(db: DatabaseSync, b: Record<string, unknown>) {
   const id = required(b.id, 128)
   const current = db
-    .prepare('SELECT title,groupTitle,deadline FROM tasks WHERE id=? AND dismissed=0')
-    .get(id) as { title: string; groupTitle: string | null; deadline: string | null } | undefined
+    .prepare('SELECT title,groupTitle,deadline,mode FROM tasks WHERE id=? AND dismissed=0')
+    .get(id) as {
+    title: string
+    groupTitle: string | null
+    deadline: string | null
+    mode: TaskMode | null
+  } | undefined
   if (!current) reject('Unknown task')
   const title = b.title === undefined ? current.title : required(b.title, 200)
   const groupTitle =
@@ -93,10 +104,12 @@ function editTask(db: DatabaseSync, b: Record<string, unknown>) {
       : b.deadline === null || b.deadline === ''
         ? null
         : taskDate(b.deadline)
-  db.prepare('UPDATE tasks SET title=?,groupTitle=?,deadline=? WHERE id=? AND dismissed=0').run(
+  const mode = b.mode === undefined ? current.mode : taskMode(b.mode)
+  db.prepare('UPDATE tasks SET title=?,groupTitle=?,deadline=?,mode=? WHERE id=? AND dismissed=0').run(
     title,
     groupTitle,
     deadline,
+    mode,
     id,
   )
 }
@@ -261,8 +274,9 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
       const deadline = b.deadline ? required(b.deadline) : null
       if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) reject('Invalid date')
       const groupTitle = b.groupTitle ? required(b.groupTitle, 120) : null
+      const mode = taskMode(b.mode)
       db.prepare(
-        'INSERT INTO tasks(id,title,targetId,day,reason,deadline,groupTitle) VALUES(?,?,?,?,?,?,?)',
+        'INSERT INTO tasks(id,title,targetId,day,reason,deadline,groupTitle,mode) VALUES(?,?,?,?,?,?,?,?)',
       ).run(
         randomUUID(),
         required(target?.title ?? b.title),
@@ -271,6 +285,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
         required(b.reason ?? 'Manual'),
         deadline,
         groupTitle,
+        mode,
       )
     } else if (b.action === 'manage') updateTask(db, b.id, b.operation)
     else if (b.action === 'edit') editTask(db, b)

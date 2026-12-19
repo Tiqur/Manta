@@ -463,6 +463,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
           title: 'Quick check: eigenvalue definition',
           groupTitle: 'Phase 1 · Eigenvalues',
           reason: 'Due review with prior recognition miss',
+          mode: 'first-pass',
         },
       })
       expect(addRes.statusCode).toBe(200)
@@ -471,14 +472,21 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       const task = todayRes.json().tasks[0]
       expect(task.groupTitle).toBe('Phase 1 · Eigenvalues')
       expect(task.reason).toBe('Due review with prior recognition miss')
+      expect(task.mode).toBe('first-pass')
 
-      // Shared validators accept groupTitle in task-offer and planSession in Submission
+      // Shared validators accept groupTitle and mode in task-offer and planSession in Submission
       expect(
         isToolArtifact({
           type: 'task-offer',
-          tasks: [{ title: 'Step 1', groupTitle: 'Phase 1', reason: 'Warmup' }],
+          tasks: [{ title: 'Step 1', groupTitle: 'Phase 1', reason: 'Warmup', mode: 'practice' }],
         }),
       ).toBe(true)
+      expect(
+        isToolArtifact({
+          type: 'task-offer',
+          tasks: [{ title: 'Step 1', mode: 'cram' }],
+        }),
+      ).toBe(false)
 
       expect(
         isSubmission({
@@ -546,6 +554,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
           action: 'add',
           title: 'Review eigen-definitions',
           groupTitle: 'Phase 1 · Eigenvalues',
+          mode: 'practice',
           deadline: '2026-12-20',
         },
       })
@@ -568,6 +577,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       expect(archive.evidence.session_digests).toHaveLength(1)
       expect(archive.evidence.tasks[0].groupTitle).toBe('Phase 1 · Eigenvalues')
       expect(archive.evidence.tasks[0].position).toBe(0)
+      expect(archive.evidence.tasks[0].mode).toBe('practice')
 
       const imported = await b.app.inject({ method: 'POST', url: '/api/import', payload: archive })
       expect(imported.statusCode, imported.body).toBe(200)
@@ -590,6 +600,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       expect(tasks[0]).toMatchObject({
         title: 'Review eigen-definitions',
         groupTitle: 'Phase 1 · Eigenvalues',
+        mode: 'practice',
         deadline: '2026-12-20',
         position: 0,
       })
@@ -602,6 +613,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       for (const task of legacy.evidence.tasks) {
         delete task.groupTitle
         delete task.position
+        delete task.mode
       }
       const legacyImport = await c.app.inject({ method: 'POST', url: '/api/import', payload: legacy })
       expect(legacyImport.statusCode, legacyImport.body).toBe(200)
@@ -609,6 +621,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
       expect((await c.app.inject('/api/today')).json().tasks[0]).toMatchObject({
         title: 'Review eigen-definitions',
         groupTitle: null,
+        mode: null,
       })
 
       const tampered = structuredClone(archive)
@@ -654,6 +667,7 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
           title: 'First step revised',
           groupTitle: 'Phase 2 · Practice',
           deadline: '2026-12-24',
+          mode: 'practice',
         },
       })
       expect(edited.statusCode).toBe(200)
@@ -662,23 +676,27 @@ describe('session orchestration, lifecycle & nested Session Plan', () => {
         title: 'First step revised',
         groupTitle: 'Phase 2 · Practice',
         deadline: '2026-12-24',
+        mode: 'practice',
       })
 
       const cleared = await ctx.app.inject({
         method: 'POST',
         url: '/api/today',
-        payload: { action: 'edit', id: second.id, groupTitle: '', deadline: null },
+        payload: { action: 'edit', id: second.id, groupTitle: '', deadline: null, mode: null },
       })
       expect(cleared.statusCode).toBe(200)
       tasks = (await ctx.app.inject('/api/today')).json().tasks
       expect(tasks.find((t: { id: string }) => t.id === second.id)).toMatchObject({
         groupTitle: null,
         deadline: null,
+        mode: null,
       })
 
       for (const bad of [
         { action: 'edit', id: first.id, title: '   ' },
         { action: 'edit', id: first.id, deadline: '2026-02-31' },
+        { action: 'edit', id: first.id, mode: 'cram' },
+        { action: 'add', title: 'Bad mode task', mode: 'cram' },
         { action: 'edit', id: 'missing', title: 'Nope' },
         { action: 'reorder', ids: [first.id, second.id] },
         { action: 'reorder', ids: [first.id, first.id, third.id] },

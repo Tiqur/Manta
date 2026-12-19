@@ -747,6 +747,7 @@ test('task offer artifacts are bounded and resolve target links', () => {
     planTitle: 'Week plan',
     tasks: [{
       title: 'Review limits',
+      mode: 'practice',
       reason: 'Due soon',
       targetId: 'target-1',
       deadline: '2026-12-15',
@@ -754,6 +755,7 @@ test('task offer artifacts are bounded and resolve target links', () => {
   }
   expect(isToolArtifact(good)).toBe(true)
   expect(isToolArtifact({ ...good, tasks: [] })).toBe(false)
+  expect(isToolArtifact({ ...good, tasks: [{ title: 'Task', mode: 'cram' }] })).toBe(false)
   expect(
     isToolArtifact({ ...good, tasks: Array.from({ length: 13 }, (_, i) => ({ title: `Task ${i}` })) }),
   ).toBe(false)

@@ -273,8 +273,16 @@ export type SessionDigest = {
   compiledAt: number | null
   context?: SessionDigestContext
 }
+export const taskModes = ['first-pass', 'practice', 'check'] as const
+export type TaskMode = (typeof taskModes)[number]
+export const taskModeLabels: Record<TaskMode, string> = {
+  'first-pass': 'First pass',
+  practice: 'Practice',
+  check: 'Check',
+}
 export type TaskOfferItem = {
   title: string
+  mode?: TaskMode
   groupTitle?: string
   reason?: string
   targetId?: string
@@ -405,6 +413,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
         const t = task as TaskOfferItem
         return (
           title(t.title, 200) &&
+          (t.mode === undefined || taskModes.includes(t.mode)) &&
           (t.groupTitle === undefined || title(t.groupTitle, 120)) &&
           (t.reason === undefined || title(t.reason, 200)) &&
           (t.targetId === undefined || (!!t.targetId && id(t.targetId))) &&

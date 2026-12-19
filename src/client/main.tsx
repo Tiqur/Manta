@@ -60,6 +60,7 @@ import {
   type TaskOffer,
   type ProfileOffer,
   type TurnAttachment,
+  taskModeLabels,
 } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
@@ -110,7 +111,12 @@ function TaskOfferCard({
       <article className="studyCard taskOffer" aria-label={`Suggested task: ${task.title}`}>
         <div>
           <small>Suggested task</small>
-          <strong className="taskOfferTitle">{task.title}</strong>
+          <div className="taskOfferTitleRow">
+            <strong className="taskOfferTitle">{task.title}</strong>
+            {task.mode && (
+              <span className={`taskModeBadge mode-${task.mode}`}>{taskModeLabels[task.mode]}</span>
+            )}
+          </div>
           {task.reason && <p className="taskOfferReason">{task.reason}</p>}
           {task.deadline && <small>Due {task.deadline}</small>}
         </div>
@@ -154,7 +160,14 @@ function TaskOfferCard({
                 }
               />
               <span>
-                <span className={added !== null ? 'taskOfferDone' : undefined}>{task.title}</span>
+                <span className={added !== null ? 'taskOfferDone' : undefined}>
+                  {task.title}
+                </span>{' '}
+                {task.mode && (
+                  <span className={`taskModeBadge mode-${task.mode}`}>
+                    {taskModeLabels[task.mode]}
+                  </span>
+                )}
                 {task.reason && <small>{task.reason}</small>}
                 {task.deadline && <small>Due {task.deadline}</small>}
               </span>
@@ -1314,6 +1327,7 @@ function App() {
       await api('today', {
         action: 'add',
         title: task.title,
+        ...(task.mode ? { mode: task.mode } : {}),
         ...(task.groupTitle ? { groupTitle: task.groupTitle } : {}),
         ...(task.targetId ? { targetId: task.targetId } : {}),
         ...(task.deadline ? { deadline: task.deadline } : {}),
@@ -1335,6 +1349,9 @@ function App() {
   useEffect(() => setTarget(''), [personal.active?.id])
   const retry = personal.retry
   const [busy, wait] = useState(false)
+  const [sideBusy, waitSide] = useState(false)
+  const [sideError, sideFail] = useState('')
+  const sidePending = useRef<AbortController | null>(null)
   const [scratch, openScratch] = useState(false)
   const [side, sideSet] = useState<Message[]>([])
   const scratchFreeze = useRef<{ key: string; base: { role: string; text: string }[] } | null>(null)
@@ -1768,7 +1785,7 @@ function App() {
   async function send(input: string, temp = false, intent: 'message' | 'hint' = 'message', withoutPages = false, editTurnId?: string) {
     const pendingUploads =
       !demo && !temp && intent === 'message' && !editTurnId ? chatUploadsRef.current : []
-    if (busy || addingTask || (!input.trim() && !pendingUploads.length) || !personal.ready) return
+    if ((temp ? sideBusy : busy) || (!temp && addingTask) || (!input.trim() && !pendingUploads.length) || !personal.ready) return
     const addTask =
       !demo &&
       !temp &&
@@ -1869,9 +1886,15 @@ function App() {
     }
     const messages: Message[] = [...base, ...(temp ? side : []), user]
     const controller = new AbortController()
-    pending.current = controller
-    fail('')
-    wait(true)
+    if (temp) sidePending.current = controller
+    else pending.current = controller
+    if (temp) {
+      sideFail('')
+      waitSide(true)
+    } else {
+      fail('')
+      wait(true)
+    }
     let tempAnswer = ''
     if (temp) noteSet('')
     else if (intent === 'message') type('')
@@ -1918,7 +1941,10 @@ function App() {
         setScratchImages([])
       }
     } catch (e) {
-      if (!controller.signal.aborted) fail((e as Error).message)
+      if (!controller.signal.aborted) {
+        if (temp) sideFail((e as Error).message)
+        else fail((e as Error).message)
+      }
       if (temp) {
         sideSet((s) => s.slice(0, -2))
         noteSet(input)
@@ -1927,8 +1953,13 @@ function App() {
         if (intent === 'message') type(input)
       }
     } finally {
-      wait(false)
-      pending.current = null
+      if (temp) {
+        waitSide(false)
+        sidePending.current = null
+      } else {
+        wait(false)
+        pending.current = null
+      }
     }
   }
   async function finishStudy() {
@@ -1970,6 +2001,7 @@ function App() {
   )
   function composer(temp = false) {
     const text = temp ? note : draft
+    const composerBusy = temp ? sideBusy : busy
     return (
       <form
         className="composer"
@@ -1985,6 +2017,11 @@ function App() {
         }}
         onSubmit={(e) => {
           e.preventDefault()
+          if (temp) {
+            if (sideBusy) sidePending.current?.abort()
+            else void send(text, true)
+            return
+          }
           if (busy && personal.stopper) personal.stopper()
           else if (busy) pending.current?.abort()
           else void send(text, temp)
@@ -2045,7 +2082,7 @@ function App() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              if (!busy) void send(text, temp)
+              if (!composerBusy) void send(text, temp)
             }
           }}
           onBlur={() => {
@@ -2107,12 +2144,12 @@ function App() {
             )}
           </div>
           <button
-            aria-label={busy ? 'Stop' : 'Send'}
+            aria-label={composerBusy ? 'Stop' : 'Send'}
             className="send"
             onMouseDown={(e) => e.preventDefault()}
-            disabled={!personal.ready || (!busy && !text.trim() && (temp || chatUploads.length === 0))}
+            disabled={!personal.ready || (!composerBusy && !text.trim() && (temp || chatUploads.length === 0))}
           >
-            {busy ? <Square size={14} /> : <ArrowUp />}
+            {composerBusy ? <Square size={14} /> : <ArrowUp />}
           </button>
         </div>
       </form>
@@ -3408,7 +3445,7 @@ function App() {
               ))}
             </div>
           )}
-          {error && <p role="alert">{error}</p>}
+          {sideError && <p role="alert">{sideError}</p>}
           {composer(true)}
           <label className="row" style={{ gap: 6, alignItems: 'center', fontSize: 12 }}>
             <input
@@ -3443,7 +3480,7 @@ function App() {
           <div className="row between">
             <span className="row" style={{ gap: 6 }}>
               <button
-                disabled={busy || !side.length}
+                disabled={sideBusy || !side.length}
                 title="Copy the last scratch reply into the main draft (nothing is sent)"
                 onClick={() => {
                   const last = [...side]
@@ -3455,7 +3492,7 @@ function App() {
                 Import last reply
               </button>
               <button
-                disabled={demo || busy || !side.length}
+                disabled={demo || sideBusy || busy || !side.length}
                 title="Save this scratch conversation as its own paused block"
                 onClick={async () => {
                   try {
@@ -3474,19 +3511,20 @@ function App() {
                         .slice(0, 16000),
                     })
                     await personal.reload()
-                    fail('Scratch saved as a paused block.')
+                    sideFail('Scratch saved as a paused block.')
                   } catch {
-                    fail('Could not save scratch as a block.')
+                    sideFail('Could not save scratch as a block.')
                   }
                 }}
               >
                 Save as block
               </button>
               <button
-                disabled={busy}
+                disabled={sideBusy}
                 onClick={() => {
                   noteSet('')
                   sideSet([])
+                  sideFail('')
                   setScratchImages([])
                   scratchFreeze.current = null
                   openScratch(false)
@@ -3497,10 +3535,11 @@ function App() {
             </span>
             {demo && (
               <button
-                disabled={busy || !side.length}
+                disabled={sideBusy || !side.length}
                 onClick={() => {
                   for (const m of side) add(m)
                   sideSet([])
+                  sideFail('')
                   openScratch(false)
                 }}
               >
