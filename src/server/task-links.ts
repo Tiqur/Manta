@@ -19,7 +19,7 @@ export function taskLinks(db: DatabaseSync, input: unknown, now = Date.now()) {
       task.targetId = saved.targetId ? String(saved.targetId) : undefined
       task.deadline = saved.deadline ? String(saved.deadline) : undefined
       task.groupTitle = saved.groupTitle ? String(saved.groupTitle) : undefined
-      task.mode = saved.mode === 'first-pass' || saved.mode === 'practice' || saved.mode === 'check' ? saved.mode : undefined
+      if (saved.mode === 'first-pass' || saved.mode === 'practice' || saved.mode === 'check') task.mode = saved.mode
     }
     if (task.targetId && !lookup.get(task.targetId)) invalid()
   }

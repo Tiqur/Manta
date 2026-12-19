@@ -33,6 +33,8 @@ Session reset (schema v24): the live Study Queue shows only cards belonging to t
 
 Session agendas (v25): a plan references persistent to-dos by ID, with session-local membership and order. A new session never inherits that membership. Remove from plan only unschedules; completion and edits still apply to the underlying to-do. Unscheduled open to-dos remain available to the learner and planner; a planner proposal can link one without copying it. Closing freezes only that session’s plan, including plan-only sessions; older digests remain labeled Today at close. The one-time upgrade preserves the checklist already visible in the live session without rewriting old digests.
 
+An accepted proposal can classify a reused to-do if its mode is unset, but never overwrites an existing mode. Older proposals without a mode ask the learner to pick one before adding. Plan titles remain neutral; the mode badge and the row’s short left border carry the color.
+
 **Discuss first** persists a planning phase by session ID in settings. The Orchestrator can consult materials and history; no study offers, task mutations, assessment capture, Scratch, automatic relay submission, active study timer or starting/resuming work. Discussion turns skip the compile barrier. **Build plan & begin** runs the briefing and switches phases at successful completion, not dispatch. **Start without a plan** preserves the draft and switches immediately. The normal welcome-screen planning action still runs a single briefing. Active study only shows Replan in Session Plan. Live sidebar blocks are one level below their session.
 
 Future agents modifying sessions, planning, or history MUST preserve these invariants:

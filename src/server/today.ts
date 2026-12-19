@@ -308,9 +308,10 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
           task.deadline ? taskDate(task.deadline) : null,task.groupTitle ? required(task.groupTitle,120) : null,taskMode(task.mode))
       if (session) includeTask(db,session,taskId)
     }
-    function schedule(id: string, session: string) {
+    function schedule(id: string, session: string, mode?: TaskMode) {
       const task = taskState(db,clock()).tasks.find(t=>t.id===id && !t.complete)
       if (!task || (task.targetId && !db.prepare('SELECT 1 FROM scoped_targets WHERE id=?').get(task.targetId))) reject('To-do unavailable')
+      if (mode) db.prepare('UPDATE tasks SET mode=? WHERE id=? AND mode IS NULL').run(mode,id)
       includeTask(db,session,id)
     }
     if (b.action === 'profile') {
@@ -324,7 +325,7 @@ export function registerToday(app: FastifyInstance, db: DatabaseSync, clock: () 
       const offer = {type:'task-offer',tasks:b.tasks}
       if (!sessionId || !isToolArtifact(offer) || offer.type !== 'task-offer') reject('Invalid plan')
       for (const task of offer.tasks) {
-        if (task.taskId) schedule(task.taskId,sessionId)
+        if (task.taskId) schedule(task.taskId,sessionId,task.mode)
         else add({...task,reason:task.reason ?? 'Suggested by tutor'},sessionId)
       }
     } else if (b.action === 'schedule' && sessionId) schedule(required(b.id,128),sessionId)

@@ -122,8 +122,8 @@ export async function fixture() {
         type: 'task-offer' as const,
         planTitle: '45-minute eigenvalues session',
         tasks: [
-          { title: archivedPlanFixtureTask, groupTitle: 'Phase 1 · Warmup', reason: 'Due review today' },
-          { title: 'Prove the diagonalizability criterion', groupTitle: 'Phase 2 · Proof', reason: 'Builds on the definition' },
+          { title: archivedPlanFixtureTask, groupTitle: 'Phase 1 · Warmup', reason: 'Due review today', mode: 'check' as const },
+          { title: 'Prove the diagonalizability criterion', groupTitle: 'Phase 2 · Proof', reason: 'Builds on the definition', mode: 'practice' as const },
         ],
       }
       toolKit.offerTask?.(plan)

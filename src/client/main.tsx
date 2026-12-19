@@ -62,6 +62,7 @@ import {
   type ProfileOffer,
   type TurnAttachment,
   taskModeLabels,
+  taskModes,
 } from '../shared/chat.ts'
 import { demo, usePersonal } from './personal.ts'
 import { parseRoleOverrides, resolveRoleChoice } from './model-choice.ts'
@@ -92,9 +93,18 @@ function TaskOfferCard({
   const [busy, setBusy] = useState(false)
   const [added, setAdded] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [modes, setModes] = useState<Partial<Record<number, TaskOffer['tasks'][number]['mode']>>>({})
+  const withMode = (task: TaskOffer['tasks'][number], index: number) => ({ ...task, mode: task.mode ?? modes[index] })
+  const modePicker = (task: TaskOffer['tasks'][number], index: number) => !task.mode && onAddTasks && added === null && (
+    <select className="taskOfferMode" aria-label={`Mode for ${task.title}`} value={modes[index] ?? ''} disabled={busy}
+      onChange={e => setModes(current => ({ ...current, [index]: taskModes.find(mode => mode === e.target.value) }))}>
+      <option value="">Choose mode</option>
+      {taskModes.map(mode => <option key={mode} value={mode}>{taskModeLabels[mode]}</option>)}
+    </select>
+  )
   const single = offer.tasks.length === 1 && !offer.planTitle
   async function add(tasks: TaskOffer['tasks']) {
-    if (!onAddTasks || busy || !tasks.length) return
+    if (!onAddTasks || busy || !tasks.length || tasks.some(task => !task.mode)) return
     setBusy(true)
     setError('')
     try {
@@ -120,11 +130,12 @@ function TaskOfferCard({
           </div>
           {task.reason && <p className="taskOfferReason">{task.reason}</p>}
           {task.deadline && <small>Due {task.deadline}</small>}
+          {modePicker(task, 0)}
         </div>
         <button
           className="primary"
-          disabled={!onAddTasks || busy || added !== null}
-          onClick={() => void add([task])}
+          disabled={!onAddTasks || busy || added !== null || !withMode(task, 0).mode}
+          onClick={() => void add([withMode(task, 0)])}
         >
           {added !== null ? 'Added to Session Plan' : busy ? 'Adding…' : 'Add to Session Plan'}
         </button>
@@ -132,7 +143,7 @@ function TaskOfferCard({
       </article>
     )
   }
-  const chosen = offer.tasks.filter((_, i) => selected.has(i))
+  const chosen = offer.tasks.map(withMode).filter((_, i) => selected.has(i))
   return (
     <article
       className="studyCard taskOffer taskOfferPlan"
@@ -173,6 +184,7 @@ function TaskOfferCard({
                 {task.deadline && <small>Due {task.deadline}</small>}
               </span>
             </label>
+            {modePicker(task, i)}
           </li>
         ))}
       </ul>
@@ -182,7 +194,7 @@ function TaskOfferCard({
         ) : (
           <button
             className="primary"
-            disabled={!onAddTasks || busy || !chosen.length}
+            disabled={!onAddTasks || busy || !chosen.length || chosen.some(task => !task.mode)}
             onClick={() => void add(chosen)}
           >
             {busy ? 'Adding…' : `Add selected (${chosen.length})`}

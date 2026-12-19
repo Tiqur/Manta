@@ -272,7 +272,7 @@ export function Today({
     const hasDetails = !!(task.reason || task.deadline || task.schedule?.lastFailureMode || task.kind || task.mode)
 
     return (
-      <li key={task.id} className={`planItem ${statusClass}`}>
+      <li key={task.id} className={`planItem ${statusClass}${task.mode ? ` planMode-${task.mode}` : ''}`}>
         {task.targetId ? (
           <span
             className={`planStatusMark ${task.complete ? 'done' : isOverdue ? 'overdue' : ''}`}
