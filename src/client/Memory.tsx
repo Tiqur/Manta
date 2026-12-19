@@ -3,6 +3,7 @@ import { api } from './api.ts'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { archiveLimit, maxNotes, maxNoteLength, memoryLimit, type StudyMemory } from '../shared/memory.ts'
 import type { SessionDigest } from '../shared/chat.ts'
+import { Prose } from './Prose.tsx'
 
 type Overview = {
   counts: { turns: number; blocks: number; skills: number; observations: number }
@@ -17,24 +18,28 @@ export function MemoryPage({
   onRetryDigest,
   canRetry,
   onViewBlock,
+  archiveOnly = false,
+  otherSessions = [],
 }: {
   onBack: () => void
   onRetryDigest?: (id: string) => Promise<void> | void
   canRetry?: boolean
   onViewBlock?: (id: string) => void
+  archiveOnly?: boolean
+  otherSessions?: {id: string; title: string; status: string}[]
 }) {
   const page = useRef<HTMLDialogElement>(null)
   const [overview, setOverview] = useState<Overview>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     page.current?.showModal()
-    void api('study-memory/overview').then(setOverview).catch(() => setFailed(true))
-  }, [])
+    if (!archiveOnly) void api('study-memory/overview').then(setOverview).catch(() => setFailed(true))
+  }, [archiveOnly])
   const last = overview?.latest
-  return <dialog ref={page} className="memoryPage" onCancel={onBack} aria-label="Study memory">
+  return <dialog ref={page} className="memoryPage" onCancel={onBack} aria-label={archiveOnly ? 'Past sessions' : 'Study memory'}>
     <div className="memoryContent">
       <button className="memoryBack" onClick={onBack}><ArrowLeft size={16} /> Back to chat</button>
-      <h1>Memory</h1>
+      {!archiveOnly && <><h1>Memory</h1>
       {overview && <div className="memoryStats">
         {([
           ['Saved exchanges', overview.counts.turns], ['Study blocks', overview.counts.blocks],
@@ -65,11 +70,18 @@ export function MemoryPage({
           </>}
         </section>
       </div>
+      </>}
       <SessionArchivePanel
         onRetryDigest={onRetryDigest}
         canRetry={canRetry}
         onViewBlock={onViewBlock}
       />
+      {archiveOnly && otherSessions.length > 0 && <details className="memorySessions">
+        <summary>Other saved sessions</summary>
+        {otherSessions.map(session => <button key={session.id} className="parked" onClick={() => onViewBlock?.(session.id)}>
+          <Prose text={session.title} /><small>{session.status}</small>
+        </button>)}
+      </details>}
     </div>
   </dialog>
 }
@@ -271,7 +283,7 @@ function SessionArchivePanel({
             return (
               <article key={d.sessionId} className="memoryItem sessionDigestCard">
                 <div className="row between">
-                  <strong>{d.title}</strong>
+                  <strong><Prose text={d.title} /></strong>
                   <small className={`digestState state-${d.state}`}>
                     {d.state === 'ending'
                       ? 'compiling…'
@@ -344,6 +356,7 @@ function SessionArchivePanel({
                   {d.summary.childBlocks.length} study block(s) · {mins}m active · {obs.independent} independent / {obs.assisted} assisted / {obs.missed} missed
                   {d.summary.failureModes.length ? ` · friction: ${d.summary.failureModes.join(', ')}` : ''}
                 </small>
+                {onViewBlock && <button type="button" aria-label={`Open session: ${d.title}`} onClick={() => onViewBlock(d.sessionId)}>Open session</button>}
               </article>
             )
           })}

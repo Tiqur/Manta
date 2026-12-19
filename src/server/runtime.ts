@@ -343,6 +343,9 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     targetIds: { type: 'array', items: { type: 'string' }, maxItems: 32 },
                     topic: { type: 'string', minLength: 1, maxLength: 4000 },
                     brief: { type: 'string', minLength: 1, maxLength: 4000 },
+                    carryover: { type: 'object', description: 'Optional reference to a card in a closed session. Omit when not relevant. Resume only an eligible paused guided lesson, keeping its saved work. Adapt starts a fresh card with your new topic/brief, without transferring answers or credit. Never resume a finished card or call old practice a fresh check.', properties: {
+                      blockId: { type: 'string' }, action: { type: 'string', enum: ['resume', 'adapt'] },
+                    }, required: ['blockId','action'], additionalProperties: false },
                   },
                   required: ['kind', 'topic'],
                   additionalProperties: false,
@@ -359,6 +362,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     courseId: args.courseId,
                     taskId: args.taskId,
                     targetIds: args.targetIds,
+                    ...(args.carryover !== undefined ? { carryover: args.carryover } : {}),
                   }
                   if (!isToolArtifact(artifact)) throw Error('Invalid study card')
                   toolKit.offerStudyCard!(artifact)

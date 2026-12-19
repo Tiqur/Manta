@@ -30,6 +30,7 @@ import type { tutor, tutorModels } from './runtime.ts'
 import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
 import { cardLinks } from './card-links.ts'
+import { validateCarryover } from './carryover.ts'
 import { taskLinks } from './task-links.ts'
 import { profileLinks } from './profile-links.ts'
 import { makePlanningTools, makePlanStepDescriber } from './planning-tools.ts'
@@ -167,7 +168,7 @@ export function registerChat(
     const timing = estimateDossierTokens(dynamic) < limit/2 ? dynamic : ''
     const courses=policy.planner?courseContext(store.db):''
     const notes=timing+(estimateDossierTokens(courses)<limit/4?courses:'')
-    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{capacity:s.planSession?.capacity,availableMinutes:s.planSession?.minutes??remaining?.minutes,contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
+    const dossier = policy.planner && limit > 0 ? buildSemesterDossier(store.db,now,{sessionId:s.blockId,capacity:s.planSession?.capacity,availableMinutes:s.planSession?.minutes??remaining?.minutes,contextWindow:window,budget:limit-estimateDossierTokens(notes)})+notes : undefined
     const input = policy.cold ? {topic:start.topic,problem,history:[]} : {...start,dossier}
     const chat = buildContextChat(model,input,s,images)
     const kept = chat.messages.filter(m=>m.role==='user').length-1
@@ -449,7 +450,11 @@ export function registerChat(
               // Offers stay available across a block's life, but never during a cold attempt.
               offerStudyCard:
                 policy?.planner && !discussing
-                  ? (offer) => cardLinks(store.db, offer)
+                  ? (offer) => {
+                    if (offer.type !== 'study-card') throw Error('Invalid study card')
+                    validateCarryover(store.db, accepted!.blockId, offer)
+                    return cardLinks(store.db, offer)
+                  }
                   : undefined,
               offerTask:
                 policy?.planner && !discussing

@@ -186,6 +186,15 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
         if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
         if (table === 'tasks' && row.position === undefined) row.position = null
         if (table === 'tasks' && row.mode === undefined) row.mode = null
+        if (table === 'study_cards') {
+          row.sourceBlockId ??= null
+          row.carryAction ??= null
+          if (row.sourceBlockId !== null || row.carryAction !== null) {
+            const source = db.prepare('SELECT parentId,kind FROM study_cards WHERE blockId=?').get(field(row.sourceBlockId,128))
+            if (!source || source.parentId === row.parentId || (row.carryAction !== 'adapt' && (row.carryAction !== 'resume' || source.kind !== 'lesson' || row.kind !== 'lesson')))
+              invalid('Invalid study card carryover')
+          }
+        }
         if (table === 'targets' && row.excluded === undefined) row.excluded = 0
         if (table === 'section_targets' && row.subsection === undefined) row.subsection = null
         if (table === 'section_targets' && row.sortOrder === undefined) row.sortOrder = null

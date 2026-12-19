@@ -255,7 +255,7 @@ test('v21 databases upgrade to v22 with exclusion and section ordering columns',
     await app.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(23)
+  expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(24)
   expect(
     (store.db.prepare('PRAGMA table_info(targets)').all() as { name: string }[]).some(
       (column) => column.name === 'excluded',

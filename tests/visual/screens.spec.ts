@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fixture } from './fixture.ts'
+import { chatWidthVariants, fixture } from './fixture.ts'
 import { resetShots, shot, writeGallery } from './support.ts'
 
 /**
@@ -85,6 +85,11 @@ test('desktop surfaces', async ({ page, browser }) => {
   await expect(page.getByRole('slider').first()).toBeVisible()
   await expect(page.getByText(/stays parallel/)).toBeVisible()
   await shot(page, 'desktop/03-chat')
+  for (const width of chatWidthVariants) {
+    const style = await page.addStyleTag({content:`.column { max-width: ${width}px; }`})
+    await shot(page, `desktop/03-chat-width-${width}`)
+    await style.evaluate(element => element.parentNode?.removeChild(element))
+  }
 
   await page.getByTitle('Toggle sidebar').click()
   await shot(page, 'desktop/04-sidebar-collapsed')
@@ -136,7 +141,7 @@ test('desktop surfaces', async ({ page, browser }) => {
   const card = page.locator('.blockHeader').filter({ hasText: 'Compactness' })
   await expect(card).toContainText('Compactness')
   await expect(card).toContainText('open-cover definition')
-  await expect(page.locator('.liveSession .sideChildItem.selected')).toContainText('Compactness')
+  await expect(page.locator('.liveSession > button.selected')).toBeVisible()
   await shot(page,'desktop/06b-session-child')
 
   await send(page, 'Try an open cover of [0,1] I could inspect.')
@@ -400,8 +405,9 @@ test('session orchestration surfaces', async ({ page }) => {
     await shot(page, 'session/02c-new-session-confirm')
     await confirm.getByRole('button', { name: 'End & start new' }).click()
     await expect(page.getByRole('region', { name: 'Start session briefing' })).toBeVisible()
-    const closed = page.locator('aside .sideHistory .sideClosedItem')
-    await expect(closed).toContainText('Eigenvalues Review')
+    await page.getByRole('button', { name: 'Past sessions', exact: true }).click()
+    const closed = page.getByRole('dialog', { name: 'Past sessions', exact: true }).getByRole('button', { name: 'Open session: Eigenvalues Review' })
+    await expect(closed).toBeVisible()
     await shot(page, 'session/03-closed-history')
     await closed.click()
     await expect(page.locator('.viewingHeader')).toContainText('Closed session (read-only)')

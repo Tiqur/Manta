@@ -15,7 +15,7 @@ import type {
   Turn,
   TurnAttachment,
 } from '../shared/chat.ts'
-import { lessonOpening, legacyOpening } from '../shared/chat.ts'
+import { lessonOpening, legacyOpening, parseArtifacts } from '../shared/chat.ts'
 import { formatMinutes } from '../shared/pacing.ts'
 
 const recapPrompt = 'Debrief the study block just finished using the recorded study data. Suggest one next step. Do not infer mastery or invent observations.'
@@ -50,9 +50,12 @@ type Snapshot = {
     status: string
     assignmentId?: string | null
     partOrdinal?: number | null
+    sourceBlockId?: string | null
+    carryAction?: 'resume' | 'adapt' | null
   }[]
   assignments?: Assignment[]
   studyQueue?: StudyQueueItem[]
+  continuedStep?: string
   blocks: Summary[]
   activeId: string | null
   staleDay?: string
@@ -409,7 +412,7 @@ export function usePersonal(
       await load().catch(() => {})
     }
   }
-  async function startCard({ kind, topic, brief, courseId, targetIds, taskId, parts,difficulty }: import('../shared/chat').CardOffer) {
+  async function startCard({ kind, topic, brief, courseId, targetIds, taskId, parts,difficulty,carryover }: import('../shared/chat').CardOffer) {
     if (!(await flush()) || conflictRef.current) return false
     const active = activeRef.current
     try {
@@ -436,6 +439,7 @@ export function usePersonal(
           ...(brief ? { cardBrief: brief } : {}),
           mode: kind === 'lesson' ? 'learn' : 'practice',
           cardKind: kind,
+          carryover,
           difficulty,
           courseId, targetIds, taskId,
           format: taskId ? (kind === 'check' ? 'recall' : 'written') : undefined,
@@ -936,7 +940,8 @@ export function usePersonal(
       ),
       ...preview,
     ],
-    currentStep: state?.turns.flatMap(t => t.artifacts ?? []).filter(a => a.type === 'study-step').at(-1),
+    currentStep: state?.turns.flatMap(t => t.artifacts ?? []).filter(a => a.type === 'study-step').at(-1) ??
+      parseArtifacts(state?.continuedStep)?.find(a => a.type === 'study-step'),
     cards: cards
       .filter((c) => c.parentId === activeId)
       .map((c) => ({

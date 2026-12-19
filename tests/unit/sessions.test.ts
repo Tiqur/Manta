@@ -177,6 +177,36 @@ function addTurn(
     )
 }
 
+it('links adapted work without copying draft or context and rejects duplicate guided continuations', async () => {
+  const ctx = setup()
+  const {app,store} = ctx
+  const post = (payload: object) => app.inject({method:'POST',url:'/api/blocks',payload})
+  try {
+    addBlock(ctx,'old','Old','finished')
+    addBlock(ctx,'new','New','active')
+    addChild(ctx,'lesson','old','Old guided work','paused',0,'lesson')
+    addChild(ctx,'solved','old','Old completed work','finished',0)
+    store.db.exec("UPDATE blocks SET draft='private draft',problem='Original prompt',mode='learn' WHERE id='lesson'")
+    addTurn(ctx,'lesson','original-turn',1,'original question','original answer')
+    expect(store.workspace().studyQueue).toEqual([])
+    const payload = {title:'New objective',problem:'New prompt',mode:'learn',cardKind:'lesson',parent:'new',parentRevision:0}
+    const adapt = await post({...payload,id:'adapted',carryover:{action:'adapt',blockId:'solved'}})
+    expect(adapt.statusCode, adapt.body).toBe(200)
+    expect(adapt.json()).toMatchObject({problem:'New prompt',draft:''})
+    expect(store.contextRows('adapted',false,store.clock()).history).toEqual([])
+    await app.inject({method:'PATCH',url:'/api/blocks/adapted',payload:{action:'finish',revision:0}})
+    const next = () => ({...payload,parentRevision:store.workspace().active?.revision,carryover:{action:'resume',blockId:'lesson'}})
+    const request = {...next(),id:'continued'}
+    const resume = await post(request)
+    expect(resume.statusCode, resume.body).toBe(200)
+    expect(resume.json()).toMatchObject({problem:'Original prompt',draft:'private draft',assistanceUsed:1})
+    expect((await post(request)).statusCode).toBe(200)
+    await app.inject({method:'PATCH',url:'/api/blocks/continued',payload:{action:'pause',revision:0}})
+    expect((await post({...next(),id:'duplicate'})).statusCode).toBe(409)
+    expect(store.db.prepare("SELECT parentId FROM study_cards WHERE blockId='lesson'").get()?.parentId).toBe('old')
+  } finally { await ctx.cleanup() }
+})
+
 function observe(
   ctx: ReturnType<typeof setup>,
   row: {

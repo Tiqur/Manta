@@ -234,7 +234,7 @@ function rollupSummary(rollup: Rollup) {
 export function buildSemesterDossier(
   db: DatabaseSync,
   now: number,
-  opts: { contextWindow?: number; activeCourseId?: string | null; budget?: number; availableMinutes?: number;capacity?:number } = {},
+  opts: { sessionId?: string; contextWindow?: number; activeCourseId?: string | null; budget?: number; availableMinutes?: number;capacity?:number } = {},
 ): string {
   const startHour = studyDayStartHour(db)
   const today = studyDayKey(now, startHour)
@@ -317,15 +317,15 @@ export function buildSemesterDossier(
 
   const queueRows = db
     .prepare(
-      `SELECT b.id AS blockId,b.title,b.status,b.elapsedMs,sc.kind,l.courseId AS courseId,
+      `SELECT b.id AS blockId,b.title,b.status,b.elapsedMs,sc.kind,sc.parentId,l.courseId AS courseId,
               ap.assignmentId AS assignmentId
        FROM study_cards sc JOIN blocks b ON b.id=sc.blockId
        LEFT JOIN card_links l ON l.blockId=b.id
        LEFT JOIN assignment_parts ap ON ap.blockId=b.id
-       WHERE b.archivedAt IS NULL AND b.status IN ('active','paused')
+       WHERE b.archivedAt IS NULL AND b.status IN ('active','paused') AND (? IS NULL OR sc.parentId=?)
        ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END,b.updatedAt DESC,sc.rowid DESC`,
     )
-    .all() as {
+    .all(opts.sessionId ?? null, opts.sessionId ?? null) as {
       blockId: string
       title: string
       status: string
@@ -334,6 +334,12 @@ export function buildSemesterDossier(
       courseId: string | null
       assignmentId: string | null
     }[]
+  const carryoverRows = opts.sessionId ? db.prepare(`SELECT b.id,b.title,c.kind FROM study_cards c
+    JOIN blocks b ON b.id=c.blockId JOIN blocks p ON p.id=c.parentId
+    WHERE p.status='finished' AND c.parentId<>? AND b.status='paused' AND b.archivedAt IS NULL
+      AND NOT EXISTS (SELECT 1 FROM study_cards n JOIN blocks nb ON nb.id=n.blockId
+        WHERE (n.parentId=? OR n.carryAction='resume') AND n.sourceBlockId=c.blockId AND nb.archivedAt IS NULL)
+    ORDER BY b.updatedAt DESC,b.rowid DESC LIMIT 6`).all(opts.sessionId,opts.sessionId) : []
   const completedQueueCount = Number(
     (
       db
@@ -851,6 +857,11 @@ export function buildSemesterDossier(
     if (config.queueLimit < queueRows.length)
       lines.push(`- (${queueRows.length - config.queueLimit} more queued cards omitted)`)
     lines.push(`Completed cards (not queued): ${completedQueueCount}`)
+    if (carryoverRows.length) {
+      lines.push('', '## Prior unfinished work (optional, not queued)',
+        'Choose by current scope, time, and evidence. Leave out low-priority work. Offer a continuation for a guided lesson, or adapt it into a new linked step; for practice/checks use a fresh prompt. Completed cards stay in history.')
+      for (const card of carryoverRows) lines.push(`- [${card.id}] ${clip(String(card.title),120)} | ${card.kind}`)
+    }
 
     lines.push('', '## Recent study blocks (cross-day)')
     if (!recentBlocks.length) lines.push('- (no finished or paused study blocks yet)')

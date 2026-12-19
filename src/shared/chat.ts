@@ -87,6 +87,7 @@ export type CardOffer = {
   targetIds?: string[]
   taskId?: string
   parts?: CardOfferPart[]
+  carryover?: { blockId: string; action: 'resume' | 'adapt' }
 }
 export type BriefSource = { fileId: string; name: string; page: number }
 export type BriefTarget = {
@@ -355,6 +356,12 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
     return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&
       typeof v.text === 'string' && !!v.text.trim() && v.text.length <= 4000
   if (v.type === 'study-card') {
+    if (v.carryover !== undefined) {
+      if (!v.carryover || typeof v.carryover !== 'object' || Array.isArray(v.carryover)) return false
+      const link = v.carryover as Record<string, unknown>
+      if (!link.blockId || !id(link.blockId) || (link.action !== 'resume' && link.action !== 'adapt') || v.parts !== undefined ||
+        (link.action === 'resume' && (v.kind !== 'lesson' || v.taskId !== undefined || v.targetIds !== undefined || v.courseId !== undefined))) return false
+    }
     if(v.difficulty!==undefined && (typeof v.difficulty!=='string'||!['foundational','standard','exam','variation'].includes(v.difficulty)))return false
     const targetsOk = (list: unknown) =>
       list === undefined ||

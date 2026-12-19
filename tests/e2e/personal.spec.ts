@@ -23,6 +23,7 @@ async function setup(holdVisual?: Promise<void>, options: {
   structuredCompile?: boolean
   analyze?:(prompt:string)=>string|Promise<string>
   convert?: Convert
+  carryover?: import('../../src/shared/chat.ts').CardOffer
 } = {}) {
   const app = Fastify()
   app.register(serveStatic, { root: resolve('dist') })
@@ -149,7 +150,8 @@ async function setup(holdVisual?: Promise<void>, options: {
         toolKit.onArtifact?.(plan)
         emitStep('offer', 'offer_task', {}, false, '2 tasks proposed')
         emitStep('card', 'offer_study_card', {}, true)
-        toolKit.onArtifact?.({ type: 'study-card', kind: 'lesson', topic: 'Eigenvalue warmup' })
+        if (options.carryover) toolKit.offerStudyCard?.(options.carryover)
+        toolKit.onArtifact?.(options.carryover ?? { type: 'study-card', kind: 'lesson', topic: 'Eigenvalue warmup' })
         emitStep('card', 'offer_study_card', {}, false, 'lesson card ready')
         emit('### Diagnosis\n- Eigenvalue review is due and prior attempts show recognition friction.\n\n### Today\'s strategy & what we\'re deferring\nReview eigenvalues first, then prove diagonalizability; defer longer computations.\n\n### Step 1\nStart with a short eigenvalue warmup.')
         return
@@ -762,6 +764,7 @@ test('recovery: autosave, new session, park and two-tab conflict', async ({ page
     await expect(draft).toHaveValue('first draft')
     await expect(page.getByText(/Session elapsed/)).toHaveCount(0)
     await page.getByRole('button', { name: 'Start without a plan' }).click()
+    await page.getByRole('button', {name:'View usage and context'}).focus()
     await expect(page.getByText(/Session elapsed/)).toBeVisible()
     await expect(draft).toHaveValue('first draft')
 
@@ -992,7 +995,7 @@ test('Today saves the draft and starts a private focused recall check', async ({
     await planner.getByRole('button', { name: 'Quick Check' }).click()
     await expect(page.getByTitle(/State Continuity from memory/)).toBeVisible()
     await expect(page.getByText('Includes every quantifier')).toHaveCount(0)
-    await page.getByRole('button', { name: /paused/ }).click()
+    await page.getByRole('button', { name: 'Pause', exact:true }).click()
     await expect(page.getByLabel('Message tutor')).toHaveValue('keep my draft')
   } finally {
     app.server.closeAllConnections()
@@ -1110,8 +1113,10 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     await confirmDialog2.getByRole('button', { name: 'End & start new' }).click()
     await expect(briefing).toBeVisible()
     expect(compileCalls).toHaveLength(1)
-    await expect(page.locator('aside .sideHistory .sideEndingItem')).toBeVisible()
-    await expect(page.locator('aside .sideHistory .sideEndingItem')).toContainText('ending…')
+    await page.getByRole('button', { name: 'Past sessions', exact: true }).click()
+    const past = page.getByRole('dialog', { name: 'Past sessions', exact: true })
+    await expect(past.getByText('compiling…', {exact:true})).toBeVisible()
+    await past.getByRole('button', {name:'Back to chat'}).click()
 
     const planButton = page
       .locator('.briefingActions')
@@ -1140,9 +1145,11 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     await expect(liveWidget.locator('details.briefingTrace > summary')).toContainText(/Analyzed/)
     expect(planSessions).toHaveLength(2)
 
-    const closedHistory = page.locator('aside .sideHistory .sideClosedItem')
-    await expect(closedHistory).toContainText('Eigenvalues Review')
-    await closedHistory.click()
+    const openClosedHistory = async () => {
+      await page.getByRole('button', { name: 'Past sessions', exact: true }).click()
+      await past.getByRole('button', { name: 'Open session: Eigenvalues Review' }).click()
+    }
+    await openClosedHistory()
     await expect(page.locator('.viewingHeader')).toContainText('Closed session (read-only)')
     const summary = page.getByRole('region', { name: 'Session summary' })
     await expect(summary).toContainText('Worked through eigenvalues and multiplicity.')
@@ -1152,12 +1159,12 @@ test('session orchestration: briefing plan, compile barrier, closed digest view 
     await page.getByRole('button', { name: 'Back to active session' }).click()
     await expect(page.getByLabel('Message tutor')).toBeEnabled()
 
-    await closedHistory.click()
+    await openClosedHistory()
     await page.getByRole('button', { name: 'Bring into current session', exact: true }).click()
     const composer = page.getByLabel('Message tutor')
     await expect(composer).toBeEnabled()
     await expect(composer).toHaveValue('Start with a 5-minute eigenvalues Quick Check.')
-    await closedHistory.click()
+    await openClosedHistory()
     await page
       .getByRole('button', {
         name: 'Bring into current session: Geometric vs algebraic multiplicity',
@@ -1273,8 +1280,10 @@ test('failed closed-session narrative retries from saved facts without touching 
     await confirmDialog.getByRole('button', { name: 'End & start new' }).click()
     await startResponse
     expect(compileCalls).toHaveLength(1)
-    const closedItem = page.locator('aside .sideHistory .sideClosedItem')
-    await expect(closedItem).toContainText('Uniform convergence')
+    const openArchive = async (title: string) => {
+      await page.getByRole('button', { name: 'Past sessions', exact: true }).click()
+      await page.getByRole('dialog', {name:'Past sessions',exact:true}).getByRole('button', { name: `Open session: ${title}` }).click()
+    }
     const composer = page.getByLabel('Message tutor')
     await expect(composer).toBeEnabled()
 
@@ -1300,7 +1309,7 @@ test('failed closed-session narrative retries from saved facts without touching 
     await memoryDialog.getByRole('button', { name: /Back to chat/ }).click()
     await expect(memoryDialog).toBeHidden()
 
-    await closedItem.click()
+    await openArchive('Uniform convergence')
     const summary = page.getByRole('region', { name: 'Session summary' })
     await expect(summary).toContainText('The narrative did not compile')
     await expect(summary).toContainText('Finish uniform convergence proof')
@@ -1332,9 +1341,7 @@ test('failed closed-session narrative retries from saved facts without touching 
     // Reload keeps the compiled digest and the active draft.
     await page.reload()
     await expect(composer).toHaveValue('keep my active draft')
-    const closedAfterReload = page.locator('aside .sideHistory .sideClosedItem')
-    await expect(closedAfterReload).toContainText('Eigenvalues Review')
-    await closedAfterReload.click()
+    await openArchive('Eigenvalues Review')
     const summaryAfterReload = page.getByRole('region', { name: 'Session summary' })
     await expect(summaryAfterReload).toContainText('Worked through eigenvalues and multiplicity.')
     await summaryAfterReload
@@ -1719,11 +1726,8 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
     await expect(queue).toContainText('Queue skill')
     await expect(queue).toContainText('Current')
     const group=page.locator('.liveSession')
-    await expect(group.locator(':scope > button')).toContainText('paused')
-    await expect(group.locator('.sideChildItem.selected')).toContainText('Queue skill')
-    await group.locator(':scope > button').click()
-    await expect(group.locator(':scope > button.selected')).toContainText('active')
-    await group.locator('.sideChildItem').click()
+    await expect(group.locator(':scope > button.selected')).toHaveCount(1)
+    await expect(group.locator('.sideChildItem')).toHaveCount(0)
     await expect(active).toContainText('Queue skill')
     expect((await composer.boundingBox())!.y).toBeCloseTo(anchor.y, 0)
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
@@ -1739,9 +1743,63 @@ test('study blocks stay in the Today queue and open in a focused workspace', asy
     await queue.getByText('Completed (1)').click()
     await expect(queue).toContainText('Queue skill')
     await expect(queue.getByRole('button', { name: 'Open' })).toBeVisible()
-    await expect(group.locator('.sideChildItem')).toContainText('finished')
+    await expect(group.locator('.sideChildItem')).toHaveCount(0)
     await page.reload()
     await expect(page.getByRole('region', { name: 'Session Plan' }).getByRole('region', { name: 'Study queue' })).toContainText('Completed (1)')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
+test('a new session has a clean queue and an accepted continuation restores the prior step without sending', async ({page}) => {
+  const {app, url, store, prompts, planningInputs} = await setup(undefined, { carryover: {
+    type: 'study-card', kind: 'lesson', topic: 'Cancel a factor', carryover: {blockId:'prior-lesson',action:'resume'},
+  } })
+  try {
+    await page.setViewportSize({width:1800,height:900})
+    const now = store.clock()
+    const sourceDraft = 'Only when it is nonzero, right?'
+    const insert = store.db.prepare(`INSERT INTO blocks(id,title,mode,problem,draft,status,updatedAt,creationHash) VALUES(?,?,'learn',?,?,?,?,'test')`)
+    insert.run('prior-session','Previous algebra session','','','active',now)
+    insert.run('prior-lesson','Cancel a factor','Practice canceling a factor',sourceDraft,'paused',now)
+    store.db.exec("INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind) VALUES('prior-lesson','prior-session',0,'lesson')")
+    store.db.prepare(`INSERT INTO turns(id,blockId,ordinal,userText,tutorText,intent,status,createdAt,artifacts)
+      VALUES('prior-turn','prior-lesson',1,'Show me the next step.','Think about division.','message','complete',?,?)`)
+      .run(now,JSON.stringify([{type:'study-step',kind:'check',text:'Why can we cancel this factor?'}]))
+    await page.goto(url)
+    const queue = page.getByRole('region', {name:'Study queue'})
+    await expect(queue).toContainText('Cancel a factor')
+    await page.getByRole('button',{name:'New session'}).click()
+    await page.getByRole('button',{name:'End & start new'}).click()
+    await expect(queue).toHaveCount(0)
+    await expect(page.locator('aside')).not.toContainText('Cancel a factor')
+    await page.getByRole('button',{name:'Past sessions',exact:true}).click()
+    const archive = page.getByRole('dialog',{name:'Past sessions',exact:true})
+    await archive.getByRole('button',{name:/Open session:/}).click()
+    await page.getByText('Study blocks',{exact:true}).click()
+    await page.getByRole('button',{name:/Cancel a factor/}).click()
+    await expect(page.getByLabel('Message tutor')).toBeDisabled()
+    await page.getByRole('button',{name:'Back to active session'}).click()
+    await page.getByRole('button',{name:/^Plan my session/}).click()
+    const continuation = page.getByRole('button',{name:'Continue lesson',exact:true})
+    await expect(continuation).toBeEnabled()
+    expect(planningInputs.at(-1)).toMatch(/Prior unfinished work[\s\S]*prior-lesson/)
+    const beforeAccept = prompts.length
+    await continuation.click()
+    const composer = page.getByLabel('Message tutor')
+    await expect(composer).toHaveValue(sourceDraft)
+    await expect(page.locator('.pinnedStudyPrompt')).toContainText('Why can we cancel this factor?')
+    await expect(queue).toContainText('Cancel a factor')
+    expect(store.workspace().studyQueue).toHaveLength(1)
+    expect(store.workspace().studyQueue[0].blockId).not.toBe('prior-lesson')
+    expect(prompts).toHaveLength(beforeAccept)
+    await composer.press('Enter')
+    await expect.poll(() => prompts.length).toBe(beforeAccept + 1)
+    expect(prompts.at(-1)?.join('\n')).toContain('Why can we cancel this factor?')
+    expect(prompts.at(-1)?.at(-1)).toContain(sourceDraft)
+    expect(store.db.prepare("SELECT draft FROM blocks WHERE id='prior-lesson'").get()?.draft).toBe(sourceDraft)
+    expect(store.db.prepare('SELECT count(*) AS n FROM observations').get()?.n).toBe(0)
   } finally {
     app.server.closeAllConnections()
     await app.close()

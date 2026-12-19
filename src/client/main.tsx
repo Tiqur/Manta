@@ -29,6 +29,7 @@ import {
   Plus,
   Library,
   ListTodo,
+  Info,
 } from 'lucide-react'
 import { Prose } from './Prose.tsx'
 import '@fontsource-variable/source-sans-3'
@@ -509,7 +510,7 @@ function ArtifactView({
     return (
       <article className="studyCard" aria-label={`Suggested ${artifact.kind}: ${artifact.topic}`}>
         <div>
-          <small>{artifact.kind === 'lesson' ? 'Lesson' : artifact.kind === 'check' ? 'Quick Check' : 'Problem'}</small>
+          <small>{artifact.carryover?.action === 'resume' ? 'From a past session' : artifact.carryover ? 'Adapted from past work' : artifact.kind === 'lesson' ? 'Lesson' : artifact.kind === 'check' ? 'Quick Check' : 'Problem'}</small>
           <Prose text={artifact.topic} className="studyCardTitle" />
           {artifact.brief && <StudyCardBrief text={artifact.brief} />}
         </div>
@@ -518,7 +519,7 @@ function ArtifactView({
           disabled={!onStartCard}
           onClick={() => onStartCard?.(artifact)}
         >
-          Start {artifact.kind}
+          {artifact.carryover?.action === 'resume' ? 'Continue lesson' : `Start ${artifact.kind}`}
         </button>
       </article>
     )
@@ -1191,7 +1192,8 @@ function App() {
     })
   }
   const [mobile, setMobile] = useState(false)
-  const [hidden, hide] = useState(false)
+  const [hidden, hide] = useState(() => localStorage.getItem('manta-sidebar') === 'closed')
+  useEffect(() => { localStorage.setItem('manta-sidebar', hidden ? 'closed' : 'open') }, [hidden])
   const [panel, show] = useState<
     | 'Settings'
     | 'Notebook'
@@ -1303,6 +1305,7 @@ function App() {
   const nextPart = finishedSet?.parts.find((part) => part.status === 'paused')
   const { usageTotal, latestUsage } = personal
   const [memoryOpen, setMemoryOpen] = useState(location.hash === '#memory')
+  const [archiveOpen, setArchiveOpen] = useState(false)
   useEffect(() => {
     const changed = () => setMemoryOpen(location.hash === '#memory')
     window.addEventListener('hashchange', changed)
@@ -1836,7 +1839,7 @@ function App() {
           input,
           intent,
           intent === 'message' ? input : draft,
-          intent === 'message' && target ? { targetIds: [target] } : undefined,
+          intent === 'message' && target && personal.activeCard?.carryAction !== 'resume' ? { targetIds: [target] } : undefined,
           undefined,
           undefined,
           withoutPages,
@@ -2004,7 +2007,7 @@ function App() {
     const composerBusy = temp ? sideBusy : busy
     return (
       <form
-        className="composer"
+        className={`composer${!temp && !demo ? ' personalComposer' : ''}`}
         onPaste={(e) => {
           if (temp || demo) return
           const files = Array.from(e.clipboardData.items)
@@ -2076,8 +2079,10 @@ function App() {
           value={text}
           onChange={(e) => {
             ;(temp ? noteSet : personal.editDraft)(e.target.value)
-            e.target.style.height = 'auto'
-            e.target.style.height = e.target.scrollHeight + 'px'
+            if (temp || demo || !CSS.supports('field-sizing', 'content')) {
+              e.target.style.height = 'auto'
+              e.target.style.height = e.target.scrollHeight + 'px'
+            }
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -2097,8 +2102,8 @@ function App() {
                 : discussing ? 'Discuss your goals or attach materials…' : 'Ask a question, paste a problem, or plan today…'
           }
         />
-        <div className="row between">
-          <div className="row">
+        <div className="row between composerControls">
+          <div className="row composerAttachments">
             {!temp && (
               <>
                 <button type="button" title="Notebook preview" onClick={() => show('Notebook')}>
@@ -2115,7 +2120,7 @@ function App() {
                     <ImagePlus />
                   </button>
                 )}
-                {!demo && !discussing && targets.length > 0 && (
+                {!demo && !discussing && personal.activeCard?.carryAction !== 'resume' && targets.length > 0 && (
                   <select
                     aria-label="Assess this submission"
                     className={target ? 'assessment selectedTarget' : 'assessment'}
@@ -2234,38 +2239,8 @@ function App() {
                 Courses
               </button>
               {(() => {
-                const digestMap = new Map(personal.sessionDigests.map((d) => [d.sessionId, d]))
-                const childrenByParent = new Map<string, typeof personal.sessionChildren>()
-                const childIdSet = new Set<string>()
-                const parentIdSet = new Set<string>()
-                for (const c of personal.sessionChildren) {
-                  childIdSet.add(c.blockId)
-                  parentIdSet.add(c.parentId)
-                  const list = childrenByParent.get(c.parentId) ?? []
-                  list.push(c)
-                  childrenByParent.set(c.parentId, list)
-                }
-                const activeBlocks = personal.blocks.filter(
-                  (b) =>
-                    !childIdSet.has(b.id) && (b.status === 'active' ||
-                    (b.status === 'paused' && parentIdSet.has(b.id))),
-                )
-                const pausedLegacySessions = personal.blocks.filter(
-                  (b) =>
-                    b.status === 'paused' && !childIdSet.has(b.id) && !parentIdSet.has(b.id),
-                )
-                const closedSessions = personal.blocks.filter(
-                  (b) => b.status === 'finished' && !childIdSet.has(b.id),
-                )
-                const groupedIds = new Set([...closedSessions,...activeBlocks].map((b) => b.id))
-                const standaloneFinishedBlocks = personal.blocks.filter(
-                  (b) =>
-                    b.status === 'finished' &&
-                    childIdSet.has(b.id) &&
-                    !personal.sessionChildren.some(
-                      (c) => c.blockId === b.id && groupedIds.has(c.parentId),
-                    ),
-                )
+                const sessionId = personal.activeCard?.parentId ?? personal.active?.id
+                const session = personal.blocks.find(b => b.id === sessionId)
                 return (
                   <>
                     <section key="Study">
@@ -2282,135 +2257,26 @@ function App() {
                           </button>
                         )}
                       </h4>
-                      {activeBlocks.map((b) => {
-                        const children = personal.studyQueue.filter(c=>c.parentId===b.id)
-                        return <div key={b.id} className="sideSessionGroup liveSession">
+                      {session && <div className="sideSessionGroup liveSession">
                         <button
                           disabled={busy}
-                          className={
-                            b.id === personal.active?.id && !personal.viewing ? 'selected' : ''
-                          }
-                          onClick={() =>
-                            b.status === 'paused' ? void personal.switchTo(b.id) : personal.back()
-                          }
+                          className={!personal.viewing ? 'selected' : ''}
+                          onClick={() => {
+                            setMobile(false)
+                            if (personal.inCard && !personal.viewing) void personal.finishBlock('pause')
+                            else personal.back()
+                          }}
                         >
-                          <i
-                            className={`dot ${b.status === 'active' ? 'dot-active' : 'dot-paused'}`}
-                          />
+                          <i className="dot dot-active" />
                           <span className="sideBlockTitle">
-                            <Prose text={b.title} />
+                            <Prose text={session.title} />
                           </span>
-                          <small>{b.status}</small>
                         </button>
-                        {children.length > 0 && (
-                          <details key={children.find(c=>c.status==='active')?.blockId ?? 'idle'} className="sideSessionChildren" open>
-                            <summary>{children.length} study {children.length===1?'block':'blocks'}</summary>
-                            {children.map(c=>(
-                              <button key={c.blockId} disabled={busy} title={c.title}
-                                className={`sideChildItem${(personal.viewing?.id ?? personal.active?.id)===c.blockId?' selected':''}`}
-                                onClick={()=>c.status==='active'?personal.back():c.status==='paused'?void personal.switchTo(c.blockId):void personal.viewBlock(c.blockId)}>
-                                <i className={`dot dot-${c.status==='finished'?'closed':c.status}`} />
-                                <span className="sideBlockTitle"><Prose text={c.title} /></span>
-                                <small>{c.status}</small>
-                              </button>
-                            ))}
-                          </details>
-                        )}
-                        </div>
-                      })}
-                      {pausedLegacySessions.length > 0 && (
-                        <details className="olderSessions">
-                          <summary>Paused sessions ({pausedLegacySessions.length})</summary>
-                          {pausedLegacySessions.map((b) => (
-                            <button
-                              key={b.id}
-                              disabled={busy || personal.discussing}
-                              className="sideClosedItem"
-                              onClick={() => void personal.switchTo(b.id)}
-                            >
-                              <i className="dot dot-paused" />
-                              <span className="sideBlockTitle">
-                                {b.title === 'Study session'
-                                  ? new Date(b.updatedAt).toLocaleString(undefined, {
-                                      dateStyle: 'medium',
-                                      timeStyle: 'short',
-                                    })
-                                  : b.title}
-                              </span>
-                            </button>
-                          ))}
-                        </details>
-                      )}
+                        </div>}
                     </section>
-                    {(closedSessions.length > 0 || standaloneFinishedBlocks.length > 0) && (
-                      <section key="History" className="sideHistory">
-                        <h4>History</h4>
-                        {closedSessions.map((b) => {
-                          const digest = digestMap.get(b.id)
-                          const isEnding =
-                            digest?.state === 'ending' || personal.compilingIds.includes(b.id)
-                          const children = childrenByParent.get(b.id) ?? []
-                          const selected = personal.viewing?.id === b.id
-                          return (
-                            <div key={b.id} className="sideSessionGroup">
-                              <button
-                                disabled={busy}
-                                className={`sideClosedItem${selected ? ' selected' : ''}${isEnding ? ' sideEndingItem' : ''}`}
-                                onClick={() => void personal.viewBlock(b.id)}
-                              >
-                                <i
-                                  className={`dot ${isEnding ? 'dot-ending' : 'dot-closed'}`}
-                                />
-                                <span className="sideBlockTitle">
-                                  <Prose text={digest?.title ?? b.title} />
-                                </span>
-                                {isEnding && <small className="endingBadge">ending…</small>}
-                              </button>
-                              {children.length > 0 && (
-                                <details className="sideSessionChildren">
-                                  <summary>
-                                    {children.length} study{' '}
-                                    {children.length === 1 ? 'block' : 'blocks'}
-                                  </summary>
-                                  {children.map((c) => (
-                                    <button
-                                      key={c.blockId}
-                                      disabled={busy || (personal.discussing && c.status==='paused')}
-                                      className={`sideChildItem${personal.viewing?.id === c.blockId ? ' selected' : ''}`}
-                                      onClick={() =>
-                                        c.status === 'paused'
-                                          ? void personal.switchTo(c.blockId)
-                                          : void personal.viewBlock(c.blockId)
-                                      }
-                                    >
-                                      <i
-                                        className={`dot ${c.status === 'paused' ? 'dot-paused' : 'dot-closed'}`}
-                                      />
-                                      <span className="sideBlockTitle">
-                                        <Prose text={c.title} />
-                                      </span>
-                                    </button>
-                                  ))}
-                                </details>
-                              )}
-                            </div>
-                          )
-                        })}
-                        {standaloneFinishedBlocks.map((b) => (
-                          <button
-                            key={b.id}
-                            disabled={busy}
-                            className={`sideClosedItem${personal.viewing?.id === b.id ? ' selected' : ''}`}
-                            onClick={() => void personal.viewBlock(b.id)}
-                          >
-                            <i className="dot dot-closed" />
-                            <span className="sideBlockTitle">
-                              <Prose text={b.title} />
-                            </span>
-                          </button>
-                        ))}
-                      </section>
-                    )}
+                    <button disabled={busy} onClick={() => { setMobile(false); setArchiveOpen(true) }}>
+                      <Clock3 /> Past sessions
+                    </button>
                   </>
                 )
               })()}
@@ -2466,7 +2332,7 @@ function App() {
           <button
             title="Toggle sidebar"
             onClick={() =>
-              matchMedia('(max-width: 800px)').matches ? setMobile(true) : hide((v) => !v)
+              matchMedia('(max-width: 800px)').matches ? setMobile(v => !v) : hide((v) => !v)
             }
           >
             <PanelLeft />
@@ -2678,6 +2544,16 @@ function App() {
                             onView={(id) => void personal.viewBlock(id)}
                           />
                         )}
+                        {personal.sessionChildren.some(c => c.parentId === personal.viewing?.id) && (
+                          <details className="studyCard">
+                            <summary>Study blocks</summary>
+                            {personal.sessionChildren.filter(c => c.parentId === personal.viewing?.id).map(c => (
+                              <button key={c.blockId} className="parked" disabled={busy} onClick={() => void personal.viewBlock(c.blockId)}>
+                                <Prose text={c.title} /><small>{c.status}</small>
+                              </button>
+                            ))}
+                          </details>
+                        )}
                         <Turns
                           messages={personal.viewing.messages}
                           refreshGrades={personal.reloadGrades}
@@ -2688,7 +2564,7 @@ function App() {
                       </>
                     ) : (
                       <>
-                        {personal.activeCard ? (
+                        {personal.activeCard ? (<>
                           <BlockHeader
                             headerRef={studyRole}
                             role={`${
@@ -2734,7 +2610,9 @@ function App() {
                               </>
                             }
                           />
-                        ) : (discussing || personal.started || personal.messages.length > 0 || personal.active?.problem) ? (
+                          {personal.activeCard.sourceBlockId && <button className="parked studySourceLink" disabled={busy}
+                            onClick={() => void personal.viewBlock(personal.activeCard!.sourceBlockId!)}>View prior study block</button>}
+                        </>) : (discussing || personal.started || personal.messages.length > 0 || personal.active?.problem) ? (
                           <BlockHeader
                             role={discussing?'Orchestrator · Planning':'Orchestrator'}
                             title={personal.active?.title}
@@ -2989,7 +2867,7 @@ function App() {
                                   void personal
                                     .startCard(offer)
                                     .then(async (started) => {
-                                      if (!started || offer.kind !== 'lesson' || !roleLive('lesson')) return
+                                      if (!started || offer.carryover?.action === 'resume' || offer.kind !== 'lesson' || !roleLive('lesson')) return
                                       wait(true)
                                       try {
                                         await personal.openLesson(resolvedChoice('lesson'))
@@ -3101,7 +2979,7 @@ function App() {
                       : personal.active?.problem?.trim() ||
                           personal.messages.length > 0 ||
                           draft.trim()
-                        ? <>{discussing ? ' · Planning' : !personal.inCard && personal.started && <span className="elapsed"> · Session elapsed {format(personal.elapsedSec)}</span>}{!!personal.active?.assistanceUsed && ' · assistance used'}</>
+                        ? <>{discussing && ' · Planning'}{!!personal.active?.assistanceUsed && ' · assistance used'}</>
                         : personal.active?.assistanceUsed
                           ? 'Assistance used'
                           : 'Today'}
@@ -3153,12 +3031,12 @@ function App() {
                       )}
                     </>
                   )}
-                {!demo && !personal.viewing && latestUsage && (
+                {!demo && !personal.viewing && (latestUsage || personal.started) && (
                   <div className="composerUsage" aria-label="Current chat usage">
-                    <button type="button" onClick={() => show('Context window')} aria-label="View usage and context">
-                      {Math.ceil(latestUsage.context / latestUsage.limit * 100)}%
+                    <button type="button" onClick={() => show('Context window')} aria-label="View usage and context" aria-describedby="composer-usage-details">
+                      <Info size={14} />
                     </button>
-                    <span className="usageDetail">Block total {usageTotal.usd === null ? 'unavailable' : `${usageTotal.estimated ? '≈' : ''}${formatCost(usageTotal.usd)}${usageTotal.partial ? '+' : ''}`} · Context {latestUsage.context.toLocaleString()} / {latestUsage.limit.toLocaleString()}</span>
+                    <span className="usageDetail" id="composer-usage-details">{personal.inCard ? 'Block' : 'Session'} elapsed {format(personal.elapsedSec)}{latestUsage && <> · Block total {usageTotal.usd === null ? 'unavailable' : `${usageTotal.estimated ? '≈' : ''}${formatCost(usageTotal.usd)}${usageTotal.partial ? '+' : ''}`} · Context {latestUsage.context.toLocaleString()} / {latestUsage.limit.toLocaleString()}</>}</span>
                   </div>
                 )}
                 </div>)}
@@ -3602,10 +3480,13 @@ function App() {
           }}
         />
       )}
-      {!demo && memoryOpen && <MemoryPage
+      {!demo && (memoryOpen || archiveOpen) && <MemoryPage
+        archiveOnly={archiveOpen}
+        otherSessions={archiveOpen ? personal.blocks.filter(b => b.status !== 'active' && b.id !== personal.activeCard?.parentId && !personal.sessionDigests.some(d => d.sessionId === b.id) && !personal.sessionChildren.some(c => c.blockId === b.id)) : []}
         onBack={() => {
           window.history.replaceState(null, '', location.pathname + location.search)
           setMemoryOpen(false)
+          setArchiveOpen(false)
         }}
         canRetry={roleLive('orchestrator')}
         onRetryDigest={async (id) => {
@@ -3614,6 +3495,7 @@ function App() {
         onViewBlock={(id) => {
           window.history.replaceState(null, '', location.pathname + location.search)
           setMemoryOpen(false)
+          setArchiveOpen(false)
           void personal.viewBlock(id)
         }}
       />}

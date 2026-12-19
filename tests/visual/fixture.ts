@@ -10,6 +10,8 @@ import { registerRelay } from '../../src/server/relay.ts'
 import { registerSessions } from '../../src/server/sessions.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
+export const chatWidthVariants = [740, 820] as const
+
 /**
  * A throwaway Manta server for screenshot capture: real store, library and chat
  * routes, a scripted tutor, and demo content. Never points at the owner's data.

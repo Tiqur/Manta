@@ -5,6 +5,7 @@ import { installScope } from './scope.ts'
 import { studyDayKey, studyDayStartHour } from './reviews.ts'
 import { SESSIONS_SQL, getSessionDigest } from './sessions.ts'
 import { cardLinks } from './card-links.ts'
+import { carryoverSource, priorLessonIds } from './carryover.ts'
 import {difficultySQL,freezeCard} from './difficulty.ts'
 import { buildAssignments, buildStudyBrief } from './assignments.ts'
 import {
@@ -153,7 +154,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
       version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
-      version === 21 || version === 22 || version === 23
+      version === 21 || version === 22 || version === 23 || version === 24
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -265,7 +266,14 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db.exec('PRAGMA user_version=22')
   })
   db.exec(difficultySQL)
-  atomic(()=>installScope(db))
+  atomic(()=>{
+    installScope(db)
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('study_cards') WHERE name='sourceBlockId'").get()) {
+      db.exec(`ALTER TABLE study_cards ADD COLUMN sourceBlockId TEXT REFERENCES study_cards(blockId);
+        ALTER TABLE study_cards ADD COLUMN carryAction TEXT CHECK(carryAction IN ('resume','adapt'))`)
+    }
+    db.exec('PRAGMA user_version=24')
+  })
   function makeHistoryFts(handle: typeof db) {
     try {
       handle.exec(
@@ -390,6 +398,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       ? db.prepare('SELECT parentId, afterOrdinal FROM study_cards WHERE blockId=?').get(activeId)
       : undefined
     const session = parent?.parentId ?? activeId
+    const continuedStep = activeId ? priorLessonIds(db, activeId).map(sourceId => db.prepare(`SELECT artifacts FROM turns
+      WHERE blockId=? AND status='complete' AND json_valid(artifacts)
+        AND EXISTS (SELECT 1 FROM json_each(artifacts) a WHERE a.value->>'type'='study-step')
+      ORDER BY ordinal DESC LIMIT 1`).get(sourceId)?.artifacts).find(Boolean) : undefined
     const last = session && db.prepare(`SELECT max(createdAt) AS at FROM turns WHERE status='complete' AND
       (blockId=? OR blockId IN (SELECT blockId FROM study_cards WHERE parentId=?))`).get(session,session)?.at
     const boundary = studyDayStartHour(db)
@@ -400,6 +412,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       activeId: activeId ?? null,
       sessionPhase: activeId ? sessionPhase(activeId) : undefined,
       active: activeId ? block(activeId) : null,
+      continuedStep,
       orchestratorTurns: parent
         ? db
             .prepare('SELECT * FROM turns WHERE blockId=? AND ordinal<=? ORDER BY ordinal')
@@ -424,11 +437,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           `SELECT c.blockId, c.parentId, c.kind, b.title, b.problem, b.status,
              b.elapsedMs, b.revision, b.updatedAt
            FROM study_cards c JOIN blocks b ON b.id=c.blockId
-           WHERE b.archivedAt IS NULL
+           WHERE b.archivedAt IS NULL AND c.parentId=?
            ORDER BY CASE b.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
              b.updatedAt DESC, c.rowid DESC`,
         )
-        .all(),
+        .all(session ?? ''),
       turns: activeId ? turns.all(activeId).map((r) => turnOut(r as never)) : [],
       parked: db
         .prepare(
@@ -509,6 +522,12 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       if (!title.trim() || !['learn', 'practice'].includes(mode)) fail(400, 'Invalid title or mode')
       if (b.parts !== undefined) fail(400, 'Use the assignment endpoint for multi-part sets')
       const kind = b.cardKind ?? (b.taskId ? 'check' : undefined)
+      const carry = b.carryover === undefined ? undefined : body(b.carryover)
+      const sourceId = carry ? id(carry.blockId) : undefined
+      const carryAction = carry?.action
+      if (carry && (!kind || typeof b.parent !== 'string' || (carryAction !== 'resume' && carryAction !== 'adapt') ||
+        (carryAction === 'resume' && (kind !== 'lesson' || b.taskId !== undefined || b.targetIds !== undefined || b.courseId !== undefined))))
+        fail(400, 'Invalid carryover')
       if (
         kind !== undefined &&
         (b.paused === true ||
@@ -532,6 +551,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
             ...(b.difficulty!==undefined?[b.difficulty]:[]),
             ...(b.targetIds !== undefined || b.courseId !== undefined ? [b.courseId, b.targetIds] : []),
+            ...(carry ? [sourceId, carryAction] : []),
           ]),
         )
         .digest('hex')
@@ -540,6 +560,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         if (existing.creationHash !== hash) fail(409, 'ID already used')
         return block(key)
       }
+      const source = sourceId && (carryAction === 'resume' || carryAction === 'adapt')
+        ? carryoverSource(db, String(b.parent), sourceId, carryAction) : undefined
+      if (carry && !source) fail(409, 'Prior card unavailable. Replan to choose another step.')
+      const resumed = carryAction === 'resume' ? source : undefined
       if (kind) {
         idle()
         const active = db.prepare("SELECT id,revision FROM blocks WHERE status='active'").get()
@@ -580,11 +604,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         'INSERT INTO blocks(id,title,mode,problem,cardBrief,draft,status,updatedAt,creationHash) VALUES(?,?,?,?,?,?,?,?,?)',
       ).run(
         key,
-        title,
+        resumed?.title ?? title,
         mode,
-        problem,
-        cardBrief && cardBrief.trim() ? cardBrief : null,
-        draft,
+        resumed?.problem ?? problem,
+        resumed ? resumed.cardBrief : cardBrief && cardBrief.trim() ? cardBrief : null,
+        resumed?.draft ?? draft,
         b.paused === true ? 'paused' : 'active',
         clock(),
         hash,
@@ -593,8 +617,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         db.prepare('INSERT INTO focus VALUES(?,?,?)').run(key, id(b.taskId), String(b.format))
       if (kind)
         db.prepare(
-          'INSERT INTO study_cards SELECT ?,?,coalesce(max(ordinal),0),? FROM turns WHERE blockId=?',
-        ).run(key, parent, kind, parent)
+          'INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind,sourceBlockId,carryAction) SELECT ?,?,coalesce(max(ordinal),0),?,?,? FROM turns WHERE blockId=?',
+        ).run(key, parent, kind, sourceId ?? null, carryAction === 'resume' || carryAction === 'adapt' ? carryAction : null, parent)
+      if (resumed) db.prepare('UPDATE blocks SET assistanceUsed=1 WHERE id=?').run(key)
       if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds))
       if(kind)freezeCard(db,key,b.difficulty,problem,links?.targetIds??[],mode==='practice')
       return block(key)
@@ -725,6 +750,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         fail(400, 'Invalid action')
       const current = writable(key, b.revision, action === 'resume')
       if (!current) return reply.code(409).send({ current: block(key) })
+      if (action === 'resume' && db.prepare(`SELECT 1 FROM study_cards c JOIN blocks p ON p.id=c.parentId
+        WHERE c.blockId=? AND p.status='finished'`).get(key)) fail(409, 'Plan from the current session to continue prior work.')
       if(action!=='edit') requireStudy()
       idle()
       const draft =
@@ -859,7 +886,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       fail(409, 'Different submission')
     return turnOut(existing as never)
   }
-  function contextRows(blockId: string, recent: boolean, now: number) {
+  function contextRows(blockId: string, recent: boolean, now: number, includeSource = true) {
       const history = db
         .prepare(
           "SELECT ordinal,userText,tutorText,artifacts FROM turns WHERE blockId=? AND status='complete' ORDER BY ordinal DESC LIMIT 24",
@@ -906,6 +933,10 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
               `)
               .all(blockId) as Record<string, unknown>[])
           : []
+      if (includeSource) {
+        const carried = priorLessonIds(db, blockId).reverse().flatMap(source => contextRows(source, false, now, false).history.slice(-4))
+        history.unshift(...carried.slice(-4))
+      }
       return { history,
         recentStudy: recentRows.map((row) => ({
           ...row,
@@ -929,14 +960,16 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         : undefined
       if (s.followupCard && card?.parentId !== s.blockId) fail(400, 'Not a finished study block')
       const automatic = s.followupCard || s.openLesson
+      const continued = !!db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND carryAction='resume'").get(s.blockId)
+      if (continued && s.evidence !== undefined) fail(400, 'Continued guided lessons are not assessed. Use a fresh check.')
       if (!b || (s.intent === 'message' && !automatic && (s.planSession
         ? !!String(b.draft).trim() && !s.text.endsWith('\n\n'+b.draft)
         : b.draft !== s.text)))
         fail(409, 'Stale submission')
-      if (s.openLesson && !db.prepare(`
+      if (s.openLesson && (continued || !db.prepare(`
         SELECT 1 FROM study_cards c WHERE c.blockId=? AND c.kind='lesson'
         AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.blockId=c.blockId AND t.status IN ('pending','complete'))
-      `).get(s.blockId)) fail(409, 'This lesson has already started or is not active')
+      `).get(s.blockId))) fail(409, 'This lesson has already started or is not active')
       if (b.mode !== 'learn' && b.mode !== 'practice') fail(400, 'Unknown mode')
       idle()
       const now = clock()
