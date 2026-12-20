@@ -279,6 +279,88 @@ test('preparation lists waiting sections and records response activity without e
   exit()
 })
 
+test('preparation sees other course skills and skips duplicates suggested across sections', async ({
+  onTestFinished,
+}) => {
+  const prompts: {
+    existing?: { title: string }[]
+    pendingSkills?: { title: string }[]
+    excerpts: { page: number }[]
+  }[] = []
+  const a = setup(undefined, undefined, async (_choice, prompt) => {
+    const body = JSON.parse(prompt.split('\n').at(-1)!)
+    prompts.push(body)
+    return JSON.stringify({
+      complete: true,
+      skills: [
+        {
+          title: 'Prove basis',
+          action: 'Prove basis',
+          countsWhen: 'Independent proof',
+          kind: 'proof',
+          page: body.excerpts[0].page,
+          level: 'standard',
+        },
+      ],
+    })
+  })
+  onTestFinished(async () => {
+    await a.app.close()
+    rmSync(a.dir, { recursive: true, force: true })
+  })
+  const path = '/api/courses/la/curriculum'
+  const post = (url: string, payload: object) => a.app.inject({ method: 'POST', url, payload })
+  await post('/api/courses', { id: 'la', title: 'Algebra' })
+  const book = await a.upload('la', 'book.txt', Buffer.from('Basis page\fDimension page'), 'textbook')
+  const notes = await a.upload('la', 'notes.txt', Buffer.from('Lecture notes'), 'material')
+  const created = await post('/api/targets', {
+    courseId: 'la',
+    kind: 'proof',
+    title: 'State the basis theorem',
+    action: 'State the basis theorem',
+    countsWhen: 'Exact theorem',
+    sourceFileId: notes.id,
+    sourcePage: 1,
+  })
+  expect(created.statusCode, created.body).toBe(200)
+  const doc = (await a.app.inject(path)).json()
+  const staged = (
+    await post(path, {
+      key: 'add',
+      revision: doc.revision,
+      changes: [
+        { op: 'add', title: 'Bases', source: { file: book.id, stamp: doc.files[0].stamp, from: 1, to: 1 } },
+        {
+          op: 'add',
+          title: 'Dimension',
+          source: { file: book.id, stamp: doc.files[0].stamp, from: 2, to: 2 },
+        },
+      ],
+    })
+  ).json()
+  const sections = staged.topics.map((t: { id: string }) => t.id)
+  const quote = (
+    await post(path + '/prepare/estimate', {
+      provider: 'openrouter',
+      model: 'mock',
+      effort: 'high',
+      revision: staged.revision,
+      sections,
+    })
+  ).json()
+  await post(path + '/prepare/start', { key: quote.key })
+  await expect
+    .poll(async () => (await a.app.inject(path)).json().proposal?.batch?.length, { timeout: 5000 })
+    .toBe(2)
+  const proposal = (await a.app.inject(path)).json().proposal
+  expect(prompts).toHaveLength(2)
+  expect(prompts[0].existing?.some((s) => s.title === 'State the basis theorem')).toBe(true)
+  expect(prompts[1].pendingSkills?.some((s) => s.title === 'Prove basis')).toBe(true)
+  expect(proposal.batch[0].skills).toHaveLength(1)
+  expect(proposal.batch[1].skills).toHaveLength(0)
+  expect(proposal.batch[1].gaps.join()).toContain('duplicate suggestion')
+})
+
 test('invalid citation is explained without losing valid skills from the same group', async ({
   onTestFinished,
 }) => {
@@ -635,7 +717,7 @@ test('course outline sees late chapters, gates paid retries and maps just one ac
       action: first.action,
       countsWhen: first.countsWhen,
     })
-    expect(calls).toBe(3)
+    expect(calls).toBe(5)
     expect((await app.inject('/api/courses/ra/readiness')).json().ready).toBe(0)
   } finally {
     await app.close()
@@ -724,15 +806,17 @@ test('40-page mapping: cancel, keep two good chunks on failure, resume only rema
     await run('partial')
     await expect.poll(async () => (await read()).proposal).toBeTruthy()
     const proposal = (await read()).proposal
-    expect(calls.slice(2).map((c) => c.length)).toEqual([15, 15, 10])
-    expect(calls.slice(2).flat()).toEqual(Array.from({ length: 40 }, (_, i) => i + 1))
+    expect(calls.slice(2).map((c) => c.length)).toEqual([6, 6, 6])
+    expect(calls.slice(2).flat()).toEqual(Array.from({ length: 18 }, (_, i) => i + 1))
     expect(proposal.skills).toHaveLength(1)
-    expect(proposal.gaps.join()).toContain('31–40')
+    expect(proposal.gaps.join()).toContain('13–18')
+    expect(proposal.gaps.join()).toContain('19–40')
     const partial = await post('/accept', proposal)
     expect(partial.topics[0].detail).toBe('partial')
     await run('resume', partial.revision)
     await expect.poll(async () => (await read()).proposal).toBeTruthy()
-    expect(calls[5]).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40])
+    expect(calls.slice(5).map((c) => c.length)).toEqual([6, 6, 6, 6, 4])
+    expect(calls.slice(5).flat()).toEqual(Array.from({ length: 28 }, (_, i) => i + 13))
     const complete = await post('/accept', (await read()).proposal)
     expect(complete.topics[0].detail).toBe('mapped')
     expect(complete.skills).toHaveLength(1)

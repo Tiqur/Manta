@@ -37,6 +37,8 @@ const short = (s: unknown): s is string => typeof s === 'string' && !!s.trim() &
 const boilerplate =
   /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledg(?:e)?ments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
 
+const ANALYSIS_GROUP_PAGES = 6, ANALYSIS_GROUP_CHARS = 20000, MAX_ANALYSIS_GROUPS = 12
+
 export async function analyze(
   db: DatabaseSync,
   id: string,
@@ -44,6 +46,7 @@ export async function analyze(
   compile?: Compile,
   progress?: (state: Partial<JobProgress>, checkpoint?: Analysis) => void,
   model?: ReturnType<CourseModel>,
+  context?: { pending?: { title: string; action: string; countsWhen: string; kind: Skill['kind'] }[] },
 ): Promise<Analysis> {
   const view = courseView(db, id)
   check(view.revision === b.revision, 'Refresh before analysis', 409)
@@ -76,15 +79,14 @@ export async function analyze(
     dispatches: 0,
     ranges: [],
   }
-  const eligible = view.skills.filter(
-    (s) => s.active && (s.sourceFileId === main.id || (!s.sourceFileId && s.sourcePage == null)),
-  )
+  const activeSkills = view.skills.filter((s) => s.active)
   const existing = section
     ? [
-        ...eligible.filter((s) => section.targets.includes(s.id)),
-        ...eligible.filter((s) => !section.targets.includes(s.id)).slice(0, 80),
-      ].map(({ id, title, action }) => ({ id, title, action }))
+        ...activeSkills.filter((s) => section.targets.includes(s.id)),
+        ...activeSkills.filter((s) => !section.targets.includes(s.id)).slice(0, 80),
+      ].map(({ id, title, action, kind }) => ({ id, title, action, kind }))
     : undefined
+  const pending = context?.pending ?? []
   const detected = focused ? [] : tocOutline(db, main.id)
   const saved = focused ? [] : (savedOutline(db, main.id)?.sections ?? [])
   const headings = focused
@@ -186,7 +188,7 @@ export async function analyze(
       'Choose a connected model',
     )
     const task = focused
-      ? `Return JSON {skills:[{title,action,countsWhen,kind,page,level,prerequisite}],complete,gaps:[]}. Up to 35 distinct skills in these pages only. Inventory definitions, hypotheses, proofs, worked methods and exercise demands. Group exercises by what an independent learner must choose, construct, refute, prove or solve. Look for exercise-only demands. Separate stating, choosing, applying and proving when they require different checks. Preserve whole problem families. Compare against existing skills; do not pad. Give an observable action (<=200 chars) and a specific independent success criterion countsWhen (<=160 chars). Cite actual PDF pages. kind: ${targetKinds.join('|')}. level: foundational, standard or exam. Optional prerequisite is a supplied existing skill ID. Set complete only if all content covered.`
+      ? `Return JSON {skills:[{title,action,countsWhen,kind,page,level,prerequisite}],complete,gaps:[]}. Up to 35 distinct skills in these pages only. Inventory definitions, hypotheses, proofs, worked methods and exercise demands. Group exercises by what an independent learner must choose, construct, refute, prove or solve. Look for exercise-only demands. Separate stating, choosing, applying and proving when they require different checks. Preserve whole problem families. Compare against existing skills and pendingSkills proposed from earlier sections; do not duplicate or pad. Give an observable action (<=200 chars) and a specific independent success criterion countsWhen (<=160 chars). Cite actual PDF pages. kind: ${targetKinds.join('|')}. level: foundational, standard or exam. Optional prerequisite is a supplied existing skill ID. Set complete only if all content covered.`
       : 'Return JSON {topics:[{from,title,scope,reason,file,page}],gaps:[]}. Use primary PDF heading start pages as from. Cite supplied evidence file and page for scope. Learner corrections then explicit syllabus outrank textbook, exams suggest difficulty only. Scope included, excluded or uncertain. Do not infer exclusion from silence. Report conflicts, exam assumptions and incomplete ranges in gaps. No skill extraction.'
     const chunks: (typeof excerpts)[] = [[]]
     let size = 0
@@ -194,8 +196,8 @@ export async function analyze(
       if (
         focused &&
         chunks.at(-1)!.length &&
-        ((size + page.text.length > 32000 && process.env.MANTA_SPLIT_ANALYSIS === '1') ||
-          chunks.at(-1)!.length >= 15)
+        (chunks.at(-1)!.length >= ANALYSIS_GROUP_PAGES ||
+          size + page.text.length > ANALYSIS_GROUP_CHARS)
       ) {
         chunks.push([])
         size = 0
@@ -203,20 +205,18 @@ export async function analyze(
       chunks.at(-1)!.push(page)
       size += page.text.length
     }
-    if (chunks.length > 6)
-      if (chunks.length > 12)
-        result.gaps.push(
-          `This section needs ${chunks.length} analysis batches; the call limit is 12. Better to study it in smaller page groups or continue later.`,
-        )
+    if (chunks.length > MAX_ANALYSIS_GROUPS)
+      result.gaps.push(
+        `This section needs ${chunks.length} analysis batches; the call limit is ${MAX_ANALYSIS_GROUPS}. Better to study it in smaller page groups or continue later.`,
+      )
     const clean = (text = '') => text.trim().replace(/\s+/g, ' ')
     const demand = (s: Skill) =>
       JSON.stringify([s.kind, clean(s.title), clean(s.action), clean(s.countsWhen)])
     const active = view.skills.filter((s) => s.active)
     const used = new Set(active.filter((s) => section?.targets.includes(s.id)).map(demand))
     const titles = new Set(view.skills.map((s) => clean(s.title)))
-    for (const [index, batch] of chunks
-      .slice(0, process.env.MANTA_SPLIT_ANALYSIS === '1' ? 12 : 6)
-      .entries()) {
+    const groupCount = Math.min(MAX_ANALYSIS_GROUPS, chunks.length)
+    for (const [index, batch] of chunks.slice(0, MAX_ANALYSIS_GROUPS).entries()) {
       const pages = `pp. ${batch[0].page}–${batch.at(-1)!.page}`
       try {
         const prompt =
@@ -229,6 +229,7 @@ export async function analyze(
             headings: candidates,
             section: section?.title,
             existing,
+            pendingSkills: pending.length ? pending.slice(-80) : undefined,
             earlierSkills: focused ? result.skills.map((s) => s.title) : undefined,
             excerpts: batch,
           })
@@ -240,9 +241,9 @@ export async function analyze(
           {
             stage: 'extracting',
             chunk: index + 1,
-            total: Math.min(6, chunks.length),
+            total: groupCount,
             label: section
-              ? `Mapping skills · ${section.title} · ${index + 1}/${Math.min(6, chunks.length)} · ${pages}`
+              ? `Mapping skills · ${section.title} · ${index + 1}/${groupCount} · ${pages}`
               : 'Analyzing outline',
           },
           index ? result : undefined,

@@ -152,13 +152,13 @@ export function registerPreparation(
             continue
           pages.add(n)
           count++
-          if (!inChunk || inChunk === 15 || bytes + Number(row.bytes) > 32000) {
+          if (!inChunk || inChunk === 6 || bytes + Number(row.bytes) > 20000) {
             chunks++
             inChunk = bytes = 0
           }
           inChunk++
           bytes += Number(row.bytes)
-          if (chunks <= 6) input += Math.ceil(Number(row.bytes) / 3)
+          if (chunks <= 12) input += Math.ceil(Number(row.bytes) / 3)
         }
         check(count, `${t.title} has no remaining pages. Use Edit course to rescan.`)
         planned += Math.min(12, chunks)
@@ -368,6 +368,15 @@ export function registerPreparation(
       ),
       visionCount = offers.reduce((a, x) => a + x.offer.numbers.length, 0)
     const batch: Analysis[] = []
+    const pending: { title: string; action: string; countsWhen: string; kind: Skill['kind'] }[] = []
+    const cleanField = (text: string) => text.trim().replace(/\s+/g, ' ')
+    const demandKey = (s: { title: string; action?: string; countsWhen?: string; kind: string }) =>
+      JSON.stringify([
+        s.kind,
+        cleanField(s.title),
+        cleanField(s.action ?? ''),
+        cleanField(s.countsWhen ?? ''),
+      ])
     const sectionTitles = new Map(
       sections.map((section) => [
         section,
@@ -550,8 +559,27 @@ export function registerPreparation(
             report(update.label)
           },
           modelFor?.(choice),
+          { pending },
         )
         guard()
+        const alreadySuggested = new Set(pending.map(demandKey))
+        const duplicates = result.skills.filter((s) => alreadySuggested.has(demandKey(s)))
+        if (duplicates.length) {
+          result.skills = result.skills.filter((s) => !alreadySuggested.has(demandKey(s)))
+          result.gaps.push(
+            `${duplicates.length} duplicate suggestion${duplicates.length === 1 ? '' : 's'} from an earlier section skipped${duplicates.length === 1 ? `: ${duplicates[0].title}` : ''}.`,
+          )
+        }
+        pending.push(
+          ...result.skills
+            .filter((s) => !s.link)
+            .map((s) => ({
+              title: s.title,
+              action: s.action ?? '',
+              countsWhen: s.countsWhen ?? '',
+              kind: s.kind,
+            })),
+        )
         batch.push(result)
         if (prep.paused) await gate()
         const outcome = result.gaps.some((g) => g.startsWith('Extraction failed'))

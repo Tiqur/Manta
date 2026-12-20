@@ -45,7 +45,16 @@ async function fixture(t: TestContext, auth?: () => Promise<void>) {
     await auth?.()
     signal?.throwIfAborted()
     beforeSend?.()
-    prompts.push(JSON.parse(prompt.split('\n').at(-1)!))
+    const body = JSON.parse(prompt.split('\n').at(-1)!)
+    prompts.push(body)
+    const pages = new Set((body.excerpts ?? []).map((x: { page: number }) => x.page))
+    if (stub && Array.isArray((stub as { skills?: unknown[] }).skills))
+      return JSON.stringify({
+        ...(stub as object),
+        skills: ((stub as { skills: { page?: number }[] }).skills).filter(
+          (skill) => skill.page === undefined || pages.has(skill.page),
+        ),
+      })
     return JSON.stringify(stub)
   })
   registerChat(
@@ -178,7 +187,9 @@ test('distinct actions shared title', async (t) => {
   const a = await fixture(t),
     id = await a.init(),
     p = (await a.scan(id, [verify, construct, proof])).proposal
-  expect(a.prompts[0].excerpts[6].text).toContain('E4')
+  expect(
+    a.prompts.flatMap((p: any) => p.excerpts ?? []).find((p: any) => p.page === 7)?.text,
+  ).toContain('E4')
   expect(p.skills.map((s: any) => s.action)).toContain(construct.action)
   const accepted = await a.accept(p)
   expect(new Set(accepted.skills.map((s:any)=>s.id)).size).toBe(3)
@@ -193,7 +204,7 @@ test('an unresolved page splits old coverage without reopening its neighbors',as
   const accepted=await a.accept({...proposal,skills:[]})
   expect(accepted.topics[0].covered.map((r:any)=>[r.from,r.to])).toEqual([[1,3],[5,7]])
   const next=await a.scan(id,[{...proof,page:4}])
-  expect(a.prompts[2].excerpts.map((p:any)=>p.page)).toEqual([4])
+  expect(a.prompts.at(-1).excerpts.map((p:any)=>p.page)).toEqual([4])
   expect((await a.accept(next.proposal)).topics[0].detail).toBe('mapped')
 })
 test('continue after skipping a new row on audit', async (t) => {
@@ -204,7 +215,7 @@ test('continue after skipping a new row on audit', async (t) => {
   await a.accept({ ...p, skills: [] })
   const next = await a.scan(id, [proof])
   expect(next.proposal, next.warnings.join()).toBeDefined()
-  expect(a.prompts[2].excerpts.map((x: any) => x.page)).toEqual([7])
+  expect(a.prompts.at(-1).excerpts.map((x: any) => x.page)).toEqual([7])
 })
 test('negative course instruction', async (t) => {
   const a = await fixture(t),
