@@ -95,6 +95,8 @@ Apply direct, clearly scoped corrections without a second confirmation. Require 
 
 ## MP9e
 
+**Follow-up contract:** [SK1–7](skills.md) upgrades the shipped baseline, including mapping on already detailed sections, exercise-family analysis, resumable coverage and checks discovered through ordinary study. For new work use the [index](README.md) order. The verification record below describes the earlier implementation.
+
 **Fill in skills when they're useful.** A whole-course plan needs to know chapter 14 exists long before the learner needs its exercises. Extend the focused MP5 build; do not schedule a second autonomous agent. An included section with no skills must still have a working **Study** action.
 
 1. On explicit section study or acceptance of a suggested section, reuse current accepted skills first. If detail is missing, explain the bounded analysis in the action. Limit reads to the selected ranges, relevant approved notes, exercises and assessment expectations. Planning can identify gaps without launching extraction. Support a manual skill or direct study if sources or model are unavailable.

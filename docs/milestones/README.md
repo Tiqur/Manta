@@ -1,5 +1,9 @@
 # What to work on
 
+**Next implementation: [SK1a](skills.md#sk1a--prove-the-learning-loop-first) · prove the learning loop on one section.** [SK1–7 handoff](skills.md) is planned, not shipped. The learner should be able to study without maintaining a catalog, discover demands found only in exercises and get a fresh, delayed check of the full problem. Use one slice per assignment. SK6–7 extend the existing retention work in place.
+
+**Starter prompt for a fresh session:** “Implement SK1a only from `docs/milestones/skills.md`, including review identity and the first two subspaces fixture steps. Follow AGENTS.md and the verification section. Use mocked providers. Update the milestone index with results and remaining gaps, commit locally and stop before SK1b.”
+
 **MP4–6 independently reviewed (2026-12-16).** Fixed solution-derived target exposure in proposals and planning, partial-word search precedence, circular prerequisites, unconfirmed draft replacement and crowded-calendar feasibility truncation. Verified with unit and browser regressions; providers mocked. [Earlier reviews](review-mp1-3.md) cover session orchestration, M11e.4 and MP1–3.
 
 | Order | Work package | Build / independent review index | State |
@@ -18,16 +22,22 @@
 | [MP9c](course-intelligence.md#mp9c) | Build course from materials and reconcile new sources | 47+ / 57+ | Implemented · stubbed model and local headings |
 | [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Implemented · scripted Orchestrator |
 | [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Implemented · stubbed extraction and card start |
-| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · resolve scope and evidence findings, then complete the four steps below |
-| [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Homework → linked skill → first cold check | 47+ / 57+ | Planned · include courses starting with zero mapped skills |
-| [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate theorem demands, full solutions and transfer; protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
+| [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · work through the sequence below before release |
+| [SK1](skills.md#sk1) | 1a · One section → distinct exercise demands → correct assessment | 47+ / 57+ | Next · existing fields, one call, include acceptance P2 |
+| [SK1b](skills.md#sk1b--settings-and-layout) | Extraction model role and readable empty Readiness | 41+ / 52+ | Planned · settings, routing and layout only |
+| [SK2](skills.md#sk2) | Background analysis, visible progress, cancellation and restart | 47+ / 57+ | Planned · one-call baseline |
+| [SK3](skills.md#sk3) | Persist skill criteria and level; scope guards, progression and difficulty | 47+ / 57+ | Planned · separate 3a–c; include both offer-time P1s |
+| [SK4](skills.md#sk4) | Resumable page coverage and exercise-family refinement | 47+ / 57+ | Planned · extend SK1a to longer sections |
+| [SK5](skills.md#sk5) | Existing-course hierarchy, Curriculum controls and Readiness launchpad | 41+ / 55+ | Planned · test the already-accepted flat outline |
+| [SK6](skills.md#sk6) = [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Chat corrections, homework → linked skill → first cold check | 47+ / 57+ | Planned · include quote P1 and zero mapped skills |
+| [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate theorem demands, full solutions and transfer; protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
 | [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Weekly cumulative work, harder unseen problems and pre-exam retests | 52+ / 57+ | Planned · daily review advice exists |
 | [MP9f.4](retention.md#mp9f4--one-review-dashboard) | All-course review schedule and skill breakdown | 41+ / 55+ | Planned · per-course Readiness exists |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Started · isolated timed-answer transitions |
 
 **MP10 start (2026-12-17):** `src/server/sitting.ts` and `tests/unit/sitting.test.ts` exercise exact cutoff, serialized state recovery, stale saves/submits, duplicate submit and separate extension answers for a shared engine. No schema/archive changes or live routes. Pending: persistence and process restart tests, assistance locks, generation, grading and UI. `./scripts/study run build` passed, `./scripts/study test` 152/152, `./scripts/study run test:e2e` 48/48 (existing flows, mocked providers; no exam UI).
 
-**Next gate:** resolve [review findings](course-intelligence.md#review-2026-12-17), then [MP9f.1–4](retention.md) and semester acceptance before MP10 integration.
+**Release gate:** close each [review finding](course-intelligence.md#review-2026-12-17) with a failing-then-passing regression in its assigned slice. Run the continuous [skill acceptance story](skills.md#subspaces-fixture), finish [MP9f.3–4](retention.md) and [semester acceptance](course-intelligence.md#semester-acceptance-fixture) before MP10 integration. No release sign-off from a mock extraction alone.
 
 **Retention audit (2026-12-19, `9c81e7f`):** `./scripts/study test` (163 passed) and `./scripts/study run test:e2e -- --grep 'readiness:'` (2 passed, isolated browser fixtures) cover the existing baseline. [Scheduler counterexample and release tests](retention.md) are additional requirements. Following recommendations must expose forgotten skills **and** exam demands never tested by homework. [MP10](semester.md#mp10) adds timed performance and returned-exam feedback.
 

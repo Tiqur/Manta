@@ -10,6 +10,8 @@
 
 ## MP9f.1 · Make ordinary study count
 
+This is [SK6](skills.md#sk6). Use the existing accepted skill IDs and SK3 criteria. The linked slice specifies chat authority, in-stream suggestions and acceptance cases; implement both sets of requirements once.
+
 Start with one complete path, including a course with **zero** skills. On normal course-linked study, reuse an accepted skill or propose the smallest useful new one in the existing offer. Resolve ambiguous course/scope once. Allow direct study without mapping and show **Not tracked yet** with a next action. No requirement to process the whole book or maintain flashcards.
 
 1. A guided lesson, reviewed solution or ungraded homework discussion can identify **what to check**, never a pass. For taught, unverified work put a short cold diagnostic in the next study-day candidates (earlier if an exam requires it). Label it **first check**, distinct from overdue reviews. Old unlinked work can seed a proposed diagnostic from an explicitly selected source; never retro-grade chat.
@@ -17,6 +19,8 @@ Start with one complete path, including a course with **zero** skills. On normal
 3. **Pass:** no files → normal homework lesson → next session offers an unaided check → independent submission → dated review visible after reload. Repeat with uploaded material, an already solved example, no provider, a skipped mapping, unlinked prior work, a hint and a stopped turn. Check zero duplicate tasks, charges or observations on retry. Opening a course never dispatches a model.
 
 ## MP9f.2 · Separate what the learner can do
+
+This is [SK7](skills.md#sk7). Use the [subspaces fixture](skills.md#subspaces-fixture) alongside the dated regressions below. Never infer a demonstrated level from the section map or declared card intent.
 
 Use existing target IDs as the units of practice. Group related IDs under a stable course concept or problem family for display. Add a typed demand to a skill where it changes the check. Split only when the course or observed mistakes justify separate follow-up. Don't generate a grid of every possible pairing. Preserve legacy targets and history; ambiguous old evidence stays unsplit and cannot certify new skills.
 
