@@ -14,6 +14,8 @@ import {
 } from './curriculum.ts'
 import { outlineFor, savedOutline, tocOutline } from './outline.ts'
 import type { Compile } from './course-plan.ts'
+import { registerPreparation } from './preparation.ts'
+import type {registerSources} from './sources.ts'
 
 type Request = Choice & {
   key: string
@@ -31,7 +33,7 @@ const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const short = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 200
 const boilerplate = /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledg(?:e)?ments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
 
-async function analyze(
+export async function analyze(
   db: DatabaseSync,
   id: string,
   b: Request,
@@ -374,8 +376,10 @@ export function registerBuild(
   compile?: Compile,
   clock = Date.now,
   modelFor?:CourseModel,
+  sources?:ReturnType<typeof registerSources>,
 ) {
   const path = '/api/courses/:id/curriculum/'
+  const preparation=sources&&registerPreparation(app,db,atomic,sources,analyze,clock,compile,modelFor)
   const active = new Map<string, AbortController>()
   const jobId = (id: string, key: string) => JSON.stringify([id, key])
   app.addHook('preClose', async () => {
@@ -498,6 +502,7 @@ export function registerBuild(
       "UPDATE course_jobs SET state='dismissed',result=NULL WHERE courseId=? AND key=? AND state IN ('ready','running')",
     ).run(req.params.id, req.body.key)
     active.get(jobId(req.params.id, req.body.key))?.abort()
+    preparation?.cancel(req.params.id,req.body.key)
     return { ok: true }
   })
   app.post<{ Params: Params; Body: Analysis }>(path + 'accept', async (req) =>
@@ -511,6 +516,7 @@ export function registerBuild(
         409,
       )
       const saved: Analysis = JSON.parse(String(job.result))
+      check(!saved.batch,'Use the preparation review for this proposal')
       check(
         Array.isArray(b.topics) &&
           Array.isArray(b.skills) &&

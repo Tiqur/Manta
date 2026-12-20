@@ -44,7 +44,9 @@ export async function fixture() {
     })
     return 'Diagonalization: $AV=VD$.'
   },async (_choice,prompt)=>{
-    const file=JSON.parse(prompt.split('\n').at(-1)!).pages[0].file
+    const input=JSON.parse(prompt.split('\n').at(-1)!)
+    if(input.section)return JSON.stringify({complete:true,skills:[{kind:'proof',title:`Prove the ${input.section} criterion`,action:'Check closure and the zero vector',countsWhen:'Justify all conditions without notes',level:'standard',page:input.excerpts[0].page}]})
+    const file=input.pages[0].file
     const source={file,page:1}
     return JSON.stringify({brief:'Eigenvalues, eigenspaces and diagonalization.',style:'No past exams supplied.',refs:[source],events:[{source,title:'Quiz 1',kind:'quiz',date:'2030-01-14',weight:null,notes:''}],targets:[{...source,kind:'proof',section:'2.1',title:'Cayley–Hamilton',prerequisite:''}]})
   })
@@ -259,6 +261,7 @@ async function inject(
 
 export const courseMapSizes = [390,1440]
 export const prepExample={skip:'1B',cost:'$0.12',extra:'Distinguish a sum from a direct sum'}
+export const scopeConflict=[{op:'add',title:'Chapter 3 Linear Maps',scope:'excluded'},{op:'add',title:'3A Linear transformations',scope:'included'}]
 export const textbookPages = Array.from({length:24}, (_,i) => [
   'Chapter 1 Vector Spaces', '1.1 Subspaces', '1.2 Sums and direct sums',
   'Chapter 2 Linear Maps', '2.1 Null spaces and ranges', '2.2 Linear independence and bases',

@@ -68,6 +68,7 @@ export function CoursesPanel({
   latest.current=selected
   function pickView(next:string) {
     autoView.current=false
+    inspect(undefined)
     setView(next)
   }
   const [title, setTitle] = useState('')
@@ -106,12 +107,12 @@ export function CoursesPanel({
     focus(review?.section)
     autoView.current = !review
     sessionStorage.setItem('manta-course',selected)
-    setView(review?'Curriculum':'Readiness')
+    setView(review?'Curriculum':'Map')
     void loadFiles(selected).catch(() => fail('Could not load files.'))
     void api(`courses/${selected}/curriculum`)
       .then((course) => {
         if (autoView.current&&selected===latest.current)
-          setView(course.topics.some((t:{reason:string})=>t.reason!=='Existing skill mapping')?'Overview':course.skills.length?'Readiness':'Materials')
+          setView(course.topics.length||course.skills.length||course.running||course.proposal?'Map':'Materials')
       })
       .catch(() => {})
   }, [selected])
@@ -200,11 +201,12 @@ export function CoursesPanel({
       {selected && (
         <>
           <div className="settingsTabs courseTabs" role="group" aria-label="Course view">
-            {['Overview','Curriculum','Materials','Calendar','Readiness'].map(v=><button key={v} aria-pressed={view===v} onClick={()=>pickView(v)}>{v}</button>)}
+            {['Overview','Map','Materials','Calendar'].map(v=><button key={v} aria-pressed={view===v||(v==='Map'&&['Curriculum','Readiness'].includes(view))} onClick={()=>pickView(v)}>{v==='Map'?'Course Map':v}</button>)}
           </div>
-          {view==='Overview'||view==='Curriculum'?<>
+          {['Map','Readiness','Curriculum'].includes(view)&&<div className="mapDemo liveMap mapNavigation"><nav aria-label="Course map views">{[['Map','Sections'],['Readiness','Progress'],['Curriculum','Edit course']].map(([v,label])=><button key={v} aria-pressed={view===v} onClick={()=>pickView(v)}>{label}</button>)}</nav></div>}
+          {view==='Overview'||view==='Curriculum'||view==='Map'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to course</button><DocumentViewer {...citation} fail={fail}/></>}
-            <div hidden={!!citation}><Curriculum audit={audit?.courseId===selected?audit:undefined} focusSection={focusSection} key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
+            <div hidden={!!citation}><Curriculum map={view==='Map'} audit={audit?.courseId===selected?audit:undefined} focusSection={focusSection} key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
           </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>

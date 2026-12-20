@@ -2967,7 +2967,8 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
     await page.getByRole('button', { name: 'Courses' }).click()
     const drawer = page.getByRole('dialog', { name: 'Courses' })
     await expect(page.getByLabel('Current course')).toContainText('Readiness Course')
-    await expect(drawer.getByRole('button', { name: 'Readiness', exact: true })).toHaveAttribute(
+    await drawer.getByRole('button',{name:'Progress',exact:true}).click()
+    await expect(drawer.getByRole('button', { name: 'Progress', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -3043,6 +3044,7 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
 
     // Empty chapter under a filter stays explicit rather than looking like failure.
     await page.getByRole('button', { name: 'Courses' }).click()
+    await drawer.getByRole('button',{name:'Progress',exact:true}).click()
     await drawer.getByRole('button', { name: /Ch 2/ }).click()
     await filters.getByRole('button', { name: 'Theory' }).click()
     await expect(drawer.getByText('No skills in this chapter match the current filter.')).toBeVisible()
@@ -3115,13 +3117,15 @@ test('readiness: recall starts a scoped blank-page check and empty course shows 
     await page.getByRole('button', { name: 'Courses' }).click()
     // The first course is empty: choose the later course in the picker to test.
     await page.getByLabel('Current course').selectOption('empty')
-    await page.getByRole('button', { name: 'Readiness', exact: true }).click()
+    await page.getByRole('button', { name: 'Course Map', exact: true }).click()
+    await page.getByRole('button', { name: 'Progress', exact: true }).click()
     await expect(page.getByText('No skills mapped for this course yet')).toBeVisible()
     await page.getByRole('button', { name: 'Add materials' }).click()
     await expect(page.getByLabel('Search course files')).toBeVisible()
     await page.getByLabel('Current course').selectOption('recall')
     const drawer = page.getByRole('dialog', { name: 'Courses' })
-    await expect(drawer.getByRole('button', { name: 'Readiness', exact: true })).toHaveAttribute(
+    await drawer.getByRole('button',{name:'Progress',exact:true}).click()
+    await expect(drawer.getByRole('button', { name: 'Progress', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -3225,7 +3229,7 @@ test('curriculum: 44 unmapped sections, manual action and separate extraction ro
     await page.getByLabel(`${label} reasoning effort`).selectOption('low')
     await page.reload()
     await click('Courses')
-    await click('Readiness')
+    await click('Progress')
     await expect(page.getByText('Show all 44 incomplete sections')).toBeVisible()
     const manual = page.getByRole('button', { name: '+ Add skill manually' })
     for (const width of [1440, 390]) {
@@ -3256,7 +3260,7 @@ test('curriculum: 44 unmapped sections, manual action and separate extraction ro
     expect(after.topics).toHaveLength(44)
     expect(after.topics[39].targets).toEqual([after.skills[0].id])
     await page.setViewportSize({ width: 1440, height: 900 })
-    await click('Curriculum')
+    await click('Edit course')
     expect(calls).toHaveLength(0)
     await page.locator('.courseUpdate summary').first().click()
     await click('Build course')
@@ -3276,7 +3280,7 @@ test('curriculum: 44 unmapped sections, manual action and separate extraction ro
     await page.getByLabel(`Custom model for ${label}`).uncheck()
     await page.reload()
     await click('Courses')
-    await click('Curriculum')
+    await click('Edit course')
     await page.locator('.courseUpdate summary').first().click()
     await click('Build course')
     await expect.poll(() => calls.length).toBe(4)
@@ -3301,13 +3305,13 @@ test('curriculum: failed build survives reload; running recovery never rebills o
   try{
     await page.goto(url);await click('Courses');await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
     await page.locator('label.file',{hasText:'Add material'}).locator('input').setInputFiles({name:'script.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 1 Functions\fChapter 2 Sequences')})
-    await expect(page.getByText('script.txt')).toBeVisible();await click('Curriculum')
+    await expect(page.getByText('script.txt')).toBeVisible();await click('Review curriculum')
     await expect(page.getByLabel(/confirmed the course boundaries/)).toBeDisabled()
     await click('Build course');await expect(page.getByText(/invalid JSON/)).toBeVisible()
-    await page.reload();await click('Courses');await click('Curriculum')
+    await page.reload();await click('Courses');await click('Course Map');await click('Edit course')
     await expect(page.getByText(/Analysis failed.*invalid JSON/)).toBeVisible()
     await click('Build course');await expect.poll(()=>calls).toBe(2)
-    await page.reload();await click('Courses');await click('Curriculum')
+    await page.reload();await click('Courses');await click('Course Map');await click('Edit course')
     await expect(page.locator('.courseJob')).toBeVisible()
     await expect(page.getByRole('button',{name:'Build course'})).toBeDisabled()
     release()
@@ -3331,9 +3335,9 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await click('Courses');await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
     await page.locator('label.file',{hasText:'Add material'}).locator('input').setInputFiles({name:'script.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 3 Sequences\fChapter 4 Uniform convergence\fChapter 6 Series')})
     await expect(page.getByText('script.txt')).toBeVisible()
-    await click('Curriculum');await click('Build course')
+    await click('Review curriculum');await click('Build course')
     await expect(page.getByLabel('Proposed title')).toHaveCount(3)
-    await page.reload();await click('Courses');await click('Readiness');await click('Resume review')
+    await page.reload();await click('Courses');await click('Progress');await click('Resume review')
     await page.getByLabel('Scope of Chapter 6 Series').selectOption('excluded')
     await click('Accept outline')
     await expect(page.getByRole('heading',{name:'Curriculum · 2 included'})).toBeVisible()
@@ -3342,7 +3346,7 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await expect.poll(()=>planningInputs.length).toBe(1)
     expect(planningInputs[0]).toContain('Chapter 4 Uniform convergence')
     expect(planningInputs[0]).not.toContain('Chapter 6 Series')
-    await click('Courses');await click('Curriculum')
+    await click('Courses');await click('Edit course')
     await page.locator('.courseTopic > summary').nth(1).click()
     await expect(page.getByText(/1 planned request/)).toBeVisible()
     expect(requests).toEqual([[1,2,3]])
@@ -3351,7 +3355,7 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await click('Accept & start studying')
     await expect(page.getByRole('dialog',{name:'Courses'})).toHaveCount(0)
     expect((await app.inject('/api/workspace')).json().active.title).toBe('Prove uniform convergence')
-    await click('Courses');await click('Curriculum')
+    await click('Courses');await click('Edit course')
     await expect(page.locator('.courseTopic > summary').nth(1)).toContainText('mapped')
     expect(requests).toEqual([[1,2,3],[2]])
   }finally{app.server.closeAllConnections();await app.close()}
@@ -3392,14 +3396,14 @@ test('curriculum: manual no-provider course, reload, exclude, Undo, start and pr
     const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
     await click('Courses')
     await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
-    await click('Curriculum')
+    await click('Review curriculum')
     await page.getByLabel('New section').fill('Uniform convergence');await click('Add section')
     await page.locator('.courseTopic > summary').click()
     await page.getByText('Edit section & skills').click()
     await page.getByLabel('New skill').fill('Prove the uniform limit theorem')
     await page.getByLabel('Skill type').selectOption('proof');await click('Add skill')
     await expect(page.locator('.courseTopic')).toContainText('partly mapped')
-    await page.reload();await click('Courses');await click('Curriculum')
+    await page.reload();await click('Courses');await click('Edit course')
     await page.locator('.courseTopic > summary').click()
     await page.getByRole('combobox',{name:'Scope',exact:true}).selectOption('excluded')
     await expect(page.locator('.courseTopic > summary')).toContainText('excluded')

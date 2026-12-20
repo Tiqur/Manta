@@ -729,7 +729,7 @@ export function CourseReadinessView({
 
   const gaps=data.gaps
   const mappingAction=onExtract&&gaps&&(!data.total||gaps.sections.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next === 'Detail a section' ? 'Map skills' : gaps.next}</button>
-  const scopeNote=gaps&&<div className="readinessNote">
+  const scopeNote=!data.total&&gaps&&<div className="readinessNote">
     {gaps.known?'Confirmed course boundaries':'Course boundaries unknown'} · {gaps.included} included · {gaps.mapped} mapped · {gaps.partial} partial · {gaps.uncertain} uncertain sections.
     {!!gaps.sections?.length && <><h4>Start mapping</h4>{gaps.sections.slice(0,4).map(t=><div className="readinessActions" key={t.id}><span>{t.title}</span><button onClick={()=>onExtract?.(gaps.next,t.id)}>{t.stale?'Review changed source':t.source?'Map skills':'Add skill or link pages'}</button></div>)}
     {gaps.sections.length>4 && <details><summary>Show all {gaps.sections.length} incomplete sections</summary>{gaps.sections.map(t=><button key={t.id} onClick={()=>onExtract?.(gaps.next,t.id)}>{t.title}</button>)}</details>}</>}
@@ -1088,7 +1088,7 @@ export function CourseReadinessView({
 
   return (
     <section aria-label="Course readiness" className="readiness">
-      <section className="readinessSummary" aria-label="Delayed exam coverage">
+      {!data.latest ? <div className="readinessEmpty"><h3>No independent checks yet</h3><p>Use Recall on a skill below to check it without notes.</p>{notice&&<p role="status">{notice}</p>}</div> : <section className="readinessSummary" aria-label="Delayed exam coverage">
         <div className="readinessSummaryLine mono">
           Exam-ready {data.ready}/{data.total} · Theory {data.theory.ready}/{data.theory.total} ·
           Comp {data.computation.ready}/{data.computation.total} · Due {data.due}
@@ -1122,7 +1122,7 @@ export function CourseReadinessView({
             {notice}
           </p>
         )}
-      </section>
+      </section>}
 
       {data.milestones.length > 0 && (
         <section className="readinessMilestones" aria-label="Milestone scope">
@@ -1157,7 +1157,7 @@ export function CourseReadinessView({
         </section>
       )}
 
-      <details className="readinessHeatmap" open>
+      <details className="readinessHeatmap" open={!!data.latest}>
         <summary>Preparedness heatmap</summary>
         <div className="heatmapToolbar">
           <div className="settingsTabs" role="group" aria-label="Heatmap mode">
@@ -1610,7 +1610,7 @@ export function CourseReadinessView({
 
       {manualOpen && <section className="readinessManual">{manualForm()}</section>}
 
-      <OutcomesPanel outcomes={data.outcomes} openBlock={openBlock} />
+      {!!data.latest&&<OutcomesPanel outcomes={data.outcomes} openBlock={openBlock} />}
     </section>
   )
 }

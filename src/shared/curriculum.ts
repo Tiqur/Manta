@@ -79,6 +79,7 @@ export type CourseView = {
     name: string
     role: string
     pages: number
+    visionPending?: number[]
     stamp: string
     read?: FileRead
   }[]
@@ -99,6 +100,7 @@ export type CourseView = {
   recommendations: Recommendation[]
 }
 export type JobProgress = {
+  preparation?: {sections:string[];paused:boolean;done:number;steps:number}
   version: 1
   stage: 'scanning'|'extracting'|'validating'
   dispatches: number
@@ -110,6 +112,7 @@ export type JobProgress = {
   route: string
 }
 export type Analysis = {
+  batch?:Analysis[]
   key: string
   revision: string
   section?: string
@@ -119,4 +122,8 @@ export type Analysis = {
   complete: boolean
   dispatches: number
   ranges: Range[]
+}
+export type PreparationQuote = {
+  key:string; revision:string; route:string; calls:number; planned:number; analysisUsd:number|null
+  files:{file:string;name:string;pages:number[];reuse:number;vision?:Omit<import('./sources.ts').ConversionQuote,'token'>}[]
 }

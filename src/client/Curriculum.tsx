@@ -17,6 +17,7 @@ import type { CardOffer, Choice } from '../shared/chat.ts'
 import { skillLevels, targetKinds } from '../shared/evidence.ts'
 import { api } from './api.ts'
 import { Prose } from './Prose.tsx'
+import {CourseMap} from './CourseMap.tsx'
 import {
   CURRICULUM_FILTERS,
   buildCurriculumTree,
@@ -86,6 +87,7 @@ function StatusBadge({
 }
 
 export function Curriculum({
+  map=false,
   id,
   overview,
   focusSection,
@@ -98,6 +100,7 @@ export function Curriculum({
   resume,
 }: {
   id: string
+  map?:boolean
   overview: boolean
   focusSection?: string
   audit?: { section: string; focus: string }
@@ -1265,6 +1268,14 @@ export function Curriculum({
     job?.progress.chunk && job?.progress.total
       ? Math.min(100, Math.round((job.progress.chunk / job.progress.total) * 100))
       : null
+
+  if(map)return <fieldset className="courseSurface" disabled={busy}>
+    {alert}
+    <CourseMap path={path} view={view} choice={choice} go={go} open={open} block={block} study={(t,s)=>void run(()=>study(t,s))} refresh={refresh}/>
+  </fieldset>
+  if(proposal?.batch||job?.progress.preparation)return <div className="courseBox">
+    <p>{proposal?.batch?'Skills are ready for review.':job?.progress.label}</p><button onClick={()=>go('Map')}>Open preparation</button>
+  </div>
 
   return (
     <fieldset className="courseSurface" disabled={busy} aria-busy={busy || undefined}>

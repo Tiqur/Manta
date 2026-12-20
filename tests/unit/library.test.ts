@@ -49,6 +49,57 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Co
   return { app, dir, lib, store, upload }
 }
 
+test('preparation pins vision scope, pauses before analysis and atomically accepts multiple sections',async({onTestFinished})=>{
+ const sent:number[]=[],prompts:string[]=[]
+ let release!:()=>void
+ const wait=new Promise<void>(done=>release=done)
+ const a=setup(undefined,async(_,__,page,_signal,_model,_doc,tail)=>{
+   sent.push(page);expect(tail).toBeUndefined();await wait;return 'Basis theorem proof'
+ },async(_,prompt)=>{
+   prompts.push(prompt)
+   const {section,excerpts}=JSON.parse(prompt.split('\n').at(-1)!)
+   return JSON.stringify({complete:true,skills:[{title:section+' proof',action:'Prove '+section,countsWhen:'Complete proof',kind:'proof',page:excerpts[0].page,level:'standard'}]})
+ })
+ onTestFinished(async()=>{release();await a.app.close();rmSync(a.dir,{recursive:true,force:true})})
+ const path='/api/courses/la/curriculum'
+ const post=(url:string,payload:object)=>a.app.inject({method:'POST',url,payload})
+ const read=async()=>(await a.app.inject(path)).json()
+ await post('/api/courses',{id:'la',title:'Algebra'})
+ const f=await a.upload('la','book.pdf',makePdf('original',3),'textbook')
+ for(const [number,markdown] of [[1,'PRIVATE_SENTINEL'],[3,'Subspace proof']])await post(`/api/files/${f.id}/source`,{action:'correct',number,markdown})
+ const doc=await read()
+ const add=await post(path,{key:'add',revision:doc.revision,changes:['Bases','Spaces'].map((title,i)=>({op:'add',title,source:{file:f.id,stamp:doc.files[0].stamp,from:i+2,to:i+2}}))})
+ expect(add.statusCode).toBe(200)
+ const v=await read(),sections=v.topics.map((t:{id:string})=>t.id)
+ const prep=(step:string,payload:object)=>post(path+'/prepare/'+step,payload)
+ const quote=await prep('estimate',{provider:'openrouter',model:'mock',effort:'low',revision:v.revision,sections})
+ expect(quote.json().files[0]).toMatchObject({reuse:1,vision:{pageNumbers:[2]}})
+ expect(sent).toEqual([])
+ const {key}=quote.json()
+ expect((await prep('start',{key})).statusCode).toBe(202)
+ expect((await prep('start',{key})).statusCode).toBe(409)
+ await expect.poll(()=>sent.length).toBe(1)
+ await prep('pause',{key,paused:true});release()
+ await expect.poll(async()=>(await read()).job.progress.preparation.done).toBe(1)
+ expect(prompts).toEqual([])
+ await prep('pause',{key,paused:false})
+ await expect.poll(async()=>(await read()).running).toBe(false)
+ const ready=await read()
+ expect(ready.proposal?.batch,JSON.stringify(ready.warnings)).toHaveLength(2)
+ expect(prompts.join()).not.toContain('PRIVATE_SENTINEL')
+ expect(prompts[0]).toContain('Basis theorem proof')
+ expect(sent).toEqual([2])
+ const groups=ready.proposal.batch.map((x:{section:string;skills:unknown[]})=>({id:x.section,skills:x.skills}))
+ const bad=structuredClone(groups);bad[1].skills[0].id='invalid'
+ expect((await prep('accept',{key,sections:bad})).statusCode).toBe(400)
+ expect((await read()).skills).toHaveLength(0)
+ const result=await prep('accept',{key,sections:groups})
+ expect(result.statusCode,result.body).toBe(200)
+ expect(result.json().skills).toHaveLength(2)
+ for(const t of result.json().topics)expect(t).toMatchObject({stale:false,detail:'mapped',attempts:0})
+ expect((await prep('accept',{key,sections:groups})).statusCode).toBe(409)
+})
+
 test('course outline sees late chapters, gates paid retries and maps just one accepted section',async()=>{
   let calls=0,chapter='',sent:number[]=[]
   const {app,dir,upload}=setup(undefined,undefined,async(_,prompt)=>{

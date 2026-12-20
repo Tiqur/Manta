@@ -357,3 +357,86 @@
     padding: 0 12px;
   }
 }
+.mapDemo.liveMap {
+  height: auto;
+  overflow: visible;
+  background: none;
+  min-width: 0;
+  width: 100%;
+  scroll-margin: 12px;
+}
+.mapDemo.liveMap fieldset {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.mapDemo.liveMap nav {
+  margin: 0 0 8px;
+}
+.mapDemo.liveMap .mapHero > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.mapDemo.liveMap .mapHero h2 .prose p {
+  font-size: inherit;
+}
+.mapDemo.liveMap .mapSection .prose {
+  min-width: 0;
+}
+.mapDemo.liveMap .mapDetail {
+  padding-left: 14px;
+}
+.mapDemo.liveMap .mapDetail summary {
+  cursor: pointer;
+}
+.mapDemo.liveMap .liveSource {
+  padding: 14px 0;
+}
+.mapDemo.liveMap .prep form button {
+  flex: none;
+  white-space: nowrap;
+}
+.mapDemo.liveMap .prep progress {
+  appearance: none;
+  background: var(--edge);
+  height: 8px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.mapDemo.liveMap .prep progress::-webkit-progress-bar {
+  background: var(--edge);
+}
+.mapDemo.liveMap .prep progress::-webkit-progress-value {
+  background: var(--study-rail);
+}
+.mapDemo.liveMap .prep {
+  margin-top: 0;
+}
+.mapDemo.liveMap .prep footer {
+  background: var(--raised);
+  padding: 12px;
+  z-index: 2;
+}
+.mapDemo.liveMap [role='alert'] {
+  color: var(--danger);
+}
+.mapDemo.liveMap :is(.prepPanel, .prepSkill, .mapTools label) {
+  min-width: 0;
+}
+.mapDemo.liveMap .prepItem > .prose {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mapDemo.liveMap :is(.mapTools, .mapHero, .mapChapter) button {
+  min-height: 36px;
+}
+.mapDemo.liveMap .mapLine {
+  gap: 8px;
+}
+.mapDemo.liveMap .prep label input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+}

@@ -594,6 +594,10 @@ export function registerCurriculum(
   const path = '/api/courses/:id/curriculum'
   app.get<{ Params: { id: string } }>(path, async (req) => {
     const data = courseView(db, req.params.id, clock())
+    const missing=db.prepare(`SELECT p.number FROM pages p JOIN files f ON f.id=p.fileId
+      LEFT JOIN transcripts t ON p.fileId=t.fileId AND p.number=t.number
+      WHERE p.fileId=? AND f.kind IN ('pdf','image') AND f.role!='solutions' AND (t.status IS NULL OR t.status NOT IN ('ready','manual')) ORDER BY p.number`)
+    for(const file of data.files)file.visionPending=missing.all(file.id).map(p=>Number(p.number))
     const job = db
       .prepare(
         `SELECT * FROM course_jobs WHERE courseId=? AND (revision=? OR state='running') ORDER BY state='running' DESC,rowid DESC LIMIT 1`,

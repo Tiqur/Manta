@@ -33,7 +33,7 @@ const extra: Record<string, string[]> = {
   '2B': ['Prove a list is a basis'],
   '2C': ['Compute the dimension of a sum'],
 }
-function Toggle({
+export function Toggle({
   ids,
   selected,
   pick,

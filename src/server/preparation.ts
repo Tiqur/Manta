@@ -1,0 +1,480 @@
+import { randomUUID } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import type { FastifyInstance } from 'fastify'
+import { providers, type Choice } from '../shared/chat.ts'
+import type {
+  Analysis,
+  Change,
+  JobProgress,
+  PreparationQuote,
+  Skill,
+} from '../shared/curriculum.ts'
+import type { analyze as analyzeSection, CourseModel } from './course-build.ts'
+import type { Compile } from './course-plan.ts'
+import type { registerSources } from './sources.ts'
+import {
+  applyCourse,
+  courseRevision,
+  courseView,
+  inventory,
+  readOutline,
+  requireValid as check,
+} from './curriculum.ts'
+
+type Sources = ReturnType<typeof registerSources>
+type Ticket = {
+  id: string
+  quote: PreparationQuote
+  expires: number
+  choice: Choice
+  sections: string[]
+  tokens: Map<string, string>
+}
+type Params = { id: string }
+type Control = { Params: Params; Body: { key: string } }
+
+// Called inside the transcript write. A conversion changes the file-wide stamp,
+// even for sibling sections that didn't use this page. Never revalidate older edits.
+function advanceSource(db: DatabaseSync, id: string, file: string, old: string, page: number) {
+  const doc = readOutline(db, id),
+    stamp = inventory(db, id).find((f) => f.id === file)!.stamp
+  for (const t of doc.topics) {
+    for (const r of [...(t.source ? [t.source] : []), ...(t.dependencies ?? [])]) {
+      if (r.file !== file || r.stamp !== old) continue
+      r.stamp = stamp
+      if (page >= r.from && page <= r.to && t.detail) t.detail = 'partial'
+    }
+    if (t.covered)
+      t.covered = t.covered.flatMap((r) => {
+        if (r.file !== file || r.stamp !== old) return [r]
+        if (page < r.from || page > r.to) return [{ ...r, stamp }]
+        return [
+          { ...r, stamp, to: page - 1 },
+          { ...r, stamp, from: page + 1 },
+        ].filter((x) => x.from <= x.to)
+      })
+  }
+  db.prepare('INSERT OR REPLACE INTO curricula VALUES(?,?)').run(id, JSON.stringify(doc))
+  return stamp
+}
+
+export function registerPreparation(
+  app: FastifyInstance,
+  db: DatabaseSync,
+  atomic: <T>(fn: () => T) => T,
+  sources: Sources,
+  analyze: typeof analyzeSection,
+  clock: () => number,
+  compile?: Compile,
+  modelFor?: CourseModel,
+) {
+  const path = '/api/courses/:id/curriculum/prepare/'
+  const tickets = new Map<string, Ticket>()
+  const active = new Map<
+    string,
+    { id: string; controller: AbortController; pause: (paused: boolean) => void }
+  >()
+  app.addHook('preClose', async () => {
+    for (const job of active.values()) job.controller.abort()
+  })
+  function available(id: string, revision: string) {
+    check(courseRevision(db, id) === revision, 'The course changed. Review a new estimate.', 409)
+    check(
+      !db
+        .prepare(
+          "SELECT 1 FROM course_jobs WHERE courseId=? AND (state='running' OR (revision=? AND state='ready'))",
+        )
+        .get(id, revision),
+      'Finish the current course review first.',
+      409,
+    )
+  }
+  app.post<{ Params: Params; Body: Choice & { sections: string[]; revision: string } }>(
+    path + 'estimate',
+    async (req) => {
+      const { id } = req.params,
+        { sections, revision, model, provider, effort } = req.body
+      const choice = { model, provider, effort }
+      check(
+        compile &&
+          providers.includes(provider) &&
+          typeof model === 'string' &&
+          model.trim() &&
+          model.length <= 200 &&
+          ['low', 'medium', 'high'].includes(effort),
+        'Choose a connected skill extraction model in Settings.',
+      )
+      const info = modelFor?.(choice)
+      check(!modelFor || info, 'Extraction model unavailable. Check Settings.')
+      check(
+        Array.isArray(sections) &&
+          sections.length &&
+          sections.length <= 100 &&
+          new Set(sections).size === sections.length,
+        'Choose 1–100 distinct sections.',
+      )
+      available(id, revision)
+      const view = courseView(db, id, clock()),
+        sets = new Map<string, Set<number>>()
+      let calls = 0,
+        planned = 0,
+        input = 0
+      const sizes =
+        db.prepare(`SELECT p.number,CASE WHEN f.kind IN ('image','pdf') AND t.markdown IS NULL THEN 5400
+   ELSE length(CAST(coalesce(t.markdown,p.text,'') AS BLOB)) END bytes
+   FROM pages p JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
+   WHERE p.fileId=? AND p.number BETWEEN ? AND ? ORDER BY p.number`)
+      for (const section of sections) {
+        const t = view.topics.find((t) => t.id === section)
+        check(
+          t?.source && !t.stale && t.effective === 'included' && t.detail !== 'mapped',
+          'Check the scope and page links for the selected sections.',
+        )
+        const { file, from, to, stamp } = t.source
+        const pages = sets.get(file) ?? new Set<number>()
+        let count = 0
+        let bytes = 0,
+          inChunk = 0,
+          chunks = 0
+        for (const row of sizes.all(file, from, to)) {
+          const n = Number(row.number)
+          if (
+            t.covered?.some((r) => r.file === file && r.stamp === stamp && n >= r.from && n <= r.to)
+          )
+            continue
+          pages.add(n)
+          count++
+          if (!inChunk || inChunk === 15 || bytes + Number(row.bytes) > 32000) {
+            chunks++
+            inChunk = bytes = 0
+          }
+          inChunk++
+          bytes += Number(row.bytes)
+          if (chunks <= 6) input += Math.ceil(Number(row.bytes) / 3)
+        }
+        check(count, `${t.title} has no remaining pages. Use Edit course to rescan.`)
+        calls += Math.min(6, count)
+        planned += Math.min(6, chunks)
+        sets.set(file, pages)
+      }
+      const files: PreparationQuote['files'] = [],
+        tokens = new Map<string, string>()
+      // Match the section packer's rough sizes; pending vision assumes ~1800 tokens/page.
+      const cost = info?.cost
+      const analysisUsd =
+        cost && info && (cost.input || cost.output)
+          ? ((input + planned * 3500) * cost.input +
+              planned * Math.min(8192, info.maxTokens) * cost.output) /
+            1e6
+          : null
+      for (const [file, numbers] of sets) {
+        const f = db
+          .prepare(
+            "SELECT name,kind FROM files WHERE id=? AND courseId=? AND role!='solutions' AND status='ready'",
+          )
+          .get(file, id)
+        check(f, 'Source unavailable.')
+        const pages = [...numbers].sort((a, b) => a - b)
+        const ready = new Set(
+          db
+            .prepare(
+              "SELECT number FROM transcripts WHERE fileId=? AND status IN ('ready','manual')",
+            )
+            .all(file)
+            .map((p) => p.number),
+        )
+        const missing = ['pdf', 'image'].includes(String(f.kind))
+          ? pages.filter((n) => !ready.has(n))
+          : []
+        const item: PreparationQuote['files'][number] = {
+          file,
+          name: String(f.name),
+          pages,
+          reuse: pages.length - missing.length,
+        }
+        if (missing.length) {
+          const { token, ...vision } = await sources.estimate(file, sources.preferred(), missing)
+          tokens.set(file, token)
+          item.vision = vision
+        }
+        files.push(item)
+      }
+      available(id, revision)
+      const key = randomUUID(),
+        quote = {
+          key,
+          revision,
+          files,
+          calls,
+          planned,
+          analysisUsd,
+          route: `${provider} / ${model} · ${effort}`,
+        }
+      for (const [k, t] of tickets) if (t.id === id || t.expires < Date.now()) tickets.delete(k)
+      tickets.set(key, { id, quote, choice, sections, tokens, expires: Date.now() + 300000 })
+      return quote
+    },
+  )
+  app.post<Control>(path + 'start', (req, reply) => {
+    const { id } = req.params,
+      { key } = req.body,
+      t = tickets.get(key)
+    check(
+      t && t.id === id && t.expires > Date.now(),
+      'Estimate expired. Review a fresh estimate.',
+      409,
+    )
+    tickets.delete(key)
+    const { quote, sections, choice } = t
+    let revision = quote.revision
+    available(id, revision)
+    const offers = [...t.tokens].map(([file, token]) => ({
+      file,
+      offer: sources.claim(file, token),
+    }))
+    const prep = {
+      sections,
+      paused: false,
+      done: 0,
+      steps: sections.length + offers.reduce((a, x) => a + x.offer.numbers.length, 0),
+    }
+    const progress: JobProgress = {
+      version: 1,
+      preparation: prep,
+      startedAt: clock(),
+      stage: 'scanning',
+      label: 'Preparing pages',
+      route: quote.route,
+      dispatches: 0,
+    }
+    db.prepare("INSERT INTO course_jobs VALUES(?,?,?,'running',?)").run(
+      id,
+      key,
+      revision,
+      JSON.stringify(progress),
+    )
+    const controller = new AbortController(),
+      { signal } = controller
+    function guard() {
+      signal.throwIfAborted()
+      check(
+        db
+          .prepare("SELECT 1 FROM course_jobs WHERE courseId=? AND key=? AND state='running'")
+          .get(id, key) && courseRevision(db, id) === revision,
+        'Course changed. No more requests will be made.',
+        409,
+      )
+    }
+    function report(label = progress.label) {
+      progress.label = label
+      db.prepare(
+        "UPDATE course_jobs SET revision=?,result=? WHERE courseId=? AND key=? AND state='running'",
+      ).run(revision, JSON.stringify(progress), id, key)
+    }
+    let wake: (() => void) | undefined
+    signal.addEventListener('abort', () => wake?.(), { once: true })
+    active.set(key, {
+      id,
+      controller,
+      pause(paused) {
+        prep.paused = paused
+        if (!paused) wake?.()
+        report()
+      },
+    })
+    async function gate() {
+      signal.throwIfAborted()
+      while (prep.paused) {
+        await new Promise<void>((resolve) => {
+          wake = resolve
+        })
+        signal.throwIfAborted()
+      }
+      guard()
+    }
+    const batch: Analysis[] = []
+    function publish() {
+      guard()
+      const proposal: Analysis = {
+        key,
+        revision,
+        batch,
+        skills: [],
+        topics: [],
+        complete: batch.length === sections.length && batch.every((a) => a.complete),
+        ranges: [],
+        dispatches: progress.dispatches,
+        gaps:
+          batch.length === sections.length
+            ? []
+            : ['Preparation interrupted. Review completed sections before retrying the rest.'],
+      }
+      db.prepare(
+        "UPDATE course_jobs SET state='ready',result=? WHERE courseId=? AND key=? AND state='running'",
+      ).run(JSON.stringify(proposal), id, key)
+    }
+    async function run() {
+      let calls = 0
+      for (const { file, offer } of offers) {
+        await gate()
+        let stamp = inventory(db, id).find((f) => f.id === file)!.stamp
+        await sources.start(
+          file,
+          offer.quote.token,
+          {
+            signal,
+            check: guard,
+            async before(n) {
+              await gate()
+              progress.dispatches++
+              report(`Transcribing ${quote.files.find((f) => f.file === file)!.name} · p. ${n}`)
+            },
+            saved(page) {
+              stamp = advanceSource(db, id, file, stamp, page)
+              revision = courseRevision(db, id)
+              prep.done++
+              report()
+            },
+          },
+          offer,
+        )
+      }
+      for (const section of sections) {
+        await gate()
+        progress.stage = 'extracting'
+        const result = await analyze(
+          db,
+          id,
+          { ...choice, notes: '', revision, key, section },
+          async (c, prompt) => {
+            await gate()
+            check(++calls <= quote.calls, 'Request limit reached')
+            progress.dispatches++
+            report()
+            return compile!(c, prompt, signal, guard)
+          },
+          (update) => {
+            guard()
+            report(update.label)
+          },
+          modelFor?.(choice),
+        )
+        guard()
+        batch.push(result)
+        prep.done++
+        report()
+        if (result.gaps.some((g) => g.startsWith('Extraction failed'))) break
+      }
+      publish()
+    }
+    setImmediate(
+      () =>
+        void run()
+          .catch((err) => {
+            if (signal.aborted) return
+            if (batch.length && courseRevision(db, id) === revision) {
+              publish()
+              return
+            }
+            const reason =
+              err instanceof Error && 'statusCode' in err
+                ? err.message
+                : 'Could not complete the provider request.'
+            db.prepare(
+              "UPDATE course_jobs SET state='failed',result=? WHERE courseId=? AND key=? AND state='running'",
+            ).run(
+              `${progress.label}: ${reason} Completed pages kept. Sent requests may be billed.`,
+              id,
+              key,
+            )
+          })
+          .finally(() => active.delete(key)),
+    )
+    reply.code(202).send({ key, progress })
+  })
+  app.post<{ Params: Params; Body: { key: string; paused: boolean } }>(path + 'pause', (req) => {
+    const job = active.get(req.body.key)
+    check(
+      job?.id === req.params.id && typeof req.body.paused === 'boolean',
+      'Job already finished.',
+      409,
+    )
+    job.pause(req.body.paused)
+    return { ok: true }
+  })
+  app.post<{ Params: Params; Body: { key: string; sections: { id: string; skills: Skill[] }[] } }>(
+    path + 'accept',
+    (req) =>
+      atomic(() => {
+        const { id } = req.params,
+          { key, sections } = req.body
+        const job = db
+          .prepare("SELECT * FROM course_jobs WHERE courseId=? AND key=? AND state='ready'")
+          .get(id, key)
+        check(
+          job && job.revision === courseRevision(db, id),
+          'Proposal changed or already applied.',
+          409,
+        )
+        const saved: Analysis = JSON.parse(String(job.result))
+        check(
+          saved.batch &&
+            Array.isArray(sections) &&
+            sections.length &&
+            new Set(sections.map((s) => s.id)).size === sections.length,
+        )
+        for (const group of sections) {
+          const original = saved.batch.find((a) => a.section === group.id)
+          check(original && Array.isArray(group.skills) && group.skills.length <= 150)
+          const seen = new Set<string>()
+          const changes: Change[] = group.skills.map((s) => {
+            if (!s.id)
+              return {
+                op: 'skill',
+                id: group.id,
+                skill: {
+                  title: s.title,
+                  kind: 'problem_family',
+                  level: s.level,
+                  countsWhen: s.countsWhen,
+                },
+              }
+            const source = original.skills.find((x) => x.id === s.id)
+            check(source && !seen.has(s.id))
+            seen.add(s.id)
+            if (source.link)
+              return { op: 'link', id: group.id, proposalId: s.id, target: source.link }
+            return {
+              op: 'skill',
+              id: group.id,
+              skill: {
+                ...source,
+                title: s.title,
+                countsWhen: s.countsWhen,
+                level: s.level,
+                action: s.action ?? source.action,
+              },
+            }
+          })
+          applyCourse(
+            db,
+            id,
+            { key: randomUUID(), revision: courseRevision(db, id), changes },
+            clock(),
+            undefined,
+            original,
+          )
+        }
+        db.prepare(
+          "UPDATE course_jobs SET state='accepted',result=NULL WHERE courseId=? AND key=?",
+        ).run(id, key)
+        return courseView(db, id, clock())
+      }),
+  )
+  return {
+    cancel(id: string, key: string) {
+      const job = active.get(key)
+      if (job?.id === id) job.controller.abort()
+    },
+  }
+}

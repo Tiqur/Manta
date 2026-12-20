@@ -230,17 +230,27 @@ export function registerSources(
     offers.set(id, { quote, numbers, rate, mode, expires: Date.now() + 5 * 60_000 })
     return quote
   }
-  async function start(id: string, token: unknown) {
+  type Owner = {
+    signal: AbortSignal
+    before:(page:number)=>Promise<void>
+    check:()=>void
+    saved:(page:number)=>void
+  }
+  function claim(id:string,token:unknown){
+    const offer=offers.get(id)
+    if(!offer || offer.quote.token!==token || offer.expires<Date.now())reject('Estimate expired or changed. Review a new estimate.',409)
+    offers.delete(id)
+    return offer
+  }
+  async function start(id: string, token: unknown, owner?:Owner, reserved?:ReturnType<typeof claim>) {
     await connected()
+    owner?.check()
     const f = eligible(id)
-    const offer = offers.get(id)
-    if (!offer || offer.quote.token !== token || offer.expires < Date.now())
-      reject('Estimate expired or changed. Review a new estimate.', 409)
+    const offer = reserved ?? claim(id,token)
     if (jobs.size) reject('Wait for the current transcription to finish.', 409)
     const { numbers, rate, mode } = offer
     if (mode === 'pages' && unfinished(id, numbers).length !== numbers.length)
       reject('Pages changed. Review a new estimate.', 409)
-    offers.delete(id)
     db.prepare('INSERT OR REPLACE INTO conversion_policy VALUES(1,?)').run(
       JSON.stringify({ model: rate.id }),
     )
@@ -252,6 +262,8 @@ export function registerSources(
           : { active: true, total: numbers.length, done: 0, failed: 0, mode: 'pages' },
     }
     jobs.set(id, job)
+    const stop=()=>job.controller.abort()
+    owner?.signal.addEventListener('abort',stop,{once:true})
     async function run() {
       let bytes: Buffer | undefined, doc: ReturnType<typeof rasterSession> | undefined
       try {
@@ -292,9 +304,10 @@ export function registerSources(
           return
         }
         for (const n of numbers) {
+          if(owner) {await owner.before(n);owner.check()}
           if (jobs.get(id) !== job || job.controller.signal.aborted) break
           job.progress.currentPage = n
-          write.run(id, n, 'running', null, rate.id, null)
+          if(!owner)write.run(id, n, 'running', null, rate.id, null)
           try {
             const at = performance.now()
             const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(90000)])
@@ -302,7 +315,7 @@ export function registerSources(
             signal.throwIfAborted()
             doc ??= rasterSession(bytes, String(f.kind))
             let prevTail: string | undefined
-            if (n > 1) {
+            if (n > 1 && numbers.includes(n-1)) {
               const prev = page.get(id, n - 1) as { status?: string; markdown?: string } | undefined
               if (
                 (prev?.status === 'ready' || prev?.status === 'manual') &&
@@ -312,12 +325,15 @@ export function registerSources(
                 prevTail = prev.markdown.slice(-500)
               }
             }
+            owner?.check()
             const result = await convert!(bytes, String(f.kind), n, signal, rate, doc, prevTail)
             signal.throwIfAborted()
             if (!validTranscript(result)) throw Error('Invalid math')
             atomic(() => {
+              owner?.check()
               write.run(id, n, 'ready', result, rate.id, null)
               indexPage(id, n)
+              owner?.saved(n)
             })
             timings.set(rate.id, [
               ...(timings.get(rate.id) ?? []).slice(-11),
@@ -325,6 +341,7 @@ export function registerSources(
             ])
             job.progress.done++
           } catch (error) {
+            if(owner)throw error
             if (jobs.get(id) !== job || job.controller.signal.aborted) break
             write.run(id, n, 'failed', null, rate.id, 'Conversion failed or invalid math')
             job.progress.failed++
@@ -335,6 +352,16 @@ export function registerSources(
       } finally {
         await doc?.close()
       }
+    }
+    if(owner){
+      try {
+        await run()
+        if(job.progress.done!==numbers.length)reject('Transcription stopped. Review remaining pages before retrying.',409)
+      }finally{
+        owner.signal.removeEventListener('abort',stop)
+        if(jobs.get(id)===job)jobs.delete(id)
+      }
+      return
     }
     void run()
       .catch(() => cancel(id))
@@ -487,5 +514,5 @@ export function registerSources(
       saveOutline(fileId, src as OutlineSource, offset, sections, tocCandidates)
     }
   }
-  return { cancel, classify, restore, page, saveOutline, restoreOutlines }
+  return { cancel, classify, restore, page, saveOutline, restoreOutlines, estimate, preferred, claim, start }
 }

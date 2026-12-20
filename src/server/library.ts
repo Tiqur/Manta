@@ -146,7 +146,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   const sources = registerSources(app, db, filesDir, atomic, indexPages, indexPage, convert)
   const restorePlan=registerPlans(app,db,atomic,compile)
   registerCurriculum(app,db,atomic,store.clock)
-  registerBuild(app,db,atomic,compile,store.clock,modelFor)
+  registerBuild(app,db,atomic,compile,store.clock,modelFor,sources)
   const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
     JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
     WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`
