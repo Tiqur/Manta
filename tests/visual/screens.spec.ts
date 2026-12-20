@@ -63,7 +63,7 @@ async function notebookPage(browser: Browser) {
   return png
 }
 
-import {courseMapSizes} from './fixture.ts'
+import {courseMapSizes,prepExample} from './fixture.ts'
 test('course map preview',async({page})=>{
   const requests:string[]=[]
   page.on('request',r=>{if(r.url().includes('/api/'))requests.push(r.url())})
@@ -85,12 +85,34 @@ test('course map preview',async({page})=>{
     await capture('attempt')
     await click(/Back to sections/)
     await click(/Prepare 3 sections/)
-    await click('Remove 1B')
+    await page.getByRole('checkbox',{name:prepExample.skip,exact:true}).uncheck()
+    await capture('choose')
+    await click('Continue →')
+    await expect(page.getByText(prepExample.cost,{exact:true})).toBeVisible()
     await capture('estimate')
-    await click('Preview skills')
+    await page.getByText('Preview options').click()
+    await page.getByLabel('Simulate a failed transcription').check()
+    await click('Simulate preparation')
+    await capture('running')
+    await click('Stop')
+    await capture('paused')
+    await click('Resume')
+    await click('Continue studying →')
+    await expect(page.getByRole('button',{name:/Paused/})).toBeVisible()
+    await click(/Paused/)
+    await capture('failed')
+    await click('Retry failed step')
+    await expect(page.getByText('Review suggested skills')).toBeVisible()
     await capture('review')
-    await click('Add to map')
-    await expect(page.getByText('1 untested')).toHaveCount(2)
+    await page.locator('.prepSkill summary').first().click()
+    await page.getByLabel('Skill',{exact:true}).first().fill('Decompose a coordinate vector')
+    await capture('edit-skill')
+    await page.getByLabel('Missing skill for 1C').fill(prepExample.extra)
+    await page.getByLabel('Missing skill for 1C').press('Enter')
+    await page.getByLabel('Keep Compute a linear combination').uncheck()
+    await click('Accept 8 skills')
+    await expect(page.getByText('2 untested')).toBeVisible()
+    await expect(page.getByText('6 untested')).toBeVisible()
     await capture('skills')
     await click('Progress')
     await capture('progress')

@@ -92,6 +92,7 @@ const samples: Record<string, [string, string]> = {
     'Find the dimension of the space of real polynomials of degree at most four.',
   ],
 }
+import { Preparation, type Suggestion } from './PreparationPreview.tsx'
 export function CourseMapPreview() {
   const [mode, setMode] = useState('Sections'),
     [query, search] = useState('')
@@ -100,9 +101,11 @@ export function CourseMapPreview() {
   const [open, select] = useState(''),
     [study, start] = useState(''),
     [drafts, write] = useState<Record<string, string>>({})
-  const [batch, pick] = useState<string[]>([]),
-    [review, show] = useState(false),
-    [prepared, save] = useState<string[]>([])
+  const [batch, pick] = useState<string[] | null>(null),
+    [hidden, hide] = useState(false),
+    [prepared, save] = useState<Suggestion[]>([])
+  const skills = (id: string) => prepared.filter((s) => s.section === id)
+  const preparing = batch !== null && !hidden
   const pending = chapters.filter((c) => scope[c.n] === undefined)
   const q = query.trim().toLowerCase()
   const editing = mode === 'Edit course'
@@ -111,7 +114,9 @@ export function CourseMapPreview() {
     .map((c) => ({
       ...c,
       sections: c.sections.filter((s) =>
-        `${c.name} ${s.id} ${s.title} ${prepared.includes(s.id) ? samples[s.id][0] : ''}`
+        `${c.name} ${s.id} ${s.title} ${skills(s.id)
+          .map((x) => x.title)
+          .join(' ')}`
           .toLowerCase()
           .includes(q),
       ),
@@ -122,18 +127,15 @@ export function CourseMapPreview() {
     search('')
     select('')
     start('')
-    pick([])
-    show(false)
   }
   function begin(id: string) {
     select(id)
     start(id)
-    pick([])
   }
   const active = chapters.flatMap((c) => c.sections).find((s) => s.id === study)
   function prepare(ids: string[]) {
     pick(ids)
-    show(false)
+    hide(false)
     select('')
   }
   return (
@@ -150,224 +152,228 @@ export function CourseMapPreview() {
           </span>
           <small>Preview · No charges or saved changes</small>
         </div>
-        <nav>
-          {['Sections', 'Progress', 'Edit course'].map((m) => (
-            <button key={m} aria-pressed={mode === m} onClick={() => change(m)}>
-              {m}
-            </button>
-          ))}
-        </nav>
-        {active ? (
-          <section className="mapFocus">
-            <button onClick={() => start('')}>← Back to sections</button>
-            <h2>
-              {active.id} · <Prose text={active.title} />
-            </h2>
-            <Prose
-              text={
-                samples[study]?.[1] ??
-                'What is the central claim of this section? Give an example and explain why it fits.'
+        {batch !== null && (
+          <Preparation
+            initial={batch}
+            hidden={hidden}
+            minimize={hide}
+            chapters={chapters.filter((c) => scope[c.n])}
+            existing={prepared}
+            examples={samples}
+            finish={(rows) => {
+              pick(null)
+              hide(false)
+              change('Sections')
+              save([...prepared, ...rows])
+              if (rows.length) {
+                select(rows[0].section)
+                expand({ ...expanded, [Number(rows[0].section[0])]: true })
               }
-            />
-            <textarea
-              autoFocus
-              placeholder="Try it without notes…"
-              aria-label="Your attempt"
-              value={drafts[study] ?? ''}
-              onChange={(e) => write({ ...drafts, [study]: e.target.value })}
-            />
-            <small>Sample study block · Your draft stays here until reload. No grading.</small>
-          </section>
-        ) : batch.length ? (
-          <section className="mapFocus">
-            <button onClick={() => prepare([])}>← Sections</button>
-            <h2>{review ? 'Review suggested skills' : 'Prepare sections'}</h2>
-            <p>
-              {review
-                ? 'Keep the skills you want to practice. Adding a skill gives no credit.'
-                : 'Reuse the textbook text. No new vision transcription needed in this example.'}
-            </p>
-            {batch.map((id) => (
-              <div className="mapLine" key={id}>
-                <span>
-                  {id} ·{' '}
-                  <Prose
-                    text={
-                      review
-                        ? samples[id][0]
-                        : chapters.flatMap((c) => c.sections).find((s) => s.id === id)!.title
-                    }
-                  />
-                </span>
-                <button onClick={() => pick(batch.filter((s) => s !== id))}>Remove {id}</button>
-              </div>
-            ))}
-            {!review && (
-              <p>Example estimate · ${(batch.length * 0.04).toFixed(2)} for skill analysis</p>
-            )}
-            <button
-              className="primary"
-              onClick={() => {
-                if (!review) return show(true)
-                save([...prepared, ...batch])
-                select(batch[0])
-                expand({ ...expanded, [Number(batch[0][0])]: true })
-                pick([])
-                search('')
-              }}
-            >
-              {review ? 'Add to map' : 'Preview skills'}
-            </button>
-          </section>
-        ) : mode === 'Progress' ? (
-          <section className="mapFocus">
-            <h2>No independent checks yet</h2>
-            <p>After your first check, you’ll see what you can solve and what to revisit here.</p>
-            <button onClick={() => change('Sections')}>Browse sections →</button>
-          </section>
-        ) : (
+            }}
+          />
+        )}
+        {!preparing && (
           <>
-            {!editing && !q && scope[1] && (
-              <section className="mapHero">
-                <div>
-                  <small>Try a question · 1C</small>
-                  <h2>Subspaces</h2>
-                  <p>Can you prove a set is a subspace?</p>
-                </div>
-                <button className="primary" onClick={() => begin('1C')}>
-                  Study <ArrowRight size={16} />
+            <nav>
+              {['Sections', 'Progress', 'Edit course'].map((m) => (
+                <button
+                  key={m}
+                  disabled={batch !== null && m === 'Edit course'}
+                  aria-pressed={mode === m}
+                  onClick={() => change(m)}
+                >
+                  {m}
                 </button>
-              </section>
-            )}
-            {editing && (
-              <p>
-                Seven chapter headings were excluded while sections inside them were included.
-                Choose which chapters to study. Changes here are previews.
-              </p>
-            )}
-            <div className="mapLine mapTools">
-              <label>
-                <Search size={16} />
-                <input
-                  aria-label="Find a section"
-                  placeholder="Find a section or skill"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
+              ))}
+            </nav>
+            {active ? (
+              <section className="mapFocus">
+                <button onClick={() => start('')}>← Back to sections</button>
+                <h2>
+                  {active.id} · <Prose text={active.title} />
+                </h2>
+                <Prose
+                  text={
+                    samples[study]?.[1] ??
+                    'What is the central claim of this section? Give an example and explain why it fits.'
+                  }
                 />
-                {query && (
-                  <button aria-label="Clear search" onClick={() => search('')}>
-                    <X size={16} />
-                  </button>
+                <textarea
+                  autoFocus
+                  placeholder="Try it without notes…"
+                  aria-label="Your attempt"
+                  value={drafts[study] ?? ''}
+                  onChange={(e) => write({ ...drafts, [study]: e.target.value })}
+                />
+                <small>Sample study block · Your draft stays here until reload. No grading.</small>
+              </section>
+            ) : mode === 'Progress' ? (
+              <section className="mapFocus">
+                <h2>No independent checks yet</h2>
+                <p>
+                  After your first check, you’ll see what you can solve and what to revisit here.
+                </p>
+                <button onClick={() => change('Sections')}>Browse sections →</button>
+              </section>
+            ) : (
+              <>
+                {!editing && !q && scope[1] && (
+                  <section className="mapHero">
+                    <div>
+                      <small>Try a question · 1C</small>
+                      <h2>Subspaces</h2>
+                      <p>Can you prove a set is a subspace?</p>
+                    </div>
+                    <button className="primary" onClick={() => begin('1C')}>
+                      Study <ArrowRight size={16} />
+                    </button>
+                  </section>
                 )}
-              </label>
-              {!editing && pending.length > 0 && (
-                <button onClick={() => change('Edit course')}>
-                  Review {pending.length} chapter conflicts →
-                </button>
-              )}
-            </div>
-            {!visible.length && <p>No matching sections.</p>}
-            {visible.map(({ n, name, sections }) => {
-              const isOpen = q ? true : (expanded[n] ?? false)
-              const ids = sections
-                .map((s) => s.id)
-                .filter((id) => samples[id] && !prepared.includes(id))
-              return (
-                <section className="mapChapter" key={n}>
-                  <button
-                    className="mapHead"
-                    aria-expanded={isOpen}
-                    onClick={() => {
-                      expand({ ...expanded, [n]: !isOpen })
-                      search('')
-                    }}
-                  >
-                    <ChevronRight size={16} />
-                    <small>{String(n).padStart(2, '0')}</small>
-                    {name}
-                    <small>
-                      {scope[n] === undefined
-                        ? 'Check scope'
-                        : scope[n]
-                          ? `${sections.length} sections`
-                          : 'Excluded'}
-                    </small>
-                  </button>
-                  {isOpen && (
-                    <div className="mapChildren">
-                      {(editing || !scope[n]) && (
-                        <div className="mapLine">
-                          <span>
-                            {scope[n] === undefined
-                              ? 'Include this chapter and its sections?'
-                              : 'Chapter scope'}
-                          </span>
-                          <div>
-                            {[true, false].map((v) => (
-                              <button
-                                key={String(v)}
-                                aria-pressed={scope[n] === v}
-                                onClick={() => setScope({ ...scope, [n]: v })}
-                              >
-                                {v ? 'Include' : 'Exclude'}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {sections.map(({ id, title }) => (
-                        <div key={id} className={open === id ? 'mapSelected' : ''}>
-                          <button
-                            className="mapSection"
-                            aria-expanded={open === id}
-                            onClick={() => select(open === id ? '' : id)}
-                          >
-                            <small>{id}</small>
-                            <Prose text={title} />
-                            <small>
-                              {prepared.includes(id) ? '1 untested' : drafts[id] ? 'Draft' : ''}
-                            </small>
-                            <ChevronRight size={15} />
-                          </button>
-                          {open === id && (
-                            <div className="mapDetail">
-                              {prepared.includes(id) && (
-                                <details>
-                                  <summary>{samples[id][0]}</summary>No attempts yet · Source:
-                                  Linear Algebra Done Right, {id}
-                                </details>
-                              )}
-                              {scope[n] ? (
-                                <>
-                                  <button className="primary" onClick={() => begin(id)}>
-                                    Study {id}
+                {editing && (
+                  <p>
+                    Seven chapter headings were excluded while sections inside them were included.
+                    Choose which chapters to study. Changes here are previews.
+                  </p>
+                )}
+                <div className="mapLine mapTools">
+                  <label>
+                    <Search size={16} />
+                    <input
+                      aria-label="Find a section"
+                      placeholder="Find a section or skill"
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                    />
+                    {query && (
+                      <button aria-label="Clear search" onClick={() => search('')}>
+                        <X size={16} />
+                      </button>
+                    )}
+                  </label>
+                  {!editing && batch === null && (
+                    <button className="prepLaunch" onClick={() => prepare([])}>
+                      Prepare skills
+                    </button>
+                  )}
+                  {!editing && batch === null && pending.length > 0 && (
+                    <button onClick={() => change('Edit course')}>
+                      Review {pending.length} chapter conflicts →
+                    </button>
+                  )}
+                </div>
+                {!visible.length && <p>No matching sections.</p>}
+                {visible.map(({ n, name, sections }) => {
+                  const isOpen = q ? true : (expanded[n] ?? false)
+                  const ids = sections
+                    .map((s) => s.id)
+                    .filter((id) => batch === null && !skills(id).length)
+                  return (
+                    <section className="mapChapter" key={n}>
+                      <button
+                        className="mapHead"
+                        aria-expanded={isOpen}
+                        onClick={() => {
+                          expand({ ...expanded, [n]: !isOpen })
+                          search('')
+                        }}
+                      >
+                        <ChevronRight size={16} />
+                        <small>{String(n).padStart(2, '0')}</small>
+                        {name}
+                        <small>
+                          {scope[n] === undefined
+                            ? 'Check scope'
+                            : scope[n]
+                              ? `${sections.length} sections`
+                              : 'Excluded'}
+                        </small>
+                      </button>
+                      {isOpen && (
+                        <div className="mapChildren">
+                          {(editing || !scope[n]) && (
+                            <div className="mapLine">
+                              <span>
+                                {scope[n] === undefined
+                                  ? 'Include this chapter and its sections?'
+                                  : 'Chapter scope'}
+                              </span>
+                              <div>
+                                {[true, false].map((v) => (
+                                  <button
+                                    key={String(v)}
+                                    aria-pressed={scope[n] === v}
+                                    onClick={() => setScope({ ...scope, [n]: v })}
+                                  >
+                                    {v ? 'Include' : 'Exclude'}
                                   </button>
-                                  {ids.includes(id) && (
-                                    <button onClick={() => prepare([id])}>Identify skills</button>
-                                  )}
-                                </>
-                              ) : (
-                                <small>Include the chapter above to study it.</small>
-                              )}
+                                ))}
+                              </div>
                             </div>
                           )}
+                          {sections.map(({ id, title }) => (
+                            <div key={id} className={open === id ? 'mapSelected' : ''}>
+                              <button
+                                className="mapSection"
+                                aria-expanded={open === id}
+                                onClick={() => select(open === id ? '' : id)}
+                              >
+                                <small>{id}</small>
+                                <Prose text={title} />
+                                <small>
+                                  {skills(id).length
+                                    ? `${skills(id).length} untested`
+                                    : drafts[id]
+                                      ? 'Draft'
+                                      : ''}
+                                </small>
+                                <ChevronRight size={15} />
+                              </button>
+                              {open === id && (
+                                <div className="mapDetail">
+                                  {skills(id).map((s) => (
+                                    <details key={s.key}>
+                                      <summary>
+                                        <Prose text={s.title} />
+                                      </summary>
+                                      Untested · {s.level} · {s.source}
+                                      <p>{s.criteria}</p>
+                                    </details>
+                                  ))}
+                                  {scope[n] ? (
+                                    <>
+                                      <button className="primary" onClick={() => begin(id)}>
+                                        Study {id}
+                                      </button>
+                                      {ids.includes(id) && (
+                                        <button onClick={() => prepare([id])}>
+                                          Identify skills
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <small>Include the chapter above to study it.</small>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                          {scope[n] && ids.length > 1 && !editing && (
+                            <button onClick={() => prepare(ids)}>
+                              Prepare {ids.length} sections together →
+                            </button>
+                          )}
                         </div>
-                      ))}
-                      {scope[n] && ids.length > 1 && !editing && (
-                        <button onClick={() => prepare(ids)}>
-                          Prepare {ids.length} sections together →
-                        </button>
                       )}
-                    </div>
-                  )}
-                </section>
-              )
-            })}
-            {editing && (
-              <details>
-                <summary>Front &amp; back matter · 10 items</summary>Title, author, contents, two
-                prefaces, acknowledgments, photo credits, symbol index, index and colophon.
-              </details>
+                    </section>
+                  )
+                })}
+                {editing && (
+                  <details>
+                    <summary>Front &amp; back matter · 10 items</summary>Title, author, contents,
+                    two prefaces, acknowledgments, photo credits, symbol index, index and colophon.
+                  </details>
+                )}
+              </>
             )}
           </>
         )}

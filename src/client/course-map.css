@@ -222,3 +222,138 @@
     padding-top: 16px;
   }
 }
+.mapDemo .prepLaunch {
+  border: 1px solid var(--study-rail);
+  color: var(--study-text);
+  background: var(--study-bg);
+}
+.mapDemo button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.prep {
+  max-width: 720px;
+  margin: 20px auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.prepPanel {
+  border: 1px solid var(--line);
+  background: var(--raised);
+  border-radius: 12px;
+  padding: 0 16px;
+}
+.prepPanel > * + * {
+  border-top: 1px solid var(--line);
+}
+.prepPanel > .mapLine,
+.prep label,
+.prepSkill,
+.prep form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  font-size: 15px;
+}
+.prep label {
+  cursor: pointer;
+}
+.prep input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.prep .prepItem {
+  padding-left: 24px;
+}
+.prepItem small {
+  margin-left: auto;
+  flex: none;
+}
+.prep .prose,
+.prep .prose p,
+.mapDetail summary .prose,
+.mapDetail summary .prose p {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+}
+.prep footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--main);
+  border-top: 1px solid var(--edge);
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0;
+  gap: 10px;
+  font-size: 14px;
+}
+.prep progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+.prepSkill {
+  align-items: baseline;
+}
+.prepSkill details {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.prepSkill summary {
+  color: var(--text);
+}
+.prepSkill details[open] summary {
+  margin-bottom: 12px;
+}
+.prepSkill label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 13px;
+  padding: 6px 0;
+}
+.prep :is(input:not([type='checkbox']), textarea, select) {
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--main);
+  color: var(--text);
+  min-width: 0;
+  width: 100%;
+  padding: 9px;
+  font-size: 15px;
+}
+.prep textarea {
+  min-height: 90px;
+}
+.prep form button {
+  color: var(--accent);
+}
+@media (max-width: 550px) {
+  .prep .prepItem {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    padding-left: 12px;
+  }
+  .prepItem small {
+    grid-column: 2;
+    margin-left: 0;
+  }
+  .prep footer {
+    font-size: 13px;
+  }
+  .prep footer .primary {
+    padding: 10px;
+  }
+  .prepPanel {
+    padding: 0 12px;
+  }
+}

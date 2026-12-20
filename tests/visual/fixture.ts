@@ -258,6 +258,7 @@ async function inject(
 }
 
 export const courseMapSizes = [390,1440]
+export const prepExample={skip:'1B',cost:'$0.12',extra:'Distinguish a sum from a direct sum'}
 export const textbookPages = Array.from({length:24}, (_,i) => [
   'Chapter 1 Vector Spaces', '1.1 Subspaces', '1.2 Sums and direct sums',
   'Chapter 2 Linear Maps', '2.1 Null spaces and ranges', '2.2 Linear independence and bases',
