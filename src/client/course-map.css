@@ -470,11 +470,79 @@
   margin: 14px 0;
 }
 
-.prepState>.activitySpinner{display:block;flex:none;width:17px;height:17px;min-width:17px;border:2px solid var(--edge);border-top-color:var(--study-rail);border-radius:50%;animation:courseSpin 1s linear infinite}
+.prepState > .activitySpinner {
+  display: block;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  min-width: 17px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--study-rail);
+  border-radius: 50%;
+  animation: courseSpin 1s linear infinite;
+}
 
-.prepSectionList{border-block:1px solid var(--edge);margin:16px 0;border-radius:8px}
-.prepSectionRow{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:10px 2px}
-.prepSectionRow>span{width:12px;color:var(--study-rail)}
-.prepSectionRow>.prose{flex:1;min-width:160px}
-.prepSectionRow>.prose p{margin:0;color:var(--text)}
-.prepSectionRow>small{flex-basis:100%;padding-left:22px}
+.prepSectionList {
+  border-block: 1px solid var(--edge);
+  margin: 16px 0;
+  border-radius: 8px;
+}
+.prepSectionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 10px 2px;
+}
+.prepSectionRow > span {
+  width: 12px;
+  color: var(--study-rail);
+}
+.prepSectionRow > .prose {
+  flex: 1;
+  min-width: 160px;
+}
+.prepSectionRow > .prose p {
+  margin: 0;
+  color: var(--text);
+}
+.prepSectionRow > small {
+  flex-basis: 100%;
+  padding-left: 22px;
+}
+
+.prepBar {
+  height: 8px;
+  border-radius: 6px;
+  background: var(--edge);
+  overflow: hidden;
+  position: relative;
+  margin: 16px 0;
+}
+.prepBar > span {
+  display: block;
+  height: 100%;
+  background: var(--study-rail);
+  border-radius: 6px;
+  transition: width 0.25s ease;
+}
+.prepBar > i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--study-rail) 35%, transparent) 50%,
+    transparent 100%
+  );
+  animation: prepBarWave 1.8s ease-in-out infinite;
+  width: 35%;
+}
+@keyframes prepBarWave {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(330%);
+  }
+}

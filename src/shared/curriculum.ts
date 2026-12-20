@@ -32,7 +32,7 @@ export type Skill = {
 }
 export type Outline = { topics: Topic[]; known: boolean; analyzed?: Record<string, string> }
 export type Change =
-  | {op:'regroup';id:string;parent?:string;excludeFurniture?:boolean}
+  | { op: 'regroup'; id: string; parent?: string; excludeFurniture?: boolean }
   | { op: 'add'; title: string; parent?: string; scope?: Scope; source?: Range; reason?: string }
   | {
       op: 'edit'
@@ -45,7 +45,7 @@ export type Change =
       release?: boolean
       source?: Range
     }
-  | { op: 'link'; id: string; target: string; proposalId?:string }
+  | { op: 'link'; id: string; target: string; proposalId?: string }
   | { op: 'skill'; id: string; skill: Skill }
   | { op: 'boundaries'; known: boolean }
   | { op: 'undo'; key: string }
@@ -94,14 +94,24 @@ export type CourseView = {
     targets: string[]
     history: { blockId: string; title: string }[]
   })[]
-  skills: { id: string; title: string; active: number; kind: TargetKind; level: SkillLevel; action: string; countsWhen: string; sourceFileId: string|null; sourcePage: number | null }[]
+  skills: {
+    id: string
+    title: string
+    active: number
+    kind: TargetKind
+    level: SkillLevel
+    action: string
+    countsWhen: string
+    sourceFileId: string | null
+    sourcePage: number | null
+  }[]
   history: { key: string; note: string; at: number; canUndo: boolean }[]
   warnings: string[]
   recommendations: Recommendation[]
 }
 export type JobProgress = {
   preparation?: {
-    sectionsDone: {id:string;title:string;outcome:'complete'|'partial'|'failed'}[]
+    sectionsDone: { id: string; title: string; outcome: 'complete' | 'partial' | 'failed' }[]
     sections: string[]
     paused: boolean
     done: number
@@ -109,10 +119,18 @@ export type JobProgress = {
     vision: number
     visionDone: number
     pages: number
-    activity: {state:'idle'|'waiting'|'paused'|'failed'|'completed';label:string;startedAt?:number;request?:string;section?:string;stream?:{kind:'reasoning'|'writing';characters:number;chunks:number;at:number}}
+    activity: {
+      state: 'idle' | 'waiting' | 'validating' | 'paused' | 'failed' | 'completed'
+      reason?: string
+      label: string
+      startedAt?: number
+      request?: string
+      section?: string
+      stream?: { kind: 'reasoning' | 'writing'; characters: number; chunks: number; at: number }
+    }
   }
   version: 1
-  stage: 'scanning'|'extracting'|'validating'
+  stage: 'scanning' | 'extracting' | 'validating'
   dispatches: number
   section?: string
   chunk?: number
@@ -122,7 +140,7 @@ export type JobProgress = {
   route: string
 }
 export type Analysis = {
-  batch?:Analysis[]
+  batch?: Analysis[]
   key: string
   revision: string
   section?: string
@@ -134,6 +152,18 @@ export type Analysis = {
   ranges: Range[]
 }
 export type PreparationQuote = {
-  key:string; revision:string; route:string; calls:number; planned:number; sectionCalls:Record<string,number>; analysisUsd:number|null
-  files:{file:string;name:string;pages:number[];reuse:number;vision?:Omit<import('./sources.ts').ConversionQuote,'token'>}[]
+  key: string
+  revision: string
+  route: string
+  calls: number
+  planned: number
+  sectionCalls: Record<string, number>
+  analysisUsd: number | null
+  files: {
+    file: string
+    name: string
+    pages: number[]
+    reuse: number
+    vision?: Omit<import('./sources.ts').ConversionQuote, 'token'>
+  }[]
 }

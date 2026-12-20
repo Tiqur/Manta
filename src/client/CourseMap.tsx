@@ -350,7 +350,8 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
   const job = liveJob,
     prep = job?.progress.preparation
   const busyJob = !!(job || proposal)
-  const showing = !!(selection || (!small && (prep || proposal?.batch)))
+  const failed = !job && view.warnings.find((x) => x.startsWith('Analysis failed.'))
+  const showing = !!(selection || (!small && (prep || proposal?.batch || failed)))
   useEffect(() => {
     if (showing) top.current?.scrollIntoView({ block: 'start' })
   }, [showing, quote, proposal?.key, error])
@@ -578,10 +579,11 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {!busyJob &&
+        !showing &&
         view.warnings
           .filter((w) => !w.includes('No new readable sources'))
           .map((w) => (
-            <p key={w} role="status">
+            <p key={w} role="status" className="mapWarning">
               {w}
             </p>
           ))}
@@ -643,7 +645,26 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
           </div>
         ) : showing ? (
           <div className="prep">
-            {prep && job ? (
+            {failed && !job ? (
+              <>
+                <div className="mapLine">
+                  <h2>Preparation stopped</h2>
+                  <button onClick={() => minimize(true)}>Continue studying →</button>
+                </div>
+                <p role="alert">{failed.replace(/^Analysis failed\. /, '')}</p>
+                <p>No automatic retry was made because the failed request may have been billed.</p>
+                <p>
+                  Completed pages are kept. You’ll review a fresh estimate before anything is sent
+                  again.
+                </p>
+                <div className="mapLine">
+                  <button onClick={() => go('Curriculum')}>Edit scope or page ranges</button>
+                  <button className="primary" onClick={() => choose([])}>
+                    Choose sections to retry
+                  </button>
+                </div>
+              </>
+            ) : prep && job ? (
               <>
                 <div className="mapLine">
                   <h2>{prep.paused ? 'Paused' : 'Preparing skills'}</h2>
@@ -655,18 +676,43 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   )}
                   <div>
                     <strong>{prep.paused ? 'Paused between steps' : prep.activity.label}</strong>
-                    {prep.activity.stream
-                      ? <p>The model has started responding. The current page group will open for review once its full response is validated.</p>
-                      : prep.activity.request && !prep.paused && <p>{prep.activity.request}</p>}
-                    {prep.activity.state === 'waiting' && prep.activity.startedAt &&
+                    {prep.activity.stream ? (
+                      <p>
+                        The model has started responding. The current page group will open for
+                        review once its full response is validated.
+                      </p>
+                    ) : (
+                      prep.activity.request && !prep.paused && <p>{prep.activity.request}</p>
+                    )}
+                    {prep.activity.state === 'waiting' && prep.activity.startedAt && (
                       <small>
-                        Request running for {Math.max(0, Math.floor((now - prep.activity.startedAt) / 1000))}s ·
-                        {prep.activity.stream ? ` Response chunks received: ${prep.activity.stream.chunks}` : ' Activity appears as soon as the model starts responding'}
-                      </small>}
-                    {prep.activity.section && <small>We’ll show all {prep.sections.length} selected sections below, including those waiting their turn.</small>}
+                        Manta is working on this step. Longer sections can take a few minutes; keep
+                        this open or continue studying.
+                      </small>
+                    )}
+                    {prep.activity.section && (
+                      <small>
+                        We’ll show all {prep.sections.length} selected sections below, including
+                        those waiting their turn.
+                      </small>
+                    )}
                   </div>
                 </div>
-                <progress aria-label="Preparation progress" value={prep.done} max={prep.steps} />
+                <div
+                  className="prepBar"
+                  role="progressbar"
+                  aria-label="Preparation progress"
+                  aria-valuemin={0}
+                  aria-valuemax={prep.steps}
+                  aria-valuenow={prep.done}
+                >
+                  <span
+                    style={{
+                      width: `${Math.max(prep.done ? 8 : 0, Math.min(100, (prep.done / Math.max(1, prep.steps)) * 100))}%`,
+                    }}
+                  />
+                  {prep.activity.state === 'waiting' && !prep.paused && <i />}
+                </div>
                 <div className="prepCounts">
                   <span>
                     Pages transcribed: {prep.visionDone}/{prep.vision}
@@ -677,14 +723,37 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   <span>Requests started: {job.progress.dispatches}</span>
                 </div>
                 <div className="prepSectionList" aria-label="Selected sections">
-                  {prep.sections.map(id => {
-                    const done=prep.sectionsDone.find(x=>x.id===id), isCurrent=prep.activity?.section===id
-                    const title=view.topics.find(t=>t.id===id)?.title
-                    return <div key={id} className="prepSectionRow">
-                      <span aria-hidden="true">{done?.outcome==='complete'?'✓':done?.outcome==='failed'?'!':isCurrent&&!prep.paused?'◌':'○'}</span>
-                      <Prose text={title??'Section'}/>
-                      <small>{done?.outcome==='complete'?'Ready for review':done?.outcome==='partial'?'Partly reviewed':done?.outcome==='failed'?'Failed':prep.paused&&isCurrent?'Pausing after this request':isCurrent?'In progress':'Waiting its turn'}</small>
-                    </div>
+                  {prep.sections.map((id) => {
+                    const done = prep.sectionsDone.find((x) => x.id === id),
+                      isCurrent = prep.activity?.section === id
+                    const title = view.topics.find((t) => t.id === id)?.title
+                    return (
+                      <div key={id} className="prepSectionRow">
+                        <span aria-hidden="true">
+                          {done?.outcome === 'complete'
+                            ? '✓'
+                            : done?.outcome === 'failed'
+                              ? '!'
+                              : isCurrent && !prep.paused
+                                ? '◌'
+                                : '○'}
+                        </span>
+                        <Prose text={title ?? 'Section'} />
+                        <small>
+                          {done?.outcome === 'complete'
+                            ? 'Ready for review'
+                            : done?.outcome === 'partial'
+                              ? 'Partly reviewed'
+                              : done?.outcome === 'failed'
+                                ? 'Failed'
+                                : prep.paused && isCurrent
+                                  ? 'Pausing after this request'
+                                  : isCurrent
+                                    ? 'In progress'
+                                    : 'Waiting its turn'}
+                        </small>
+                      </div>
+                    )
                   })}
                 </div>
                 <small>

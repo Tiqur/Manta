@@ -124,7 +124,7 @@ export function registerPreparation(
       let calls = 0,
         planned = 0,
         input = 0
-      const sectionCalls:Record<string,number>={}
+      const sectionCalls: Record<string, number> = {}
       const sizes =
         db.prepare(`SELECT p.number,CASE WHEN f.kind IN ('image','pdf') AND t.markdown IS NULL THEN 5400
    ELSE length(CAST(coalesce(t.markdown,p.text,'') AS BLOB)) END bytes
@@ -142,7 +142,7 @@ export function registerPreparation(
         let bytes = 0,
           inChunk = 0,
           chunks = 0
-        const beforeChunks=chunks
+        const beforeChunks = chunks
         for (const row of sizes.all(file, from, to)) {
           const n = Number(row.number)
           if (
@@ -162,7 +162,7 @@ export function registerPreparation(
         check(count, `${t.title} has no remaining pages. Use Edit course to rescan.`)
         planned += Math.min(12, chunks)
         calls += Math.min(12, chunks)
-        sectionCalls[section]=Math.min(12,chunks)
+        sectionCalls[section] = Math.min(12, chunks)
         sets.set(file, pages)
       }
       const files: PreparationQuote['files'] = [],
@@ -288,10 +288,22 @@ export function registerPreparation(
     }
     function report(label = progress.label) {
       progress.label = label
-      emit()
+      // Keep in-flight response counters in memory only. Completed page counts alone
+      // are durable, so an interrupted stream never reports unfinished text as saved.
+      const durable = {
+        ...progress,
+        preparation: prep && {
+          ...prep,
+          activity: {
+            ...prep.activity,
+            stream: prep.activity.stream ? { ...prep.activity.stream, characters: 0 } : undefined,
+          },
+        },
+      }
       db.prepare(
         "UPDATE course_jobs SET revision=?,result=? WHERE courseId=? AND key=? AND state='running'",
-      ).run(revision, JSON.stringify(progress), id, key)
+      ).run(revision, JSON.stringify(durable), id, key)
+      emit()
     }
     let wake: (() => void) | undefined
     signal.addEventListener('abort', () => wake?.(), { once: true })
@@ -302,7 +314,8 @@ export function registerPreparation(
       pause(paused) {
         prep.paused = paused
         if (paused) prep.activity = { state: 'paused', label: 'Paused between steps' }
-        else if (progress.stage === 'extracting') prep.activity = { state: 'idle', label: 'Resuming the next step' }
+        else if (progress.stage === 'extracting')
+          prep.activity = { state: 'idle', label: 'Resuming the next step' }
         if (!paused) wake?.()
         report()
       },
@@ -352,7 +365,13 @@ export function registerPreparation(
     }
     async function startStep(_stage: 'vision' | 'analysis', label: string, request: string) {
       guard()
-      prep.activity = { state: 'waiting', label, startedAt: clock(), request,...(prep.activity.section?{section:prep.activity.section}:{}) }
+      prep.activity = {
+        state: 'waiting',
+        label,
+        startedAt: clock(),
+        request,
+        ...(prep.activity.section ? { section: prep.activity.section } : {}),
+      }
       report(label)
     }
     async function run() {
@@ -395,13 +414,13 @@ export function registerPreparation(
         )
       }
       for (const section of sections) {
-        sectionCalls=0
+        sectionCalls = 0
         const sectionName = sectionTitles.get(section)!
-        const sectionCount=quote.sectionCalls[section]??1
-        prep.activity.section=section
+        const sectionCount = quote.sectionCalls[section] ?? 1
+        prep.activity.section = section
         await gate()
         progress.stage = 'extracting'
-        prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis',section }
+        prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis', section }
         report()
         const result = await analyze(
           db,
@@ -412,25 +431,39 @@ export function registerPreparation(
             check(++calls <= quote.calls, 'Request limit reached')
             progress.dispatches++
             sectionCalls++
-            const request=sectionCalls
+            const request = sectionCalls
             await startStep(
               'analysis',
               `${sectionName} · step ${request} of ${sectionCount}`,
               'Waiting for the skill-analysis model to finish this response',
             )
             report()
-            return compile!(c,prompt,signal,guard,(activity)=>{
+            return compile!(c, prompt, signal, guard, (activity) => {
               // UI progress only: no model content is persisted here.
-              if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section) return
-              const previous=prep.activity.stream
+              if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section)
+                return
+              const previous = prep.activity.stream
               // Intermediate tokens are activity only. Never expose or persist the model's reasoning.
-              prep.activity.stream={kind:'writing',characters:(previous?.characters??0)+activity.characters,chunks:(previous?.chunks??0)+1,at:clock()}
-              if((previous?.characters??0)===0)report()
+              prep.activity.stream = {
+                kind: 'writing',
+                characters: (previous?.characters ?? 0) + activity.characters,
+                chunks: (previous?.chunks ?? 0) + 1,
+                at: clock(),
+              }
+              if ((previous?.characters ?? 0) === 0) report()
               emit()
             })
           },
           (update) => {
             guard()
+            if (update.stage === 'validating')
+              prep.activity = {
+                state: 'validating',
+                label: 'Response received — checking citations and skill fields',
+                section,
+                request:
+                  'Manta is checking the model’s suggestions against the selected pages; this can take a few seconds.',
+              }
             report(update.label)
           },
           modelFor?.(choice),
@@ -438,8 +471,15 @@ export function registerPreparation(
         guard()
         batch.push(result)
         if (prep.paused) await gate()
-        const outcome=result.gaps.some(g=>g.startsWith('Extraction failed'))?'failed':result.complete?'complete':'partial'
-        prep.sectionsDone=[...(prep.sectionsDone??[]),{id:section,title:sectionTitles.get(section)!,outcome}]
+        const outcome = result.gaps.some((g) => g.startsWith('Extraction failed'))
+          ? 'failed'
+          : result.complete
+            ? 'complete'
+            : 'partial'
+        prep.sectionsDone = [
+          ...(prep.sectionsDone ?? []),
+          { id: section, title: sectionTitles.get(section)!, outcome },
+        ]
         prep.done++
         prep.pages++
         prep.activity = {
@@ -465,23 +505,19 @@ export function registerPreparation(
               publish()
               return
             }
-            prep.activity = {
-              state: 'failed',
-              label:
-                'Preparation stopped before finishing. Completed work is saved; sent requests may be billed.',
-            }
-            emit()
             const reason =
               err instanceof Error && 'statusCode' in err
                 ? err.message
                 : 'Could not complete the provider request.'
+            prep.activity = {
+              state: 'failed',
+              reason,
+              label: `${reason} Completed work is saved. No automatic retry.`,
+            }
+            emit()
             db.prepare(
               "UPDATE course_jobs SET state='failed',result=? WHERE courseId=? AND key=? AND state='running'",
-            ).run(
-              `${progress.label}: ${reason} Completed pages kept. Sent requests may be billed.`,
-              id,
-              key,
-            )
+            ).run(`${reason}`, id, key)
           })
           .finally(() => active.delete(key)),
     )
@@ -508,17 +544,8 @@ export function registerPreparation(
     }
     const listener = (data: JobProgress) => send(data)
     activeJob.listeners.add(listener)
-    send(
-      JSON.parse(
-        String(
-          (
-            db
-              .prepare('SELECT result FROM course_jobs WHERE courseId=? AND key=?')
-              .get(req.params.id, req.query.key) as { result: string } | undefined
-          )?.result,
-        ),
-      ),
-    )
+    // A new viewer joins with the live in-memory progress so request counters remain visible.
+    send({ ...JSON.parse(String(row?.result)), state: 'running' })
     const ping = setInterval(() => {
       if (!closed) res.raw.write(': active\n\n')
     }, 10000)
