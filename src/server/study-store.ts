@@ -544,7 +544,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       const sourceId = carry ? id(carry.blockId) : undefined
       const carryAction = carry?.action
       if (carry && (!kind || typeof b.parent !== 'string' || (carryAction !== 'resume' && carryAction !== 'adapt') ||
-        (carryAction === 'resume' && (kind !== 'lesson' || b.taskId !== undefined || b.targetIds !== undefined || b.courseId !== undefined))))
+        (carryAction === 'resume' && (kind !== 'lesson' || b.taskId !== undefined || b.targetIds !== undefined || b.courseId !== undefined || b.sectionId !== undefined))))
         fail(400, 'Invalid carryover')
       if (
         kind !== undefined &&
@@ -591,7 +591,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         if (active && db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id))
           fail(409, 'Return to the main chat first')
       }
-      const links = kind && (b.taskId !== undefined || b.courseId !== undefined || b.targetIds !== undefined || b.sectionId !== undefined)
+      const links = resumed ? resumed.links : kind && (b.taskId !== undefined || b.courseId !== undefined || b.targetIds !== undefined || b.sectionId !== undefined)
         ? cardLinks(db, { type: 'study-card', kind, topic: problem, taskId: b.taskId, courseId: b.courseId, sectionId: b.sectionId, targetIds: b.targetIds }, b.format === 'written' && !!b.taskId)
         : undefined
       if (b.taskId) {
@@ -639,7 +639,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind,sourceBlockId,carryAction) SELECT ?,?,coalesce(max(ordinal),0),?,?,? FROM turns WHERE blockId=?',
         ).run(key, parent, kind, sourceId ?? null, carryAction === 'resume' || carryAction === 'adapt' ? carryAction : null, parent)
       if (resumed) db.prepare('UPDATE blocks SET assistanceUsed=1 WHERE id=?').run(key)
-      if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds), typeof b.sectionId === 'string' ? b.sectionId : null)
+      const sectionId = resumed ? resumed.sectionId : b.sectionId
+      if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds), typeof sectionId === 'string' ? sectionId : null)
       if(kind)freezeCard(db,key,b.difficulty,problem,links?.targetIds??[],mode==='practice')
       return block(key)
     }),

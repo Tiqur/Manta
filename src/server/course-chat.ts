@@ -35,14 +35,37 @@ export function suggestSkill(db:DatabaseSync,block:string,turn:string,planner:bo
     }
   }
 }
+// Match a complete learner statement with a literal object. A verb anywhere
+// in the same sentence as the section name does not authorize a course edit.
 const intent: Record<string, RegExp> = {
-  include: /\b(include|restore|covering|required)\b/i,
-  exclude: /\b(skip|skipping|skipped|exclude|excluding|not covering)\b/i,
-  partial: /\b(halfway|partway|started|partially)\b/i,
-  through: /\b(through|finished|covered|completed)\b/i,
-  familiar: /\b(know|familiar|studied|learned)\b/i,
-  add: /\b(add|include|covered|did)\b/i,
-  add_skill: /\b(add|track)\b/i,
+  include: /^(?:include|restore|we(?: are|['’]re) covering) /i,
+  exclude: /^(?:skip|exclude|we(?: are|['’]re) (?:skipping|excluding|not covering)) /i,
+  partial: /^(?:we |i )?(?:started|partially covered|(?:are |am )?(?:halfway|partway) through) /i,
+  through: /^(?:we |i )?(?:finished|covered|completed|(?:are |am )?through) /i,
+  familiar: /^i (?:know|am familiar with|studied|learned) /i,
+  add: /^add /i,
+  add_skill: /^(?:add|track) /i,
+}
+
+function authorizes(a: Record<string,string>, course: string, section?: string) {
+  const normalize = (s: string) => s.trim().replace(/\s+/g,' ').toLowerCase()
+  const name = normalize(course)
+  let statement = normalize(a.quote).replace(/[.!]$/,'')
+  if (statement.startsWith(`in ${name}, `)) statement = statement.slice(name.length+5)
+  for (const prep of ['in','for']) {
+    const suffix = ` ${prep} ${name}`
+    if (statement.endsWith(suffix)) statement = statement.slice(0,-suffix.length)
+  }
+  statement = statement.replace(/^please /,'')
+  const prefix = statement.match(intent[a.action])
+  if (!prefix) return false
+  const object = statement.slice(prefix[0].length)
+  if (a.action !== 'add' && a.action !== 'add_skill') return !!section && object===normalize(section)
+  if (typeof a.title !== 'string' || !a.title.trim()) return false
+  const title = normalize(a.title)
+  const destination = section ? ` to ${normalize(section)}` : ''
+  const explicit = a.action==='add_skill' ? 'skill' : 'section'
+  return object === title + destination || object === `${explicit} ${title}${destination}`
 }
 export function courseChat(db: DatabaseSync, turn: string, learner: string) {
   let staged: { id: string; write: CourseWrite; receipt: Receipt } | undefined
@@ -83,18 +106,13 @@ export function courseChat(db: DatabaseSync, turn: string, learner: string) {
             typeof a.quote === 'string' &&
             a.quote.trim().length > 2 &&
             learner.trim() === a.quote.trim() &&
-            Object.hasOwn(intent, a.action) && intent[a.action].test(a.quote) &&
-            !/[?`“”"\n]|\b(maybe|perhaps|possibly|might|never|not|no|don['’]?t|isn['’]?t|avoid|ignore|says|said|quote|document|midterm|quiz|final|exam|assessment)\b/i.test(a.quote),
+            Object.hasOwn(intent, a.action) &&
+            !/[?`“”"\n]|\b(maybe|perhaps|possibly|might|never|no|don['’]?t|isn['’]?t|avoid|ignore|says|said|quote|document|midterm|quiz|final|exam|assessment)\b/i.test(a.quote),
         )
-        if (['include', 'exclude'].includes(a.action))
-          requireValid(
-            !/\b(maybe|perhaps|possibly|might|midterm|quiz|final|exam|assessment)\b|\?/i.test(
-              learner,
-            ),
-          )
         const view = courseView(db, a.courseId)
         requireValid(view.revision === a.revision)
         const topic = view.topics.find((t) => t.id === a.section)
+        requireValid(authorizes(a,view.title,topic?.title))
         const mentions=(name:string)=>new RegExp(`(?:^|[^\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?![\\p{L}\\p{N}])`,'iu').test(learner)
         const courses=db.prepare("SELECT id,title FROM courses WHERE id NOT IN ('chat-uploads','notebook-captures')").all()
         if(courses.length>1)requireValid(mentions(view.title)&&!courses.some(c=>c.id!==a.courseId&&mentions(String(c.title))))
@@ -123,7 +141,7 @@ export function courseChat(db: DatabaseSync, turn: string, learner: string) {
           const id = topic.id
           switch (a.action) {
             case 'add_skill': {
-              requireValid(topic.effective === 'included' && typeof a.title === 'string' && a.title.trim() && a.title.length <= 200 && mentions(a.title) && /^(?:please )?(add|track)\b/i.test(learner.trim()))
+              requireValid(topic.effective === 'included' && typeof a.title === 'string' && a.title.trim() && a.title.length <= 200 && mentions(a.title))
               requireValid(a.countsWhen===undefined || typeof a.countsWhen==='string' && a.countsWhen.trim() && a.countsWhen.length<=200)
               requireValid(a.kind === undefined || targetKinds.includes(a.kind as TargetKind))
               requireValid(a.level === undefined || skillLevels.includes(a.level as SkillLevel))

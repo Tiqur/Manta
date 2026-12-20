@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { outcomes, helpLevels, failureModes } from '../shared/evidence.ts'
+import { recallOnly } from './difficulty.ts'
 
 type Finding = {
   targetId: string
@@ -23,11 +24,15 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
     )
     .get(turnId)
   if (!row) return
+  // Older Readiness cards contain only an objective, even if marked 'problem'.
+  const statement = String(row.promptAsShown).trim()
+  if (/^practice\s*:/i.test(statement) && db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND kind='problem'").get(row.blockId)) return
   const targets = db
     .prepare(
       `SELECT id,kind,title,action,countsWhen,level AS intendedLevel FROM scoped_targets WHERE id IN (SELECT value FROM json_each(?))`,
     )
     .all(row.intended)
+    .filter(t => !recallOnly(statement) || t.kind === 'definition' || t.kind === 'theorem')
   if (!targets.length) return
   const refs = [
     `turn:${turnId}`,

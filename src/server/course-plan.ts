@@ -325,7 +325,10 @@ export function registerPlans(
         pages,
       })
     try {
-      const raw = await compile(b, prompt)
+      // Authentication can yield while the learner reclassifies a source.
+      const raw = await compile(b, prompt, undefined, () => {
+        check(snapshot(id).revision === s.revision, 'Course changed', 409)
+      })
       const out: Proposal = JSON.parse(
         raw
           .trim()
