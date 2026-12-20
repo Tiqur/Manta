@@ -340,14 +340,73 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
     [error, fail] = useState(''),
     [notice, tell] = useState('')
   const [evidence, record] = useState(new Map<string, TargetReadiness>())
+  const [now, tick] = useState(Date.now)
+  const [streamed, stream] = useState<CourseView['job']>()
+  const [jobTick, tickJob] = useState(Date.now)
+  const jobKey = view.job?.key,
+    liveJob = view.job?.key === streamed?.key ? streamed : view.job
   const top = useRef<HTMLDivElement>(null)
-  const { job, proposal } = view,
+  const { proposal } = view
+  const job = liveJob,
     prep = job?.progress.preparation
   const busyJob = !!(job || proposal)
   const showing = !!(selection || (!small && (prep || proposal?.batch)))
   useEffect(() => {
     if (showing) top.current?.scrollIntoView({ block: 'start' })
   }, [showing, quote, proposal?.key, error])
+  useEffect(() => {
+    if (!jobKey) return
+    stream(undefined)
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/${path}/prepare/progress?key=${encodeURIComponent(jobKey)}`,
+          { headers: { 'x-manta': '1' }, signal: controller.signal },
+        )
+        if (!response.ok || !response.body) throw Error('No progress stream')
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+        let buffer = ''
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += value
+          let end
+          while ((end = buffer.indexOf('\n\n')) >= 0) {
+            const raw = buffer.slice(0, end)
+            buffer = buffer.slice(end + 2)
+            if (!raw.startsWith('data: ')) continue
+            const next = JSON.parse(raw.slice(6))
+            if (next.preparation) {
+              const p = next.progress ?? next
+              tickJob(Date.now())
+              stream({ key: jobKey, progress: p })
+            } else {
+              void refresh()
+              if (
+                ['ready', 'failed', 'interrupted', 'accepted', 'dismissed'].includes(next.state)
+              ) {
+                controller.abort()
+                break
+              }
+            }
+          }
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          stream(undefined)
+          await refresh()
+        }
+      }
+    })()
+    return () => controller.abort()
+  }, [jobKey, path, view.revision])
+  useEffect(() => {
+    if (!job || job.progress.preparation?.paused) return
+    tick(Date.now())
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [job?.key, job?.progress.preparation?.paused, job?.progress.dispatches])
   useEffect(() => {
     let live = true
     if (!view.running)
@@ -590,11 +649,35 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   <h2>{prep.paused ? 'Paused' : 'Preparing skills'}</h2>
                   <button onClick={() => minimize(true)}>Continue studying →</button>
                 </div>
+                <div className="prepState">
+                  {!prep.paused && prep.activity.state === 'waiting' && (
+                    <span className="activitySpinner" aria-hidden="true" />
+                  )}
+                  <div>
+                    <strong>{prep.paused ? 'Paused between steps' : prep.activity.label}</strong>
+                    {prep.activity.request && !prep.paused && <p>{prep.activity.request}</p>}
+                    {prep.activity.state === 'waiting' && prep.activity.startedAt && (
+                      <small>
+                        Request running for{' '}
+                        {Math.max(0, Math.floor((now - prep.activity.startedAt) / 1000))}s ·
+                        Updating when the model responds
+                      </small>
+                    )}
+                  </div>
+                </div>
                 <progress aria-label="Preparation progress" value={prep.done} max={prep.steps} />
-                <p role="status">{job.progress.label}</p>
+                <div className="prepCounts">
+                  <span>
+                    Pages transcribed: {prep.visionDone}/{prep.vision}
+                  </span>
+                  <span>
+                    Sections analyzed: {prep.pages}/{prep.sections.length}
+                  </span>
+                  <span>Requests started: {job.progress.dispatches}</span>
+                </div>
                 <small>
-                  {prep.done} of {prep.steps} steps · {job.progress.dispatches} requests ·{' '}
-                  {job.progress.route}
+                  Progress advances when a page or section finishes, not continuously during a
+                  request. {job.progress.route}
                 </small>
                 <p>
                   Pause takes effect between requests. Cancel keeps transcribed pages but discards

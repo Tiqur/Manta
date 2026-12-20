@@ -49,6 +49,37 @@ function setup(dir = mkdtempSync(join(tmpdir(), 'manta-library-')), convert?: Co
   return { app, dir, lib, store, upload }
 }
 
+test('preparation stream announces dispatch and completion without blocking pause',async({onTestFinished})=>{
+ let answer!:()=>void
+ const reply=new Promise<void>(r=>answer=r)
+ const a=setup(undefined,undefined,()=>reply.then(()=>JSON.stringify({complete:true,skills:[{title:'Prove basis',action:'Prove basis',countsWhen:'Independent proof',kind:'proof',page:2,level:'standard'}]})))
+ onTestFinished(async()=>{answer();await a.app.close();rmSync(a.dir,{recursive:true,force:true})})
+ const path='/api/courses/la/curriculum'
+ const post=(url:string,payload:object)=>a.app.inject({method:'POST',url,payload})
+ await post('/api/courses',{id:'la',title:'Algebra'})
+ const f=await a.upload('la','book.txt',Buffer.from('First\fSecond'),'textbook')
+ const v=(await a.app.inject(path)).json()
+ const added=await post(path,{key:'add',revision:v.revision,changes:[{op:'add',title:'Bases',source:{file:f.id,stamp:v.files[0].stamp,from:2,to:2,},},]})
+ const doc=(await a.app.inject(path)).json()
+ const section=doc.topics[0].id
+ const q=(await post(path+'/prepare/estimate',{provider:'openrouter',model:'mock',effort:'high',revision:doc.revision,sections:[section]})).json()
+ const start=await post(path+'/prepare/start',{key:q.key})
+ expect(start.statusCode,start.body).toBe(202)
+ const address=await a.app.listen({port:0,host:'127.0.0.1'})
+ const controller=new AbortController()
+ const res=await fetch(`${address}${path}/prepare/progress?key=${q.key}`,{signal:controller.signal})
+ expect(res.headers.get('content-type')).toContain('text/event-stream')
+ const reader=res.body!.pipeThrough(new TextDecoderStream()).getReader()
+ let buffer='';async function receive(){for(;;){const end=buffer.indexOf('\n\n');if(end>=0){const raw=buffer.slice(0,end).trim();buffer=buffer.slice(end+2);if(!raw.startsWith('data: '))continue;return JSON.parse(raw.slice(6))}const {value,done}=await reader.read();if(done)throw Error('Stream closed');buffer+=value}}
+ await expect.poll(async()=>{const e=await receive();return e.preparation?.activity.state}).toBe('waiting')
+ await post(path+'/prepare/pause',{key:q.key,paused:true})
+ await expect.poll(async()=>{const e=await receive();return e.preparation?.activity.state}).toBe('paused')
+ answer()
+ await expect.poll(async()=>{const e=await receive();return e.preparation?.activity.state}).toBe('completed')
+ expect((await a.app.inject(path)).json().proposal.batch).toHaveLength(1)
+ controller.abort()
+})
+
 test('preparation pins vision scope, pauses before analysis and atomically accepts multiple sections',async({onTestFinished})=>{
  const sent:number[]=[],prompts:string[]=[]
  let release!:()=>void

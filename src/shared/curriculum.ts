@@ -100,7 +100,7 @@ export type CourseView = {
   recommendations: Recommendation[]
 }
 export type JobProgress = {
-  preparation?: {sections:string[];paused:boolean;done:number;steps:number}
+  preparation?: {sections:string[];paused:boolean;done:number;steps:number;vision:number;visionDone:number;pages:number;activity:{state:'idle'|'waiting'|'paused'|'failed'|'completed';label:string;startedAt?:number;request?:string}}
   version: 1
   stage: 'scanning'|'extracting'|'validating'
   dispatches: number

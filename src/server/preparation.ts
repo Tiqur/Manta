@@ -72,7 +72,12 @@ export function registerPreparation(
   const tickets = new Map<string, Ticket>()
   const active = new Map<
     string,
-    { id: string; controller: AbortController; pause: (paused: boolean) => void }
+    {
+      id: string
+      controller: AbortController
+      listeners: Set<(value: JobProgress) => void>
+      pause: (paused: boolean) => void
+    }
   >()
   app.addHook('preClose', async () => {
     for (const job of active.values()) job.controller.abort()
@@ -232,9 +237,16 @@ export function registerPreparation(
       file,
       offer: sources.claim(file, token),
     }))
-    const prep = {
+    const prep: NonNullable<JobProgress['preparation']> = {
       sections,
       paused: false,
+      activity: {
+        state: 'idle' as 'idle' | 'waiting' | 'paused' | 'failed' | 'completed',
+        label: 'Waiting to start',
+      },
+      vision: offers.reduce((n, x) => n + x.offer.numbers.length, 0),
+      visionDone: 0,
+      pages: 0,
       done: 0,
       steps: sections.length + offers.reduce((a, x) => a + x.offer.numbers.length, 0),
     }
@@ -265,8 +277,13 @@ export function registerPreparation(
         409,
       )
     }
+    const listeners = new Set<(value: JobProgress) => void>()
+    const emit = () => {
+      for (const listener of listeners) listener(JSON.parse(JSON.stringify(progress)))
+    }
     function report(label = progress.label) {
       progress.label = label
+      emit()
       db.prepare(
         "UPDATE course_jobs SET revision=?,result=? WHERE courseId=? AND key=? AND state='running'",
       ).run(revision, JSON.stringify(progress), id, key)
@@ -276,14 +293,21 @@ export function registerPreparation(
     active.set(key, {
       id,
       controller,
+      listeners,
       pause(paused) {
         prep.paused = paused
+        if (paused) prep.activity = { state: 'paused', label: 'Paused between steps' }
+        else if (progress.stage === 'extracting') prep.activity = { state: 'idle', label: 'Resuming the next step' }
         if (!paused) wake?.()
         report()
       },
     })
     async function gate() {
       signal.throwIfAborted()
+      if (prep.paused) {
+        prep.activity = { state: 'paused', label: 'Paused between steps' }
+        report()
+      }
       while (prep.paused) {
         await new Promise<void>((resolve) => {
           wake = resolve
@@ -293,6 +317,14 @@ export function registerPreparation(
       guard()
     }
     const batch: Analysis[] = []
+    const sectionTitles = new Map(
+      sections.map((section) => [
+        section,
+        String(
+          courseView(db, id, clock()).topics.find((t) => t.id === section)?.title ?? 'Section',
+        ).replace(/[\r\n]/g, ' '),
+      ]),
+    )
     function publish() {
       guard()
       const proposal: Analysis = {
@@ -313,7 +345,13 @@ export function registerPreparation(
         "UPDATE course_jobs SET state='ready',result=? WHERE courseId=? AND key=? AND state='running'",
       ).run(JSON.stringify(proposal), id, key)
     }
+    async function startStep(_stage: 'vision' | 'analysis', label: string, request: string) {
+      guard()
+      prep.activity = { state: 'waiting', label, startedAt: clock(), request }
+      report(label)
+    }
     async function run() {
+      emit()
       let calls = 0
       for (const { file, offer } of offers) {
         await gate()
@@ -327,12 +365,23 @@ export function registerPreparation(
             async before(n) {
               await gate()
               progress.dispatches++
+              await startStep(
+                'vision',
+                `Transcribing ${quote.files.find((f) => f.file === file)!.name} · p. ${n}`,
+                'Waiting for vision transcription',
+              )
               report(`Transcribing ${quote.files.find((f) => f.file === file)!.name} · p. ${n}`)
             },
             saved(page) {
               stamp = advanceSource(db, id, file, stamp, page)
               revision = courseRevision(db, id)
               prep.done++
+              prep.visionDone++
+              prep.pages++
+              prep.activity = {
+                state: 'idle',
+                label: 'Saved page transcript; getting the next step ready',
+              }
               report()
             },
           },
@@ -340,8 +389,11 @@ export function registerPreparation(
         )
       }
       for (const section of sections) {
+        const sectionName = sectionTitles.get(section)!
         await gate()
         progress.stage = 'extracting'
+        prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis' }
+        report()
         const result = await analyze(
           db,
           id,
@@ -350,6 +402,11 @@ export function registerPreparation(
             await gate()
             check(++calls <= quote.calls, 'Request limit reached')
             progress.dispatches++
+            await startStep(
+              'analysis',
+              `${sectionName} · request ${Math.min(calls, quote.planned)} of ${quote.planned}`,
+              'Waiting for the skill-analysis model to finish this response',
+            )
             report()
             return compile!(c, prompt, signal, guard)
           },
@@ -362,9 +419,19 @@ export function registerPreparation(
         guard()
         batch.push(result)
         prep.done++
+        prep.pages++
+        prep.activity = {
+          state: 'idle',
+          label: `Received suggestions for ${sectionName}; ${prep.done < prep.steps ? 'continuing' : 'opening review'}`,
+        }
         report()
         if (result.gaps.some((g) => g.startsWith('Extraction failed'))) break
       }
+      prep.activity = {
+        state: 'completed',
+        label: 'Analysis complete — open the review to inspect and accept skills.',
+      }
+      report()
       publish()
     }
     setImmediate(
@@ -376,6 +443,12 @@ export function registerPreparation(
               publish()
               return
             }
+            prep.activity = {
+              state: 'failed',
+              label:
+                'Preparation stopped before finishing. Completed work is saved; sent requests may be billed.',
+            }
+            emit()
             const reason =
               err instanceof Error && 'statusCode' in err
                 ? err.message
@@ -391,6 +464,47 @@ export function registerPreparation(
           .finally(() => active.delete(key)),
     )
     reply.code(202).send({ key, progress })
+  })
+  app.get<{ Params: Params; Querystring: { key: string } }>(path + 'progress', async (req, res) => {
+    res.hijack()
+    let closed = false
+    res.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+    const send = (data: object) => {
+      if (!closed) res.raw.write(`data: ${JSON.stringify(data)}\n\n`)
+    }
+    const row = db
+      .prepare('SELECT state,result FROM course_jobs WHERE courseId=? AND key=?')
+      .get(req.params.id, req.query.key)
+    const activeJob = row?.state === 'running' ? active.get(req.query.key) : undefined
+    if (!activeJob) {
+      send({
+        state: row?.state ?? 'missing',
+        ...(!row?.result ? {} : JSON.parse(String(row.result))),
+      })
+      res.raw.end()
+      return
+    }
+    const listener = (data: JobProgress) => send(data)
+    activeJob.listeners.add(listener)
+    send(
+      JSON.parse(
+        String(
+          (
+            db
+              .prepare('SELECT result FROM course_jobs WHERE courseId=? AND key=?')
+              .get(req.params.id, req.query.key) as { result: string } | undefined
+          )?.result,
+        ),
+      ),
+    )
+    const ping = setInterval(() => {
+      if (!closed) res.raw.write(': active\n\n')
+    }, 10000)
+    req.raw.once('close', () => {
+      closed = true
+      clearInterval(ping)
+      activeJob.listeners.delete(listener)
+    })
   })
   app.post<{ Params: Params; Body: { key: string; paused: boolean } }>(path + 'pause', (req) => {
     const job = active.get(req.body.key)
