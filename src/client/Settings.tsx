@@ -495,7 +495,9 @@ export function Settings({
                       <span className="roleInherit">
                         {role === 'planner'
                           ? 'Inherits Orchestrator at high effort'
-                          : 'Using Tutor default'}
+                          : role === 'curriculum'
+                            ? 'Build course, map skills and analyze materials · using Tutor default'
+                            : 'Using Tutor default'}
                       </span>
                     )}
                   </div>

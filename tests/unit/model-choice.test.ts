@@ -31,6 +31,7 @@ test('per-role selection resolves valid overrides and falls back on unavailable 
   expect(modelRoleLabels).toEqual({
     orchestrator: 'Orchestrator',
     planner: 'Planner (Deep Briefing)',
+    curriculum: 'Course & Skill Extraction',
     lesson: 'Lessons',
     practice: 'Problems & Quick Checks',
     scratch: 'Scratch',

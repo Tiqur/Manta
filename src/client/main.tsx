@@ -3603,7 +3603,7 @@ function App() {
               )}
               {panel === 'Courses' && (
                 <CoursesPanel
-                  choice={resolvedChoice('orchestrator')}
+                  choice={resolvedChoice('curriculum')}
                   resume={personal.discussing?undefined:async id=>{await personal.switchTo(id);show(null)}}
                   fail={fail}
                   openViewer={openViewer}
