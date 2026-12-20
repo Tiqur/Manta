@@ -19,6 +19,7 @@ function setup() {
   target.run('t2','la','definition','Basis definition','State definition','Exact definition',1)
   target.run('t3','ma','proof','Convergence proof','Prove convergence','Valid proof',1)
   db.prepare('INSERT INTO section_targets VALUES(?,?,?,?,?,?)').run('t1','sec','la',1,null,0)
+  db.prepare("INSERT INTO tasks(id,title,targetId,day,reason) VALUES('task-1','Prove basis','t1','2026-01-01','Due')").run()
   return {db}
 }
 
@@ -38,6 +39,12 @@ describe('study card link diagnosis',()=>{
     expect(diagnoseStudyCardLinks(db,{type:'study-card',kind:'check',topic:'Bases',targetIds:['t1']})).toMatchObject({problem:'check_shape'})
     expect(diagnoseStudyCardLinks(db,{type:'study-card',kind:'problem',topic:'Mixed',targetIds:['t1','t3']})).toMatchObject({problem:'cross_course'})
     expect(diagnoseStudyCardLinks(db,{type:'study-card',kind:'check',topic:'Bases',targetIds:['t2']})).toBeNull()
+    expect(diagnoseStudyCardLinks(db,{type:'study-card',kind:'lesson',topic:'Bases',courseId:'la',sectionId:'sec',targetIds:['t1','t1']})).toMatchObject({problem:'targets'})
+    expect(diagnoseStudyCardLinks(db,{type:'study-card',kind:'lesson',topic:'Resume',carryover:{blockId:'old',action:'resume'}})).toBeNull()
+    const taskCard={type:'study-card',kind:'problem',topic:'Bases',courseId:'la',taskId:'task-1',targetIds:['t1']}
+    expect(diagnoseStudyCardLinks(db,taskCard)).toBeNull()
+    expect(cardLinks(db,taskCard)).toMatchObject({courseId:'la',targetIds:['t1']})
+    expect(diagnoseStudyCardLinks(db,{...taskCard,targetIds:['t2']})).toMatchObject({problem:'task'})
   })
   it('turns generic tool errors into specific hints while preserving other errors',()=>{
     const {db}=setup(),detail=makePlanStepDescriber(db).detail

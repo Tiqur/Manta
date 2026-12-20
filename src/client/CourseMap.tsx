@@ -387,9 +387,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
     [error, fail] = useState(''),
     [notice, tell] = useState('')
   const [evidence, record] = useState(new Map<string, TargetReadiness>())
-  const [now, tick] = useState(Date.now)
   const [streamed, stream] = useState<CourseView['job']>()
-  const [jobTick, tickJob] = useState(Date.now)
   const jobKey = view.job?.key,
     liveJob = view.job?.key === streamed?.key ? streamed : view.job
   const top = useRef<HTMLDivElement>(null)
@@ -428,8 +426,13 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
             const next = JSON.parse(raw.slice(6))
             if (next.preparation) {
               const p = next.progress ?? next
-              tickJob(Date.now())
               stream({ key: jobKey, progress: p })
+              const activity = p.preparation?.activity?.state
+              if (activity === 'completed' || activity === 'failed') {
+                void refresh()
+                controller.abort()
+                return
+              }
             } else {
               void refresh()
               if (
@@ -441,6 +444,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
             }
           }
         }
+        if (!controller.signal.aborted) void refresh()
       } catch (error) {
         if (!controller.signal.aborted) {
           stream(undefined)
@@ -450,12 +454,6 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
     })()
     return () => controller.abort()
   }, [jobKey, path, view.revision])
-  useEffect(() => {
-    if (!job || job.progress.preparation?.paused) return
-    tick(Date.now())
-    const timer = setInterval(() => tick(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [job?.key, job?.progress.preparation?.paused, job?.progress.dispatches])
   useEffect(() => {
     let live = true
     if (!view.running)
@@ -629,7 +627,9 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
       {!busyJob &&
         !showing &&
         view.warnings
-          .filter((w) => !w.includes('No new readable sources'))
+          .filter(
+            (w) => !w.includes('No new readable sources') && !w.startsWith('Analysis failed.'),
+          )
           .map((w) => (
             <p key={w} role="status" className="mapWarning">
               {w}
@@ -736,9 +736,10 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   <button onClick={() => minimize(true)}>Continue studying →</button>
                 </div>
                 <div className="prepState">
-                  {(prep.activity.state === 'waiting' || prep.activity.stream) && !prep.paused && (
-                    <span className="activitySpinner" aria-hidden="true" />
-                  )}
+                  {(prep.activity.state === 'waiting' ||
+                    prep.activity.state === 'validating' ||
+                    prep.activity.stream) &&
+                    !prep.paused && <span className="activitySpinner" aria-hidden="true" />}
                   <div>
                     <strong>{prep.paused ? 'Paused between steps' : prep.activity.label}</strong>
                     {prep.activity.stream ? (
@@ -777,7 +778,8 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                       width: `${Math.max(prep.done ? 8 : 0, Math.min(100, (prep.done / Math.max(1, prep.steps)) * 100))}%`,
                     }}
                   />
-                  {prep.activity.state === 'waiting' && !prep.paused && <i />}
+                  {(prep.activity.state === 'waiting' || prep.activity.state === 'validating') &&
+                    !prep.paused && <i />}
                 </div>
                 <div className="prepCounts">
                   <span>
@@ -885,6 +887,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     onClick={() =>
                       void run(async () => {
                         await send('start', { key: quote.key })
+                        dismissFailure(null)
                         choose(null)
                         await refresh()
                       })

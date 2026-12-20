@@ -252,18 +252,22 @@ test('preparation lists waiting sections and records response activity without e
   expect(prep.trace.map((s: { id: string }) => s.id)).toEqual([
     'source',
     'vision',
-    'groups',
     'analysis:' + ids[0],
     'analysis:' + ids[1],
     'ready',
   ])
   expect(prep.trace.find((s: { id: string }) => s.id === 'source')).toMatchObject({
     status: 'done',
+    detail: '2 sections · 3 pages to analyze',
   })
   expect(prep.trace.find((s: { id: string }) => s.id === 'vision')).toMatchObject({
     status: 'done',
-    detail: '3 selected pages already readable; no vision needed',
+    detail: '3 pages to analyze already readable; no vision needed',
   })
+  const runningAnalysis = prep.trace.find(
+    (s: { id: string }) => s.id === 'analysis:' + ids[0],
+  ) as { detail?: string }
+  expect(runningAnalysis.detail).toContain('Page group 1 of 1')
   expect(prep.trace.filter((s: { id: string }) => s.id.startsWith('analysis:')).map((s: { status: string }) => s.status)).toEqual(['running', 'queued'])
   expect(prep.sectionsAnalyzed).toBe(0)
   expect(JSON.stringify(prep.trace)).not.toContain('PRIVATE_MODEL_TEXT')
@@ -485,6 +489,16 @@ test('preparation pins vision scope, pauses before analysis and atomically accep
   await prep('pause', { key, paused: true })
   release()
   await expect.poll(async () => (await read()).job.progress.preparation.done).toBe(1)
+  const pausedPrep = (await read()).job.progress.preparation
+  expect(pausedPrep.trace.map((s: { id: string; status: string }) => [s.id, s.status])).toEqual([
+    ['source', 'done'],
+    ['vision', 'done'],
+    ['analysis:' + sections[0], 'queued'],
+    ['analysis:' + sections[1], 'queued'],
+    ['ready', 'queued'],
+  ])
+  expect(pausedPrep.trace[1].detail).toBe('1 missing page transcribed')
+  expect(pausedPrep.sectionsAnalyzed).toBe(0)
   expect(prompts).toEqual([])
   await prep('pause', { key, paused: false })
   await expect.poll(async () => (await read()).running).toBe(false)

@@ -195,7 +195,7 @@ test('textbook to skills', async ({page}) => {
     await drawer.getByRole('button',{name:/Preparing skills/}).click()
     await expect(drawer.locator('.prepState .activitySpinner')).toBeVisible({timeout:7000})
     await expect(drawer.getByRole('region',{name:'Skill preparation trace'})).toBeVisible()
-    await expect(drawer.locator('.prepTraceRow').filter({hasText:'Read selected pages'})).toHaveClass(/is-done/)
+    await expect(drawer.locator('.prepTraceRow').filter({hasText:'Check selected pages'})).toHaveClass(/is-done/)
     await expect(drawer.locator('.prepTraceRow').filter({hasText:'Transcribe missing pages'})).toHaveClass(/is-running/)
     await expect(drawer.locator('.prepState strong')).toBeVisible()
     await expect(drawer.locator('.prepState p')).toContainText('Waiting for vision transcription')

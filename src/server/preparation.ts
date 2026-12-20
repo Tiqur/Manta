@@ -359,16 +359,14 @@ export function registerPreparation(
         step.endedAt = Math.max(step.startedAt ?? clock(), clock())
       report()
     }
-    const sourceStep = trace('source', 'source', 'Read selected pages'),
+    const sourceStep = trace('source', 'source', 'Check selected pages'),
       readPages = quote.files.reduce((n, f) => n + f.pages.length, 0),
-      reused = quote.files.reduce((n, f) => n + f.reuse, 0),
       visionStep = trace(
         'vision',
         'vision',
         offers.length ? 'Transcribe missing pages' : 'Check existing LaTeX',
       ),
-      visionCount = offers.reduce((a, x) => a + x.offer.numbers.length, 0),
-      groupsStep = trace('groups', 'analyze', 'Split sections into analyzable page groups')
+      visionCount = offers.reduce((a, x) => a + x.offer.numbers.length, 0)
     const batch: Analysis[] = []
     const sectionTitles = new Map(
       sections.map((section) => [
@@ -384,18 +382,23 @@ export function registerPreparation(
         trace('analysis:' + section, 'analyze', `Identify skills · ${sectionTitles.get(section)!}`),
       ]),
     )
-    const reviewStep = trace('ready', 'review', 'Ready for your review')
+    const reviewStep = trace(
+      'ready',
+      'review',
+      'Ready for your review',
+      'Nothing is saved until you accept the suggestions',
+    )
     if (visionCount) {
       move(
         visionStep,
         'queued',
-        `${visionCount} missing page${visionCount === 1 ? '' : 's'} to transcribe · ${reused} readable page${reused === 1 ? '' : 's'} reused`,
+        `${visionCount} missing page${visionCount === 1 ? '' : 's'} to transcribe · ${jobVisionFiles(offers, quote).join(', ')}`,
       )
     } else {
       move(
         visionStep,
         'done',
-        `${readPages} selected page${readPages === 1 ? '' : 's'} already readable; no vision needed`,
+        `${readPages} page${readPages === 1 ? '' : 's'} to analyze already readable; no vision needed`,
       )
     }
     function publish() {
@@ -434,7 +437,7 @@ export function registerPreparation(
       move(
         sourceStep,
         'done',
-        `Selected ${sections.length} section${sections.length === 1 ? '' : 's'} · ${readPages} page${readPages === 1 ? '' : 's'} checked`,
+        `${sections.length} section${sections.length === 1 ? '' : 's'} · ${readPages} page${readPages === 1 ? '' : 's'} to analyze`,
       )
       if (visionCount)
         move(
@@ -485,36 +488,16 @@ export function registerPreparation(
           offer,
         )
       }
-      if (!visionCount)
-        move(
-          visionStep,
-          'done',
-          `${readPages} selected page${readPages === 1 ? '' : 's'} already readable; no vision needed`,
-        )
-      const totalAnalyses = sections.reduce((n, x) => n + (quote.sectionCalls[x] ?? 1), 0)
-      move(groupsStep, 'running')
-      move(
-        groupsStep,
-        'done',
-        `${totalAnalyses} analysis request${totalAnalyses === 1 ? '' : 's'} across ${sections.length} section${sections.length === 1 ? '' : 's'}`,
-      )
       for (const section of sections) {
         sectionCalls = 0
+        let sectionTotal = 0
+        let sectionChecked = 0
         const analysisStep = analysisSteps.get(section)!
-        const groups = quote.sectionCalls[section] ?? 1
-        move(
-          analysisStep,
-          'running',
-          groups === 1 ? 'Preparing page group' : 'Page group 1 of ' + groups,
-        )
-
         const sectionName = sectionTitles.get(section)!
-        const sectionCount = quote.sectionCalls[section] ?? 1
-        prep.activity.section = section
         await gate()
         progress.stage = 'extracting'
         prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis', section }
-        report()
+        move(analysisStep, 'running', 'Preparing pages for analysis')
         const result = await analyze(
           db,
           id,
@@ -525,10 +508,11 @@ export function registerPreparation(
             progress.dispatches++
             sectionCalls++
             const request = sectionCalls
-            analysisStep.detail = `Page group ${request} of ${sectionCount} · waiting for the model to identify skills`
+            const groupOf = sectionTotal ? ` of ${sectionTotal}` : ''
+            analysisStep.detail = `Page group ${request}${groupOf} · waiting for the model to identify skills`
             await startStep(
               'analysis',
-              `${sectionName} · step ${request} of ${sectionCount}`,
+              `${sectionName} · page group ${request}${groupOf}`,
               'Waiting for the skill-analysis model to finish this response',
             )
             return compile!(c, prompt, signal, guard, (activity) => {
@@ -549,6 +533,10 @@ export function registerPreparation(
           },
           (update) => {
             guard()
+            if (update.stage === 'extracting' && update.total) {
+              sectionTotal = update.total
+              sectionChecked = update.chunk ?? sectionChecked
+            }
             if (update.stage === 'validating') {
               analysisStep.detail = 'Response received — validating citations and skill fields'
               prep.activity = {
@@ -575,6 +563,7 @@ export function registerPreparation(
           ...(prep.sectionsDone ?? []),
           { id: section, title: sectionTitles.get(section)!, outcome },
         ]
+        const groups = sectionTotal || sectionChecked || sectionCalls
         if (outcome === 'failed')
           move(
             analysisStep,
@@ -588,7 +577,7 @@ export function registerPreparation(
             'done',
             outcome === 'complete'
               ? `${groups} page group${groups === 1 ? '' : 's'} validated · ${result.skills.length} skill suggestion${result.skills.length === 1 ? '' : 's'}`
-              : `${result.skills.length} suggestion${result.skills.length === 1 ? '' : 's'} · some pages or fields need review`,
+              : `${sectionChecked || sectionCalls} of ${groups} page group${groups === 1 ? '' : 's'} checked · ${result.skills.length} suggestion${result.skills.length === 1 ? '' : 's'} · some pages or fields need review`,
           )
         prep.done++
         prep.sectionsAnalyzed++

@@ -45,7 +45,10 @@ export async function fixture() {
     return 'Diagonalization: $AV=VD$.'
   },async (_choice,prompt)=>{
     const input=JSON.parse(prompt.split('\n').at(-1)!)
-    if(input.section)return JSON.stringify({complete:true,skills:[{kind:'proof',title:`Prove the ${input.section} criterion`,action:'Check closure and the zero vector',countsWhen:'Justify all conditions without notes',level:'standard',page:input.excerpts[0].page}]})
+    if(input.section){
+      await new Promise(resolve=>setTimeout(resolve,500))
+      return JSON.stringify({complete:true,skills:[{kind:'proof',title:`Prove the ${input.section} criterion`,action:'Check closure and the zero vector',countsWhen:'Justify all conditions without notes',level:'standard',page:input.excerpts[0].page}]})
+    }
     const file=input.pages[0].file
     const source={file,page:1}
     return JSON.stringify({brief:'Eigenvalues, eigenspaces and diagonalization.',style:'No past exams supplied.',refs:[source],events:[{source,title:'Quiz 1',kind:'quiz',date:'2030-01-14',weight:null,notes:''}],targets:[{...source,kind:'proof',section:'2.1',title:'Cayley–Hamilton',prerequisite:''}]})
