@@ -8,6 +8,7 @@ import type {
   JobProgress,
   PreparationQuote,
   Skill,
+  PreparationStep,
 } from '../shared/curriculum.ts'
 import type { analyze as analyzeSection, CourseModel } from './course-build.ts'
 import type { Compile } from './course-plan.ts'
@@ -249,9 +250,10 @@ export function registerPreparation(
         label: 'Waiting to start',
       },
       sectionsDone: [],
+      trace: [],
       vision: offers.reduce((n, x) => n + x.offer.numbers.length, 0),
       visionDone: 0,
-      pages: 0,
+      sectionsAnalyzed: 0,
       done: 0,
       steps: sections.length + offers.reduce((a, x) => a + x.offer.numbers.length, 0),
     }
@@ -313,9 +315,11 @@ export function registerPreparation(
       listeners,
       pause(paused) {
         prep.paused = paused
-        if (paused) prep.activity = { state: 'paused', label: 'Paused between steps' }
+        const section = prep.activity.section
+        if (paused)
+          prep.activity = { state: 'paused', label: 'Paused between steps', ...(section ? { section } : {}) }
         else if (progress.stage === 'extracting')
-          prep.activity = { state: 'idle', label: 'Resuming the next step' }
+          prep.activity = { state: 'idle', label: 'Resuming the next step', ...(section ? { section } : {}) }
         if (!paused) wake?.()
         report()
       },
@@ -323,7 +327,8 @@ export function registerPreparation(
     async function gate() {
       signal.throwIfAborted()
       if (prep.paused) {
-        prep.activity = { state: 'paused', label: 'Paused between steps' }
+        const section = prep.activity.section
+        prep.activity = { state: 'paused', label: 'Paused between steps', ...(section ? { section } : {}) }
         report()
       }
       while (prep.paused) {
@@ -334,6 +339,36 @@ export function registerPreparation(
       }
       guard()
     }
+    const jobVisionFiles = (items: typeof offers, quote: PreparationQuote) => [
+      ...new Set(
+        items.map((x) => quote.files.find((f) => f.file === x.file)?.name).filter(Boolean),
+      ),
+    ]
+    const trace = (id: string, phase: PreparationStep['phase'], label: string, detail?: string) => {
+      const step: PreparationStep = { id, phase, label, detail, status: 'queued' }
+      prep.trace.push(step)
+      return step
+    }
+    function move(step: PreparationStep, status: PreparationStep['status'], detail?: string) {
+      step.status = status
+      if (detail !== undefined) step.detail = detail
+      if (status === 'running') {
+        step.startedAt = clock()
+        step.endedAt = undefined
+      } else if (['done', 'error', 'skipped'].includes(status))
+        step.endedAt = Math.max(step.startedAt ?? clock(), clock())
+      report()
+    }
+    const sourceStep = trace('source', 'source', 'Read selected pages'),
+      readPages = quote.files.reduce((n, f) => n + f.pages.length, 0),
+      reused = quote.files.reduce((n, f) => n + f.reuse, 0),
+      visionStep = trace(
+        'vision',
+        'vision',
+        offers.length ? 'Transcribe missing pages' : 'Check existing LaTeX',
+      ),
+      visionCount = offers.reduce((a, x) => a + x.offer.numbers.length, 0),
+      groupsStep = trace('groups', 'analyze', 'Split sections into analyzable page groups')
     const batch: Analysis[] = []
     const sectionTitles = new Map(
       sections.map((section) => [
@@ -343,6 +378,26 @@ export function registerPreparation(
         ).replace(/[\r\n]/g, ' '),
       ]),
     )
+    const analysisSteps = new Map(
+      sections.map((section) => [
+        section,
+        trace('analysis:' + section, 'analyze', `Identify skills · ${sectionTitles.get(section)!}`),
+      ]),
+    )
+    const reviewStep = trace('ready', 'review', 'Ready for your review')
+    if (visionCount) {
+      move(
+        visionStep,
+        'queued',
+        `${visionCount} missing page${visionCount === 1 ? '' : 's'} to transcribe · ${reused} readable page${reused === 1 ? '' : 's'} reused`,
+      )
+    } else {
+      move(
+        visionStep,
+        'done',
+        `${readPages} selected page${readPages === 1 ? '' : 's'} already readable; no vision needed`,
+      )
+    }
     function publish() {
       guard()
       const proposal: Analysis = {
@@ -375,6 +430,18 @@ export function registerPreparation(
       report(label)
     }
     async function run() {
+      move(sourceStep, 'running')
+      move(
+        sourceStep,
+        'done',
+        `Selected ${sections.length} section${sections.length === 1 ? '' : 's'} · ${readPages} page${readPages === 1 ? '' : 's'} checked`,
+      )
+      if (visionCount)
+        move(
+          visionStep,
+          'running',
+          `${visionCount} missing page${visionCount === 1 ? '' : 's'} · ${jobVisionFiles(offers, quote).join(', ')}`,
+        )
       emit()
       let calls = 0
       let sectionCalls = 0
@@ -402,19 +469,45 @@ export function registerPreparation(
               revision = courseRevision(db, id)
               prep.done++
               prep.visionDone++
-              prep.pages++
               prep.activity = {
                 state: 'idle',
                 label: 'Saved page transcript; getting the next step ready',
               }
+              if (prep.visionDone === visionCount)
+                move(
+                  visionStep,
+                  'done',
+                  `${visionCount} missing page${visionCount === 1 ? '' : 's'} transcribed`,
+                )
               report()
             },
           },
           offer,
         )
       }
+      if (!visionCount)
+        move(
+          visionStep,
+          'done',
+          `${readPages} selected page${readPages === 1 ? '' : 's'} already readable; no vision needed`,
+        )
+      const totalAnalyses = sections.reduce((n, x) => n + (quote.sectionCalls[x] ?? 1), 0)
+      move(groupsStep, 'running')
+      move(
+        groupsStep,
+        'done',
+        `${totalAnalyses} analysis request${totalAnalyses === 1 ? '' : 's'} across ${sections.length} section${sections.length === 1 ? '' : 's'}`,
+      )
       for (const section of sections) {
         sectionCalls = 0
+        const analysisStep = analysisSteps.get(section)!
+        const groups = quote.sectionCalls[section] ?? 1
+        move(
+          analysisStep,
+          'running',
+          groups === 1 ? 'Preparing page group' : 'Page group 1 of ' + groups,
+        )
+
         const sectionName = sectionTitles.get(section)!
         const sectionCount = quote.sectionCalls[section] ?? 1
         prep.activity.section = section
@@ -432,12 +525,12 @@ export function registerPreparation(
             progress.dispatches++
             sectionCalls++
             const request = sectionCalls
+            analysisStep.detail = `Page group ${request} of ${sectionCount} · waiting for the model to identify skills`
             await startStep(
               'analysis',
               `${sectionName} · step ${request} of ${sectionCount}`,
               'Waiting for the skill-analysis model to finish this response',
             )
-            report()
             return compile!(c, prompt, signal, guard, (activity) => {
               // UI progress only: no model content is persisted here.
               if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section)
@@ -456,7 +549,8 @@ export function registerPreparation(
           },
           (update) => {
             guard()
-            if (update.stage === 'validating')
+            if (update.stage === 'validating') {
+              analysisStep.detail = 'Response received — validating citations and skill fields'
               prep.activity = {
                 state: 'validating',
                 label: 'Response received — checking citations and skill fields',
@@ -464,6 +558,7 @@ export function registerPreparation(
                 request:
                   'Manta is checking the model’s suggestions against the selected pages; this can take a few seconds.',
               }
+            }
             report(update.label)
           },
           modelFor?.(choice),
@@ -480,8 +575,23 @@ export function registerPreparation(
           ...(prep.sectionsDone ?? []),
           { id: section, title: sectionTitles.get(section)!, outcome },
         ]
+        if (outcome === 'failed')
+          move(
+            analysisStep,
+            'error',
+            result.gaps.find((g) => g.startsWith('Extraction failed')) ??
+              'Could not complete this section — see error for details',
+          )
+        else
+          move(
+            analysisStep,
+            'done',
+            outcome === 'complete'
+              ? `${groups} page group${groups === 1 ? '' : 's'} validated · ${result.skills.length} skill suggestion${result.skills.length === 1 ? '' : 's'}`
+              : `${result.skills.length} suggestion${result.skills.length === 1 ? '' : 's'} · some pages or fields need review`,
+          )
         prep.done++
-        prep.pages++
+        prep.sectionsAnalyzed++
         prep.activity = {
           state: 'idle',
           label: `Received suggestions for ${sectionName}; ${prep.done < prep.steps ? 'continuing' : 'opening review'}`,
@@ -489,6 +599,13 @@ export function registerPreparation(
         report()
         if (result.gaps.some((g) => g.startsWith('Extraction failed'))) break
       }
+      const suggested = batch.reduce((n, a) => n + a.skills.length, 0)
+      const incomplete = batch.some((a) => !a.complete) || batch.length !== sections.length
+      move(
+        reviewStep,
+        'done',
+        `${suggested} suggested skill${suggested === 1 ? '' : 's'} across ${batch.length} of ${sections.length} sections · nothing saved yet${incomplete ? ' · some sections or pages need a retry' : ''}`,
+      )
       prep.activity = {
         state: 'completed',
         label: 'Analysis complete — open the review to inspect and accept skills.',
@@ -509,12 +626,22 @@ export function registerPreparation(
               err instanceof Error && 'statusCode' in err
                 ? err.message
                 : 'Could not complete the provider request.'
+            for (const step of prep.trace)
+              if (step.status === 'running') {
+                step.status = 'error'
+                step.detail = reason
+                step.endedAt = Math.max(step.startedAt ?? clock(), clock())
+              }
+            if (!prep.trace.some((s) => s.status === 'error')) {
+              const step = trace('failed', 'analyze', 'Preparation stopped')
+              move(step, 'error', reason)
+            }
             prep.activity = {
               state: 'failed',
               reason,
               label: `${reason} Completed work is saved. No automatic retry.`,
             }
-            emit()
+            report()
             db.prepare(
               "UPDATE course_jobs SET state='failed',result=? WHERE courseId=? AND key=? AND state='running'",
             ).run(`${reason}`, id, key)

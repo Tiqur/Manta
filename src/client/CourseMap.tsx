@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronRight, Search } from 'lucide-react'
 import type { Choice } from '../shared/chat.ts'
-import type { CourseView, PreparationQuote, Skill, Analysis } from '../shared/curriculum.ts'
+import type {
+  CourseView,
+  PreparationQuote,
+  Skill,
+  Analysis,
+  PreparationStep,
+} from '../shared/curriculum.ts'
 import type { CourseReadiness, TargetReadiness } from '../shared/readiness.ts'
 import { api } from './api.ts'
 import { Prose } from './Prose.tsx'
@@ -20,6 +26,46 @@ type Props = {
   refresh: () => Promise<void>
 }
 const usd = (n: number) => `$${n.toFixed(3)}`
+function PreparationTrace({ steps }: { steps: PreparationStep[] }) {
+  const icons = steps.map((step) => {
+    const status =
+      step.status === 'running' && step.detail?.startsWith('Response received')
+        ? 'validating'
+        : step.status
+    return (
+      <li key={step.id} className={`prepTraceRow is-${status}`}>
+        <span className="prepTraceIcon" aria-hidden="true">
+          {status === 'running' || status === 'validating' ? (
+            <span className="prepTraceSpinner" />
+          ) : status === 'done' ? (
+            '✓'
+          ) : status === 'error' ? (
+            '!'
+          ) : status === 'skipped' ? (
+            '–'
+          ) : (
+            '○'
+          )}
+        </span>
+        <div>
+          <strong>{step.label}</strong>
+          {step.detail && <p>{step.detail}</p>}
+        </div>
+      </li>
+    )
+  })
+  return (
+    <section className="prepTrace" aria-label="Skill preparation trace">
+      <header>
+        <span>Background pipeline</span>
+        <small>
+          {steps.filter((s) => s.status === 'done').length} of {steps.length} steps done
+        </small>
+      </header>
+      <ol>{icons}</ol>
+    </section>
+  )
+}
 function ranges(pages: number[]) {
   const groups: string[] = []
   for (let i = 0; i < pages.length; i++) {
@@ -717,6 +763,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     )}
                   </div>
                 </div>
+                {prep.trace && prep.trace.length > 0 && <PreparationTrace steps={prep.trace} />}
                 <div
                   className="prepBar"
                   role="progressbar"
@@ -737,7 +784,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     Pages transcribed: {prep.visionDone}/{prep.vision}
                   </span>
                   <span>
-                    Sections analyzed: {prep.pages}/{prep.sections.length}
+                    Sections analyzed: {prep.sectionsAnalyzed ?? 0}/{prep.sections.length}
                   </span>
                   <span>Requests started: {job.progress.dispatches}</span>
                 </div>

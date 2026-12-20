@@ -29,7 +29,7 @@ import type { registerStudy } from './study-store.ts'
 import type { tutor, tutorModels } from './runtime.ts'
 import type { registerLibrary } from './library.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
-import { cardLinks } from './card-links.ts'
+import { cardLinks, diagnoseStudyCardLinks } from './card-links.ts'
 import { validateCarryover } from './carryover.ts'
 import { taskLinks } from './task-links.ts'
 import { profileLinks } from './profile-links.ts'
@@ -456,7 +456,12 @@ export function registerChat(
                   ? (offer) => {
                     if (offer.type !== 'study-card') throw Error('Invalid study card')
                     validateCarryover(store.db, accepted!.blockId, offer)
-                    return cardLinks(store.db, offer)
+                    try { return cardLinks(store.db, offer) }
+                    catch (err) {
+                      const hint = diagnoseStudyCardLinks(store.db, offer)
+                      if (hint) throw Object.assign(Error(hint.message), { statusCode: 400 })
+                      throw err
+                    }
                   }
                   : undefined,
               offerTask:

@@ -41,6 +41,46 @@ function resolveLinks(
   return { courseId, targetIds: ids }
 }
 
+type CardLinkProblem = 'shape'|'lesson_task'|'check_shape'|'course'|'section'|'task'|'targets'|'cross_course'|'missing_links'
+// Diagnostic only: offer and start validation remain the authority. Returns null when links validate.
+export function diagnoseStudyCardLinks(db: DatabaseSync, raw: unknown): {problem:CardLinkProblem;message:string}|null {
+  const v=raw as Record<string,unknown>|null
+  if(!v||typeof v!=='object'||Array.isArray(v))return {problem:'shape',message:'Study card needs a topic and kind.'}
+  if(!['lesson','problem','check'].includes(String(v.kind)))return {problem:'shape',message:`Study card kind must be lesson, problem or check (received ${String(v.kind??'nothing')}).`}
+  if(typeof v.topic!=='string'||!v.topic.trim()||v.topic.length>4000)return {problem:'shape',message:'Study card topic must be a non-empty title or problem under 4000 characters.'}
+  if(v.brief!==undefined&&(typeof v.brief!=='string'||!v.brief.trim()||v.brief.length>4000))return {problem:'shape',message:'Study card brief must be non-empty and under 4000 characters.'}
+  if(v.parts!==undefined)return {problem:'shape',message:'Delegate one study card per reply without parts.'}
+  if(v.taskId!==undefined&&(v.kind==='lesson'||typeof v.taskId!=='string'||!v.taskId))return {problem:'lesson_task',message:'Lessons cannot link tasks; omit taskId from lesson cards.'}
+  const okIds=(x:unknown)=>Array.isArray(x)&&x.length<=32&&x.every(id=>typeof id==='string'&&!!id&&id.length<=128)
+  if(v.targetIds!==undefined&&(!okIds(v.targetIds)||new Set(v.targetIds as string[]).size!==(v.targetIds as string[]).length))return {problem:'shape',message:'Target IDs must be unique entity IDs, at most 32.'}
+  if(v.courseId!==undefined&&(typeof v.courseId!=='string'||!v.courseId))return {problem:'shape',message:'Course ID must be an entity ID.'}
+  if(v.sectionId!==undefined&&(typeof v.sectionId!=='string'||!v.sectionId||!v.courseId))return {problem:'section',message:'Sections need a real courseId and sectionId together.'}
+  if(v.kind==='check'&&((v.targetIds as string[]|undefined)?.length??0)>3)return {problem:'check_shape',message:'A check can link at most three skills.'}
+  if(v.courseId&&!db.prepare('SELECT 1 FROM courses WHERE id=?').get(v.courseId as string))return {problem:'course',message:'Unknown courseId — omit it or copy an ID from course coverage.'}
+  if(v.sectionId&&!db.prepare("SELECT 1 FROM effective_nodes WHERE courseId=? AND id=? AND effective='included'").get(v.courseId as string,v.sectionId as string))return {problem:'section',message:'Unknown or excluded sectionId — use an included section from coverage.'}
+  const targets=[...(v.targetIds as string[]|undefined??[])]
+  if(v.taskId){
+    const task=db.prepare('SELECT targetId FROM tasks WHERE id=?').get(v.taskId as string)
+    if(typeof task?.targetId!=='string')return {problem:'task',message:'Unknown taskId — omit it from lessons, or use a task ID from the dossier.'}
+    const taskCourse=db.prepare('SELECT courseId FROM scoped_targets WHERE id=?').get(task.targetId)
+    if(v.courseId!==undefined&&(!taskCourse||taskCourse.courseId!==v.courseId))return {problem:'cross_course',message:'Task and course refer to different courses.'}
+    if(!targets.length)targets.push(task.targetId)
+    if(!targets.includes(task.targetId))return {problem:'task',message:'A task-linked card must include the task\'s targetId.'}
+  }
+  if(v.sectionId){
+    for(const id of targets)if(!db.prepare('SELECT 1 FROM scoped_sections WHERE courseId=? AND selector=? AND targetId=?').get(v.courseId as string,v.sectionId as string,id))return {problem:'targets',message:'A targetId does not belong to that section. Use the section ID matching its skills or omit the link.'}
+  }else if(v.courseId&&!targets.length&&db.prepare('SELECT 1 FROM curricula WHERE courseId=?').get(v.courseId as string))return {problem:'missing_links',message:'A course lesson with no linked skills needs a valid sectionId from coverage.'}
+  let course=v.courseId as string|null|undefined
+  for(const id of targets){
+    const target=db.prepare('SELECT courseId,kind FROM scoped_targets WHERE id=?').get(id)
+    if(!target)return {problem:'targets',message:'Unknown targetId. Use only IDs returned by course coverage or the dossier.'}
+    if(v.kind==='check'&&!['definition','theorem'].includes(String(target.kind)))return {problem:'check_shape',message:'A check target must be a definition or theorem; use a problem card for other skills.'}
+    if(course===undefined)course=target.courseId as string|null
+    if(course!==target.courseId)return {problem:'cross_course',message:'All linked skills must belong to the same course.'}
+  }
+  return null
+}
+
 // Resolve again at Start: offers can outlive a task or its course.
 export function cardLinks(db: DatabaseSync, input: unknown, writtenCheck = false) {
   if (!isToolArtifact(input) || input.type !== 'study-card') invalid()

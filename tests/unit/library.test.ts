@@ -249,7 +249,24 @@ test('preparation lists waiting sections and records response activity without e
   const prep = state.job.progress.preparation
   expect(prep.sections).toEqual(ids)
   expect(prep.sectionsDone).toEqual([])
-  expect(prep.activity.stream?.kind, JSON.stringify(prep)).toBe('writing')
+  expect(prep.trace.map((s: { id: string }) => s.id)).toEqual([
+    'source',
+    'vision',
+    'groups',
+    'analysis:' + ids[0],
+    'analysis:' + ids[1],
+    'ready',
+  ])
+  expect(prep.trace.find((s: { id: string }) => s.id === 'source')).toMatchObject({
+    status: 'done',
+  })
+  expect(prep.trace.find((s: { id: string }) => s.id === 'vision')).toMatchObject({
+    status: 'done',
+    detail: '3 selected pages already readable; no vision needed',
+  })
+  expect(prep.trace.filter((s: { id: string }) => s.id.startsWith('analysis:')).map((s: { status: string }) => s.status)).toEqual(['running', 'queued'])
+  expect(prep.sectionsAnalyzed).toBe(0)
+  expect(JSON.stringify(prep.trace)).not.toContain('PRIVATE_MODEL_TEXT')
   finish()
   await expect.poll(async () => (await a.app.inject(path)).json().proposal?.batch?.length).toBe(2)
   const ready = (await a.app.inject(path)).json()

@@ -109,8 +109,18 @@ export type CourseView = {
   warnings: string[]
   recommendations: Recommendation[]
 }
+export type PreparationStep = {
+  id: string
+  phase: 'source' | 'vision' | 'analyze' | 'validate' | 'review' | 'saved'
+  label: string
+  detail?: string
+  status: 'queued' | 'running' | 'done' | 'error' | 'skipped' | 'paused'
+  startedAt?: number
+  endedAt?: number
+}
 export type JobProgress = {
   preparation?: {
+    trace: PreparationStep[]
     sectionsDone: { id: string; title: string; outcome: 'complete' | 'partial' | 'failed' }[]
     sections: string[]
     paused: boolean
@@ -118,7 +128,7 @@ export type JobProgress = {
     steps: number
     vision: number
     visionDone: number
-    pages: number
+    sectionsAnalyzed: number
     activity: {
       state: 'idle' | 'waiting' | 'validating' | 'paused' | 'failed' | 'completed'
       reason?: string

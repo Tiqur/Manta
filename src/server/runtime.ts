@@ -371,7 +371,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
                     targetIds: args.targetIds,
                     ...(args.carryover !== undefined ? { carryover: args.carryover } : {}),
                   }
-                  if (!isToolArtifact(artifact)) throw Error('Invalid study card')
+                  if (!isToolArtifact(artifact)) throw Error('Invalid study card fields: check the required card kind and topic, optional IDs, and length limits.')
                   toolKit.offerStudyCard!(artifact)
                   cardOffered = true
                   toolKit.onArtifact?.(artifact)

@@ -546,3 +546,83 @@
     transform: translateX(330%);
   }
 }
+
+.prepTrace {
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.prepTrace > header {
+  display: flex;
+  justify-content: space-between;
+  height: auto;
+  white-space: normal;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--text);
+}
+.prepTrace > header small {
+  color: var(--muted);
+}
+.prepTrace ol {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 0;
+}
+.prepTraceRow {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  color: var(--sub);
+}
+.prepTraceIcon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+.prepTraceRow strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.prepTraceRow p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.prepTraceRow.is-done .prepTraceIcon {
+  color: var(--green);
+}
+.prepTraceRow.is-running .prepTraceIcon,
+.prepTraceRow.is-validating .prepTraceIcon {
+  color: var(--accent);
+}
+.prepTraceRow.is-running strong,
+.prepTraceRow.is-validating strong {
+  color: var(--text);
+}
+.prepTraceRow.is-error strong,
+.prepTraceRow.is-error .prepTraceIcon {
+  color: var(--danger);
+}
+.prepTraceRow.is-skipped {
+  opacity: 0.7;
+}
+.prepTraceSpinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: courseSpin 1s linear infinite;
+}

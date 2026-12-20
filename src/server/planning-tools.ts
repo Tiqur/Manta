@@ -3,6 +3,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { allSchedules, type TargetSchedule } from './reviews.ts'
 import { listSessionDigests } from './sessions.ts'
 import { coverage } from './readiness.ts'
+import { diagnoseStudyCardLinks } from './card-links.ts'
 import type { CoverageCounts as CoverageSplit, CoverageWithBuckets } from '../shared/readiness.ts'
 
 type TargetRow = {
@@ -364,6 +365,10 @@ export function makePlanStepDescriber(db: DatabaseSync): PlanStepDescriber {
       const args = safeArgs(rawArgs)
       if (isError) {
         const text = clip(contentText(rawResult), 100)
+        if (toolName === 'offer_study_card' && (!text || /^(?:error:\s*)?(?:invalid study card.*|tool failed)$/i.test(text))) {
+          const hint = diagnoseStudyCardLinks(db, args)
+          if (hint) return hint.message
+        }
         return text || 'Tool failed'
       }
       if (toolName === 'offer_task') {

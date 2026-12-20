@@ -3333,6 +3333,7 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await page.goto(url)
     const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
     await click('Courses');await page.getByLabel('Course title').fill('Real Analysis II');await click('Add course')
+    await expect(page.getByText('No course files yet.')).toBeVisible()
     await page.locator('label.file',{hasText:'Add material'}).locator('input').setInputFiles({name:'script.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 3 Sequences\fChapter 4 Uniform convergence\fChapter 6 Series')})
     await expect(page.getByText('script.txt')).toBeVisible()
     await click('Review curriculum');await click('Build course')
