@@ -55,6 +55,7 @@ export function CoursesPanel({
 }) {
   const [courses, setCourses] = useState<Course[]>([])
   const [selected, setSelected] = useState('')
+  const [focusSection,focus] = useState<string>()
   const [files, setFiles] = useState<FileMeta[]>([])
   const [view,setView]=useState('Materials')
   const [citation,inspect]=useState<{fileId:string,page:number}>()
@@ -199,11 +200,11 @@ export function CoursesPanel({
           </div>
           {view==='Overview'||view==='Curriculum'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to course</button><DocumentViewer {...citation} fail={fail}/></>}
-            <div hidden={!!citation}><Curriculum key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
+            <div hidden={!!citation}><Curriculum focusSection={focusSection} key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
           </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>
-          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={next=>pickView(next==='Add materials'?'Materials':'Curriculum')} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
+          </>:view==='Readiness' ? <CourseReadinessView key={selected} courseId={selected} fail={fail} openViewer={openViewer} openBlock={openBlock} startCard={startCard} onExtract={(next,id)=>{focus(id);pickView(next==='Add materials'?'Materials':'Curriculum')}} onOpenCalendar={()=>pickView('Calendar')} onTodayChange={onTodayChange} /> : <>
           <div className="courseMaterials">
           <div className="row"><button onClick={()=>pickView('Curriculum')}>Review curriculum</button><button onClick={()=>pickView('Brief')}>Brief</button><small>Notes & partial analysis</small></div>
           <form className="coursePicker" onSubmit={(e) => {

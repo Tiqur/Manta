@@ -163,6 +163,8 @@ export function registerPlans(
           text(t.title) &&
           t.title.trim() &&
           targetKinds.includes(t.kind) &&
+          (t.level===undefined||skillLevels.includes(t.level)) &&
+          [t.action,t.countsWhen].every(field=>field===undefined||text(field,200)&&field.trim()) &&
           text(t.section) &&
           text(t.prerequisite) &&
           (t.subsection === undefined || text(t.subsection, 200)) &&
@@ -218,17 +220,18 @@ export function registerPlans(
         const key = names.get(norm(t.title))!,
           now = Date.now()
         db.prepare(
-          'INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,excluded) VALUES(?,?,?,?,?,?,?,?,?,0)',
+          'INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,level,excluded) VALUES(?,?,?,?,?,?,?,?,?,?,0)',
         ).run(
           key,
           id,
           t.kind,
           t.title.trim(),
-          t.title,
-          'Demonstrate independently on a new problem',
+          t.action??t.title,
+          t.countsWhen??defaultCriterion(t.kind),
           t.file,
           t.page,
           now,
+          t.level??'standard',
         )
         if (t.section.trim())
           db.prepare(
@@ -370,3 +373,4 @@ export function registerPlans(
   }
   return { restore, snapshot }
 }
+import {defaultCriterion,skillLevels} from '../shared/evidence.ts'

@@ -27,6 +27,9 @@ export const blankEvent = (): Deadline => ({
   archived: false,
 })
 export type Candidate = Ref & {
+  level?:import('./evidence.ts').SkillLevel
+  action?:string
+  countsWhen?:string
   title: string
   kind: TargetKind
   section: string

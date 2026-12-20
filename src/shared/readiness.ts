@@ -272,7 +272,7 @@ export type ExcludedTarget = {
 }
 
 export type CourseReadiness = CoverageCounts & {
-  gaps:{titles:string[]; uncertain:number; known:boolean; next:'Add materials'|'Build course'|'Resume review'|'Detail a section'}
+  gaps:{titles:string[]; uncertain:number; known:boolean; next:'Add materials'|'Build course'|'Resume review'|'Detail a section'; included:number; mapped:number; partial:number; sections:{id:string; title:string; source:boolean}[]}
   courseId: string
   title: string | null
   asOf: number

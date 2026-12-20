@@ -320,7 +320,7 @@ export function CoursePlan({
           )}
           <small>
             Build sends sampled text from {focus ? 'this range' : 'across the course'} and your
-            notes to {choice.model}. Scans need transcription first.
+            notes to {choice.provider} / {choice.model} · {choice.effort} effort · one request. Scans need transcription first.
           </small>
           <button disabled={!s.files.length} onClick={() => void submit(true)}>
             {p.brief || p.style ? 'Update course' : 'Build course'}

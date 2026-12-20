@@ -21,7 +21,7 @@ import {
   readinessLevelLong,
 } from '../shared/readiness.ts'
 import { computeOutcomes, loadLessonInterventions, loadOutcomeEvents } from './outcomes.ts'
-import {courseRevision} from './curriculum.ts'
+import {courseRevision,readOutline} from './curriculum.ts'
 import { coverage } from './readiness.ts'
 import {
   allSchedules,
@@ -286,7 +286,11 @@ export function buildCourseReadiness(
   const mapped=new Set(sectionRows.filter(r=>includedIds.has(r.targetId)).map(r=>r.selector))
   const titles=nodes.filter(t=>t.effective==='included'&&!mapped.has(String(t.id))&&!nodes.some(child=>child.parent===t.id)).map(t=>String(t.title))
   const pending=db.prepare("SELECT 1 FROM course_jobs WHERE courseId=? AND state='ready' AND revision=?").get(courseId,courseRevision(db,courseId))
-  const gaps:CourseReadiness['gaps']={titles,uncertain:nodes.filter(t=>t.effective==='uncertain').length,
+  const leaves=readOutline(db,courseId).topics.filter(t=>!nodes.some(c=>c.parent===t.id))
+  const visible=leaves.filter(t=>nodes.some(n=>n.id===t.id && n.effective==='included'))
+  const missing=visible.filter(t=>!mapped.has(t.id)||t.detail!=='mapped')
+  const nextSections=missing.sort((a,b)=>Number(!!b.pace)-Number(!!a.pace)).map(t=>({id:t.id,title:t.title,source:!!t.source}))
+  const gaps:CourseReadiness['gaps']={titles,sections:nextSections,included:visible.length,mapped:visible.length-missing.length,partial:missing.filter(t=>mapped.has(t.id)||t.detail==='partial').length,uncertain:leaves.filter(t=>nodes.some(n=>n.id===t.id && n.effective==='uncertain')).length,
     known:nodes.length>0 && !!db.prepare("SELECT 1 FROM curricula WHERE courseId=? AND json_extract(data,'$.known')=1").get(courseId),
     next:pending?'Resume review':nodes.length?'Detail a section':db.prepare("SELECT 1 FROM files WHERE courseId=? AND role!='solutions'").get(courseId)?'Build course':'Add materials'}
 
@@ -571,7 +575,7 @@ export function buildCourseReadiness(
     excluded: excludedRows.length,
     excludedTargets,
     disclaimer:
-      'Counts use mapped targets only and do not establish complete course coverage.',
+      'Counts use mapped skills only and do not establish complete course coverage.',
     theory,
     computation,
     imbalance,

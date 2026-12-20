@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Analysis, Change, CourseView, Scope } from '../shared/curriculum.ts'
 import type { CardOffer, Choice } from '../shared/chat.ts'
-import { targetKinds } from '../shared/evidence.ts'
+import { skillLevels, targetKinds } from '../shared/evidence.ts'
 import { api } from './api.ts'
 import { Prose } from './Prose.tsx'
 
@@ -14,6 +14,7 @@ const errorText = (e: unknown) =>
 export function Curriculum({
   id,
   overview,
+  focusSection,
   choice,
   go,
   open,
@@ -23,6 +24,7 @@ export function Curriculum({
 }: {
   id: string
   overview: boolean
+  focusSection?: string
   choice: Choice
   go: (tab: string) => void
   open: (file: string, page: number) => void
@@ -35,8 +37,23 @@ export function Curriculum({
     [error, fail] = useState('')
   const [primary, select] = useState(''),
     [notes, note] = useState(''),
+    [sectionNotes, setSectionNotes] = useState<Record<string, string>>({}),
     [proposal, review] = useState<Analysis>()
   const path = `courses/${encodeURIComponent(id)}/curriculum`
+  const [now, tick] = useState(Date.now)
+  const [filter, setFilter] = useState('All')
+  const job = data?.job
+  const elapsed = job ? Math.max(0, Math.floor((now-job.progress.startedAt)/1000)) : 0
+  useEffect(()=>{
+    if(job || proposal) document.getElementById('course-analysis')?.scrollIntoView({block:'start'})
+    else if(focusSection && data) document.getElementById(`section-${focusSection}`)?.scrollIntoView({block:'center'})
+  },[job?.key,proposal?.key,focusSection,!!data])
+  useEffect(() => {
+    if (!job) return
+    tick(Date.now())
+    const timer = window.setInterval(() => tick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [job?.key])
   async function run(fn: () => Promise<void>) {
     wait(true)
     fail('')
@@ -59,7 +76,10 @@ export function Curriculum({
   useEffect(() => {
     if (!data?.running) return
     let cancelled = false
-    const timer = window.setTimeout(async () => {
+    let fetching = false
+    const timer = window.setInterval(async () => {
+      if (fetching) return
+      fetching = true
       try {
         const next = await api(path)
         if (!cancelled) {
@@ -68,9 +88,11 @@ export function Curriculum({
         }
       } catch (e) {
         if (!cancelled) fail(errorText(e))
+      } finally {
+        fetching = false
       }
     }, 2000)
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => { cancelled = true; window.clearInterval(timer) }
   }, [data, path])
   const alert = error && (
     <p role="alert">
@@ -92,9 +114,11 @@ export function Curriculum({
       review(undefined)
     })
   }
-  async function study(t: Item, skill = active(t)[0]) {
+  async function study(t: Item, selected?: CourseView['skills'][number]) {
     const current: CourseView = await api(path)
     const item = current.topics.find((x) => x.id === t.id)
+    const nextId = current.recommendations.find((r) => r.id === t.id && r.target)?.target
+    const skill = selected ?? current.skills.find((s) => s.id === nextId)
     if (
       !item ||
       item.effective !== 'included' ||
@@ -113,6 +137,8 @@ export function Curriculum({
       !(await start({
         type: 'study-card',
         courseId: id,
+        sectionId: t.id,
+        difficulty: skill?.level,
         kind: skill ? 'problem' : 'lesson',
         topic: (skill?.title ?? t.title).slice(0, 200),
         targetIds: skill ? [skill.id] : [],
@@ -120,37 +146,34 @@ export function Curriculum({
     )
       throw Error('Could not start study')
   }
-  function analyze(section?: string, local = false) {
+  function analyze(section?: string, local = false, audit=false) {
     void run(async () => {
       const result = await api(path + '/analyze', {
         key: crypto.randomUUID(),
         revision: view.revision,
         primary,
-        notes,
+        notes: section ? ((audit?'Compare existing checks with exercise demands. Cite and explain missing abilities only. ':'')+(sectionNotes[section] ?? '')).slice(0,1000) : notes,
         section,
+        revisit: audit || (!!section && view.topics.find((t) => t.id === section)?.detail === 'mapped'),
         local,
         ...choice,
       })
-      review(result)
+      set({ ...view, running: true, job: { key: result.key, progress: result.progress } })
     })
   }
-  function accept() {
+  function accept(andStudy = false) {
     if (!proposal) return
     void run(async () => {
       const next: CourseView = await api(path + '/accept', proposal)
       set(next)
       review(undefined)
       const t = next.topics.find((t) => t.id === proposal.section)
-      if (t && start)
-        await study(
-          t,
-          next.skills.find((s) => s.active && t.targets.includes(s.id)),
-        )
+      if (andStudy && t && start) await study(t)
     })
   }
   const price = (
     <small>
-      One model request · {choice.provider} / {choice.model || 'choose a model in Settings'} · up to
+      One model request · {choice.provider} / {choice.model || 'choose a model in Settings'} · {choice.effort} effort · up to
       42,000 excerpt characters. Provider rates apply.
     </small>
   )
@@ -183,10 +206,10 @@ export function Curriculum({
           </label>
           {price}
           <div className="row">
-            <button className="primary" onClick={() => analyze()} disabled={!choice.model}>
+            <button className="primary" onClick={() => analyze()} disabled={!choice.model || view.running}>
               Build course
             </button>
-            <button onClick={() => analyze(undefined, true)}>Use headings offline</button>
+            <button disabled={view.running} onClick={() => analyze(undefined, true)}>Use headings offline</button>
           </div>
         </>
       )}
@@ -194,9 +217,11 @@ export function Curriculum({
     </div>
   )
   const preview = proposal && (
-    <div className="courseBox" role="region" aria-label="Review course proposal">
+    <div id="course-analysis" className="courseBox" role="region" aria-label="Review course proposal">
       <h3>Here’s what I understood</h3>
-      <small>Review before saving · {proposal.dispatches} model calls</small>
+      <small>Review before saving · {proposal.section?`${proposal.skills.length} skills`:`${proposal.topics.length} sections`} · {proposal.dispatches} model calls · {proposal.gaps.length} gaps</small>
+      {proposal.section && <p>Validated pages: {proposal.ranges.map(r=>r.from).join(', ') || 'none'}. Scanning does not establish mastery or guarantee coverage.</p>}
+      {proposal.section && !proposal.skills.length && <p>No additions selected. Skipped skills remain unresolved.</p>}
       {proposal.gaps.map((g, i) => (
         <p key={i}>{g}</p>
       ))}
@@ -253,7 +278,7 @@ export function Curriculum({
         </div>
       ))}
       {proposal.skills.map((s, i) => (
-        <div key={i} className="row">
+        <div key={s.id} className="row">
           <input
             aria-label="Skill title"
             value={s.title}
@@ -269,6 +294,18 @@ export function Curriculum({
           <small>
             {s.kind} · {s.level} · p. {s.page}
           </small>
+          <select aria-label={`Level for ${s.title}`} value={s.level ?? 'standard'} onChange={(e) => {
+            const level = e.target.value
+            review({ ...proposal, skills: proposal.skills.map((a) => a.id === s.id ? { ...a, level } : a) })
+          }}>{skillLevels.map((level) => <option key={level}>{level}</option>)}</select>
+          <details open={!!s.link}><summary>{s.link?'Link existing':'What counts'}</summary>
+            <p>{s.evidence}</p>
+            <select aria-label={`Link ${s.title}`} value={s.link??''} onChange={e=>review({...proposal,skills:proposal.skills.map(a=>a.id===s.id?{...a,link:e.target.value||undefined}:a)})}>
+              <option value="">Create new skill</option>
+              {view.skills.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.title}</option>)}
+            </select>
+            {s.link ? <p>Keep the existing skill and history.</p> : (['action','countsWhen'] as const).map(field=><label key={field}>{field==='action'?'Action':'Counts when'}<textarea maxLength={200} value={s[field]??''} onChange={e=>review({...proposal,skills:proposal.skills.map(a=>a.id===s.id?{...a,[field]:e.target.value}:a)})}/></label>)}
+          </details>
           <button
             onClick={() =>
               review({
@@ -285,11 +322,12 @@ export function Curriculum({
       <div className="row">
         <button
           className="primary"
-          disabled={!proposal.skills.length && !proposal.topics.length}
-          onClick={accept}
+          disabled={!proposal.section && !proposal.topics.length}
+          onClick={() => accept()}
         >
-          {proposal.section ? 'Accept & start studying' : 'Accept outline'}
+          {proposal.section ? 'Accept skills' : 'Accept outline'}
         </button>
+        {proposal.section && start && <button disabled={!proposal.skills.length} onClick={() => accept(true)}>Accept & start studying</button>}
         <button
           onClick={() =>
             void run(async () => {
@@ -309,7 +347,7 @@ export function Curriculum({
     const edit = (fields: Omit<Extract<Change, { op: 'edit' }>, 'id' | 'op'>) =>
       change({ op: 'edit', id: t.id, ...fields })
     return (
-      <details key={t.id} className={'courseTopic' + (t.parent ? ' nestedTopic' : '')}>
+      <details id={`section-${t.id}`} open={focusSection===t.id || undefined} key={t.id} className={'courseTopic' + (t.parent ? ' nestedTopic' : '')}>
         <summary>
           <Prose text={t.title} />
           <small>
@@ -321,7 +359,7 @@ export function Curriculum({
                 : t.targets.length
                   ? 'partly mapped'
                   : 'outline only'}{' '}
-            · {t.attempts} attempts{t.pace ? ` · lectures ${t.pace}` : ''}
+            · {skills.length} skills · {t.attempts} attempts{t.pace ? ` · lectures ${t.pace}` : ''}
           </small>
         </summary>
         <p>
@@ -366,12 +404,14 @@ export function Curriculum({
             <button disabled={!start} className="primary" onClick={() => void run(() => study(t))}>
               {skills.length ? 'Study' : 'Study directly'}
             </button>
-            {file && t.detail !== 'mapped' && !proposal && (
+            {file && !proposal && (
               <>
-                <button disabled={!choice.model || t.stale} onClick={() => analyze(t.id)}>
-                  Map skills for study
+                <input aria-label={`Focus for ${t.title}`} placeholder="Optional focus, e.g. proof exercises" maxLength={1000} value={sectionNotes[t.id] ?? ''} onChange={(e) => setSectionNotes({ ...sectionNotes, [t.id]: e.target.value })} />
+                <button disabled={!choice.model || t.stale || view.running} onClick={() => analyze(t.id)}>
+                  {t.detail === 'mapped' ? 'Find more skills' : t.detail === 'partial' ? 'Continue mapping skills' : 'Map skills for study'}
                 </button>
-                {price}
+                {!!skills.length && <button disabled={!choice.model || t.stale || view.running} onClick={()=>analyze(t.id,false,true)}>Check for missing skills</button>}
+                <small>{file.name} pp. {t.source?.from}–{t.source?.to} · up to 6 model requests · {choice.provider} / {choice.model} · {choice.effort} effort. Provider rates apply.</small>
               </>
             )}
           </div>
@@ -383,6 +423,7 @@ export function Curriculum({
             onClick={() => void run(() => study(t, s))}
           >
             <Prose text={s.title} />
+            <small>{s.kind} · {s.level}</small>
           </button>
         ))}
         {t.history.map((h, i) => (
@@ -475,6 +516,9 @@ export function Curriculum({
                 skill: {
                   title: String(f.get('title')),
                   kind: f.get('kind') as (typeof targetKinds)[number],
+                  level: String(f.get('level')),
+                  action: String(f.get('action')??'').trim()||undefined,
+                  countsWhen: String(f.get('countsWhen') ?? '').trim() || undefined,
                 },
               })
             }}
@@ -491,6 +535,9 @@ export function Curriculum({
                 <option key={k}>{k}</option>
               ))}
             </select>
+            <select name="level" aria-label="Skill level" defaultValue="standard">{skillLevels.map((level) => <option key={level}>{level}</option>)}</select>
+            <input name="action" aria-label="Skill action" placeholder="What to do (optional)" maxLength={200} />
+            <input name="countsWhen" aria-label="Independent success criterion" placeholder="Counts when… (optional)" maxLength={200} />
             <button>Add skill</button>
           </form>
           <select
@@ -514,9 +561,18 @@ export function Curriculum({
     )
   }
   return (
-    <fieldset className="courseSurface" disabled={busy || (view.running && !error)}>
+    <fieldset className="courseSurface" disabled={busy}>
       {alert}
-      {view.running ? <p role="status">Analysis running. Results will appear here automatically.</p> : busy && <p role="status">Working…</p>}
+      {job && <div id="course-analysis" className="courseBox courseJob">
+        <div role="status"><strong>{job.progress.label}</strong> · {Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}
+          <div>{job.progress.route}</div>
+        </div>
+        <button onClick={() => void run(async () => {
+          await api(path + '/dismiss', { key: job.key })
+          await refresh()
+        })}>Cancel</button>
+        <small>Edits invalidate analysis. Calls already sent may be billed.</small>
+      </div>}
       {view.warnings.map((w, i) => (
         <p key={i}>{w}</p>
       ))}
@@ -630,9 +686,30 @@ export function Curriculum({
             />{' '}
             I’ve confirmed the course boundaries
           </label>
-          {view.topics.map(row)}
-          {!!unplaced.length && <p>Unplaced skills: {unplaced.map((s) => s.title).join(', ')}</p>}
           {!proposal && build}
+          <div className="row" aria-label="Filter sections">
+            {['All', 'Included', 'Uncertain', 'Unmapped', 'Excluded'].map((name) => <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}{name !== 'All' && ` (${view.topics.filter((t) => name === 'Unmapped' ? t.effective === 'included' && t.detail !== 'mapped' : t.effective === name.toLowerCase()).length})`}</button>)}
+          </div>
+          {(() => {
+            const matches = (t: Item) => filter === 'All' || (filter === 'Unmapped' ? t.effective === 'included' && t.detail !== 'mapped' : t.effective === filter.toLowerCase())
+            const furniture = (t: Item) => t.effective === 'excluded' && t.reason.startsWith('Front/back matter')
+            const back = view.topics.filter((t) => matches(t) && furniture(t))
+            return <>
+              {view.topics.filter((t) => !t.parent && !furniture(t)).map((t) => {
+                const children = view.topics.filter((child) => child.parent === t.id && !furniture(child))
+                const visible = children.filter(matches)
+                if (!children.length) return matches(t) ? row(t,view.topics.indexOf(t)) : null
+                if (!matches(t) && !visible.length) return null
+                return <details className="courseBox" key={t.id} open>
+                  <summary><Prose text={t.title} /> <small>{children.length} sections · {children.filter((c) => c.detail === 'mapped').length} mapped</small></summary>
+                  {row(t,view.topics.indexOf(t))}
+                  <div className="courseChildren">{visible.map(c=>row(c,view.topics.indexOf(c)))}</div>
+                </details>
+              })}
+              {!!back.length && <details><summary>Front &amp; back matter ({back.length} excluded)</summary>{back.map(c=>row(c,view.topics.indexOf(c)))}</details>}
+            </>
+          })()}
+          {!!unplaced.length && <p>Unplaced skills: {unplaced.map((s) => s.title).join(', ')}</p>}
         </>
       )}
       {!!view.history.length && (

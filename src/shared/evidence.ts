@@ -32,6 +32,11 @@ export type FailureMode = (typeof failureModes)[number]
 
 export const skillLevels = ['foundational', 'standard', 'exam'] as const
 export type SkillLevel = (typeof skillLevels)[number]
+export function defaultCriterion(kind:TargetKind){
+  if(kind==='definition'||kind==='theorem')return 'State precisely from memory with all hypotheses and quantifiers.'
+  if(kind==='proof'||kind==='connection')return 'Give a complete rigorous argument independently without hints.'
+  return 'Solve a fresh unlabeled problem independently without hints.'
+}
 
 export type Target = {
   id: string

@@ -460,7 +460,7 @@ export function CourseReadinessView({
   openViewer: (fileId: string, page: number) => void
   openBlock?: (blockId: string) => void
   startCard?: (offer: CardOffer) => Promise<boolean>
-  onExtract?: (next:string) => void
+  onExtract?: (next:string,id?:string) => void
   onOpenCalendar?: () => void
   onTodayChange?: () => void
 }) {
@@ -477,6 +477,9 @@ export function CourseReadinessView({
   const [busy, setBusy] = useState('')
   const [manualOpen, setManualOpen] = useState(false)
   const [manualTitle, setManualTitle] = useState('')
+  const [level,setLevel]=useState('standard')
+  const [action,setAction]=useState('')
+  const [criterion,setCriterion]=useState('')
   const [manualKind, setManualKind] = useState<TargetKind>('definition')
   const [manualSection, setManualSection] = useState('')
   const [manualSubsection, setManualSubsection] = useState('')
@@ -702,30 +705,33 @@ export function CourseReadinessView({
         courseId,
         kind: manualKind,
         title: manualTitle.trim(),
-        action: 'Demonstrate independently on a new problem',
-        countsWhen: 'Demonstrate independently without notes or hints.',
+        level,action:action.trim()||manualTitle.trim(),
+        countsWhen:criterion.trim()||defaultCriterion(manualKind),
         section: manualSection.trim(),
         ...(manualSubsection.trim() ? { subsection: manualSubsection.trim() } : {}),
         ...(sort !== undefined ? { sortOrder: sort } : {}),
       })
       setManualTitle('')
+      setAction('');setCriterion('');setLevel('standard')
       setManualSubsection('')
       setManualSortOrder('')
       setManualOpen(false)
       await refresh()
-      setNotice('Target added.')
+      setNotice('Skill added.')
     } catch {
-      fail('Could not add that target. Check the title, section and sort order.')
+      fail('Could not add that skill. Check the title, section and sort order.')
     } finally {
       setBusy('')
     }
   }
 
   const gaps=data.gaps
+  const mappingAction=onExtract&&gaps&&(!data.total||gaps.titles.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next === 'Detail a section' ? 'Map skills' : gaps.next}</button>
   const scopeNote=gaps&&<div className="readinessNote">
-    {gaps.known?'Confirmed course boundaries':'Course boundaries unknown'} · {gaps.uncertain} uncertain sections.
-    {!!gaps.titles.length&&<p>Workload unknown · no skills mapped for: {gaps.titles.join(', ')}.</p>}
-    {onExtract&&(!data.total||gaps.titles.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next}</button>}
+    {gaps.known?'Confirmed course boundaries':'Course boundaries unknown'} · {gaps.included} included · {gaps.mapped} mapped · {gaps.partial} partial · {gaps.uncertain} uncertain sections.
+    {!!gaps.sections?.length && <><h4>Start mapping</h4>{gaps.sections.slice(0,4).map(t=><div className="readinessActions" key={t.id}><span>{t.title}</span><button onClick={()=>onExtract?.(gaps.next,t.id)}>{t.source?'Map skills':'Add skill or link pages'}</button></div>)}
+    {gaps.sections.length>4 && <details><summary>Show all {gaps.sections.length} incomplete sections</summary>{gaps.sections.map(t=><button key={t.id} onClick={()=>onExtract?.(gaps.next,t.id)}>{t.title}</button>)}</details>}</>}
+    {data.total > 0 && mappingAction}
   </div>
   if (data.total === 0) {
     return (
@@ -735,15 +741,16 @@ export function CourseReadinessView({
           <p className="readinessNote">{data.disclaimer}</p>
           {data.excluded > 0 && (
             <p className="readinessNote">
-              {data.excluded} excluded {data.excluded === 1 ? 'target is' : 'targets are'} not
+              {data.excluded} excluded {data.excluded === 1 ? 'skill is' : 'skills are'} not
               counted.{' '}
               {data.excludedTargets.map((target) => target.title).join(', ')}
             </p>
           )}
-          <div className="row">
-            {scopeNote}
+          {scopeNote}
+          <div className="readinessActions">
+            {mappingAction}
             <button type="button" onClick={() => setManualOpen((value) => !value)}>
-              + Add target manually
+              + Add skill manually
             </button>
           </div>
           {manualOpen && manualForm()}
@@ -816,6 +823,9 @@ export function CourseReadinessView({
             ))}
           </select>
         </label>
+        <label>Level<select value={level} onChange={e=>setLevel(e.target.value)}>{skillLevels.map(l=><option key={l}>{l}</option>)}</select></label>
+        <label>Action<input value={action} maxLength={200} onChange={e=>setAction(e.target.value)}/></label>
+        <label>Counts when<input value={criterion} placeholder={defaultCriterion(manualKind)} maxLength={200} onChange={e=>setCriterion(e.target.value)}/></label>
         <label>
           Chapter / section
           <input
@@ -843,7 +853,7 @@ export function CourseReadinessView({
           />
         </label>
         <button disabled={busy === 'manual' || !manualTitle.trim() || !manualSection.trim()}>
-          Add target
+          Add skill
         </button>
       </form>
     )
@@ -1188,7 +1198,7 @@ export function CourseReadinessView({
                         onClick={() => openTarget(section, target)}
                       />
                     ))}
-                    {targets.length === 0 && <span className="mono">No matching targets</span>}
+                    {targets.length === 0 && <span className="mono">No matching skills</span>}
                   </div>
                   <span className="mono skillClusterLabel" title={section.section}>
                     Ch {index + 1}
@@ -1297,8 +1307,8 @@ export function CourseReadinessView({
         ))}
         <span className="mono readinessFilterSummary">
           {filter === 'all'
-            ? `${data.total} mapped targets`
-            : `Showing ${filterTotals[filter]} of ${data.total} mapped targets`}
+            ? `${data.total} mapped skills`
+            : `Showing ${filterTotals[filter]} of ${data.total} mapped skills`}
         </span>
       </div>
 
@@ -1401,7 +1411,7 @@ export function CourseReadinessView({
 
               {detailTargets.length === 0 && (
                 <p className="readinessEmptyFilter">
-                  No targets in this chapter match the current filter.
+                  No skills in this chapter match the current filter.
                 </p>
               )}
 
@@ -1552,8 +1562,8 @@ export function CourseReadinessView({
                               ) : (
                                 <p className="mono noKindTargets">
                                   {kindCounts.total === 0
-                                    ? 'No targets of this kind mapped in this chapter.'
-                                    : 'No targets of this kind match the current filter.'}
+                                    ? 'No skills of this kind mapped in this chapter.'
+                                    : 'No skills of this kind match the current filter.'}
                                 </p>
                               ))}
                           </section>
@@ -1572,7 +1582,7 @@ export function CourseReadinessView({
 
       {data.excluded > 0 && (
         <details className="excludedList">
-          <summary>Excluded targets ({data.excluded}) — not counted</summary>
+          <summary>Excluded skills ({data.excluded}) — not counted</summary>
           <ul>
             {data.excludedTargets.map((target) => (
               <li key={target.id}>
@@ -1610,3 +1620,4 @@ function filteredKindCounts(counts: KindReadiness): Partial<CoverageCounts> {
     total: counts.total,
   }
 }
+import {defaultCriterion,skillLevels} from '../shared/evidence.ts'

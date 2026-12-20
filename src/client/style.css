@@ -4392,3 +4392,10 @@ button.skillTile:hover, button.skillTile:focus-visible { transform: scale(1.3); 
   background: var(--study-bg);
   border: 1px solid var(--edge);
 }
+.readinessActions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.readinessActions button { white-space: nowrap; flex-shrink: 0; }
+.courseJob { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.courseChildren { padding-inline-start: 1rem; }
+.courseJob strong::before { content: ''; display:inline-block; width: .85em; height: .85em; margin-right: .5em; border: 2px solid currentColor; border-right-color: transparent; border-radius:50%; }
+@keyframes courseSpin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion:no-preference) { .courseJob strong::before { animation:courseSpin .9s linear infinite; } }

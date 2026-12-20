@@ -1262,7 +1262,7 @@ test('failed closed-session narrative retries from saved facts without touching 
       .prepare("INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind) VALUES('ui-child','ui-session',1,'problem')")
       .run()
     store.db
-      .prepare("INSERT INTO card_links VALUES('ui-child',NULL,?)")
+      .prepare("INSERT INTO card_links(blockId,courseId,targetIds) VALUES('ui-child',NULL,?)")
       .run(JSON.stringify(['tgt-ui']))
     for (const [id, ordinal, learner, tutor] of [
       ['ui-child-t1', 1, 'I think one N works for all x.', 'Check the order of quantifiers.'],
@@ -2967,7 +2967,7 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
     )
     await expect(drawer.getByText('Delayed exam coverage · 0/3')).toBeVisible()
     await expect(drawer.getByText(/Excluded 1 · not counted in totals/)).toBeVisible()
-    await expect(drawer.getByText(/Counts use mapped targets only/)).toBeVisible()
+    await expect(drawer.getByText(/Counts use mapped skills only/)).toBeVisible()
     await expect(drawer.getByRole('heading', { name: 'Chapter 1' })).toBeVisible()
     await expect(drawer.getByText('Theory 0/2 · Comp 0/0')).toBeVisible()
     await expect(drawer.getByRole('button', { name: 'Practice weak' })).toBeEnabled()
@@ -3012,15 +3012,15 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
       'aria-pressed',
       'true',
     )
-    await expect(drawer.getByText('Showing 2 of 3 mapped targets')).toBeVisible()
+    await expect(drawer.getByText('Showing 2 of 3 mapped skills')).toBeVisible()
     await filters.getByRole('button', { name: 'Computation' }).click()
-    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await expect(drawer.getByText('Showing 1 of 3 mapped skills')).toBeVisible()
     await filters.getByRole('button', { name: 'Due' }).click()
-    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await expect(drawer.getByText('Showing 1 of 3 mapped skills')).toBeVisible()
     await filters.getByRole('button', { name: 'Weak' }).click()
-    await expect(drawer.getByText('Showing 1 of 3 mapped targets')).toBeVisible()
+    await expect(drawer.getByText('Showing 1 of 3 mapped skills')).toBeVisible()
     await filters.getByRole('button', { name: 'All' }).click()
-    await expect(drawer.getByText('3 mapped targets')).toBeVisible()
+    await expect(drawer.getByText('3 mapped skills')).toBeVisible()
 
     // Clicking a Skill Tile navigates to the target; its disclosure exposes rubric,
     // original attempt evidence and scoped actions.
@@ -3039,7 +3039,7 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
     await page.getByRole('button', { name: 'Courses' }).click()
     await drawer.getByRole('button', { name: /Ch 2/ }).click()
     await filters.getByRole('button', { name: 'Theory' }).click()
-    await expect(drawer.getByText('No targets in this chapter match the current filter.')).toBeVisible()
+    await expect(drawer.getByText('No skills in this chapter match the current filter.')).toBeVisible()
     await filters.getByRole('button', { name: 'All' }).click()
 
     // + Plan adds a scoped target to Today and announces it.
@@ -3176,7 +3176,7 @@ test('curriculum: failed build survives reload; running recovery never rebills o
     await expect(page.getByText(/Analysis failed.*invalid JSON/)).toBeVisible()
     await click('Build course');await expect.poll(()=>calls).toBe(2)
     await page.reload();await click('Courses');await click('Curriculum')
-    await expect(page.getByText(/Analysis running/)).toBeVisible()
+    await expect(page.locator('.courseJob')).toBeVisible()
     await expect(page.getByRole('button',{name:'Build course'})).toBeDisabled()
     release()
     await expect(page.getByLabel('Scope of Chapter 2 Sequences')).toHaveValue('uncertain')
@@ -3191,7 +3191,7 @@ test('curriculum: analyze materials once, recover pending review, map and launch
   const {app,url,planningInputs}=await setup(undefined,{analyze:prompt=>{
     const body=JSON.parse(prompt.split('\n').at(-1)!)
     requests.push(body.excerpts.map((p:{page:number})=>p.page))
-    return JSON.stringify(body.section?{complete:true,skills:[{title:'Prove uniform convergence',page:2,kind:'proof',level:'standard'}]}:{topics:body.headings.map((h:{title:string;from:number})=>({...h,file:body.primary,page:h.from,scope:'included',reason:'Required by script'}))})
+    return JSON.stringify(body.section?{complete:true,skills:[{title:'Prove uniform convergence',action:'Give a uniform bound',countsWhen:'Bound the error independently of the argument.',page:2,kind:'proof',level:'standard'}]}:{topics:body.headings.map((h:{title:string;from:number})=>({...h,file:body.primary,page:h.from,scope:'included',reason:'Required by script'}))})
   }})
   try{
     await page.goto(url)
