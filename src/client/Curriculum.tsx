@@ -15,6 +15,7 @@ export function Curriculum({
   id,
   overview,
   focusSection,
+  audit,
   choice,
   go,
   open,
@@ -25,6 +26,7 @@ export function Curriculum({
   id: string
   overview: boolean
   focusSection?: string
+  audit?:{section:string;focus:string}
   choice: Choice
   go: (tab: string) => void
   open: (file: string, page: number) => void
@@ -37,11 +39,12 @@ export function Curriculum({
     [error, fail] = useState('')
   const [primary, select] = useState(''),
     [notes, note] = useState(''),
-    [sectionNotes, setSectionNotes] = useState<Record<string, string>>({}),
+    [sectionNotes, setSectionNotes] = useState<Record<string, string>>(()=>audit?{[audit.section]:audit.focus}:{}),
     [proposal, review] = useState<Analysis>()
   const path = `courses/${encodeURIComponent(id)}/curriculum`
   const [now, tick] = useState(Date.now)
   const [filter, setFilter] = useState('All')
+  const [groups,regroup]=useState<{changes:Extract<Change,{op:'regroup'}>[];warnings:string[];revision:string}>()
   const job = data?.job
   const elapsed = job ? Math.max(0, Math.floor((now-job.progress.startedAt)/1000)) : 0
   useEffect(()=>{
@@ -139,7 +142,9 @@ export function Curriculum({
         courseId: id,
         sectionId: t.id,
         difficulty: skill?.level,
-        kind: skill ? 'problem' : 'lesson',
+        // A skill name is a learning objective, never a standalone assessed question.
+        kind: 'lesson',
+        brief: skill ? `Practice: ${skill.action}. Counts when: ${skill.countsWhen}. Use a fresh example. This guided block cannot award independent credit.` : undefined,
         topic: (skill?.title ?? t.title).slice(0, 200),
         targetIds: skill ? [skill.id] : [],
       }))
@@ -210,7 +215,15 @@ export function Curriculum({
               Build course
             </button>
             <button disabled={view.running} onClick={() => analyze(undefined, true)}>Use headings offline</button>
+            {view.topics.some(t=>t.source)&&<button disabled={view.running} onClick={()=>void run(async()=>regroup(await api(path+'/regroup')))}>Preview local regrouping</button>}
           </div>
+          {groups&&<div className="courseBox">
+            <strong>{groups.changes.length} local changes · no model calls</strong>
+            {groups.warnings.map((s,i)=><p key={i}>{s}</p>)}
+            {groups.changes.map(c=><div className="row" key={c.id}><Prose text={`${view.topics.find(t=>t.id===c.id)?.title} → ${c.excludeFurniture?'Excluded · book matter':view.topics.find(t=>t.id===c.parent)?.title}`}/><button onClick={()=>regroup({...groups,changes:groups.changes.filter(x=>x!==c)})}>Skip</button></div>)}
+            <button disabled={!groups.changes.length||groups.revision!==view.revision||view.running} onClick={()=>void run(async()=>{set(await api(path,{revision:groups.revision,key:crypto.randomUUID(),changes:groups.changes}));regroup(undefined)})}>Apply grouping</button>
+            <button onClick={()=>regroup(undefined)}>Dismiss</button>
+          </div>}
         </>
       )}
       {overview && <button onClick={() => go('Curriculum')}>Set up manually</button>}
@@ -277,7 +290,12 @@ export function Curriculum({
           </small>
         </div>
       ))}
-      {proposal.skills.map((s, i) => (
+      {!!proposal.skills.length && <p>{proposal.skills.length} selected · Skip any you don’t want to accept.</p>}
+      {Array.from(Map.groupBy(proposal.skills,s=>s.link?'Review possible matches':`${s.level} · ${s.kind}`))
+        .sort(([a],[b])=>a.startsWith('Review')?-1:b.startsWith('Review')?1:skillLevels.findIndex(l=>a.startsWith(l))-skillLevels.findIndex(l=>b.startsWith(l)))
+        .map(([group,skills])=><fieldset key={group}><legend>{group} ({skills.length})</legend>
+        {skills.length>1&&<button onClick={()=>review({...proposal,skills:proposal.skills.filter(s=>!skills.includes(s)),complete:false})}>Skip group</button>}
+        {skills.map(s => (
         <div key={s.id} className="row">
           <input
             aria-label="Skill title"
@@ -285,8 +303,8 @@ export function Curriculum({
             onChange={(e) =>
               review({
                 ...proposal,
-                skills: proposal.skills.map((a, j) =>
-                  i === j ? { ...a, title: e.target.value } : a,
+                skills: proposal.skills.map(a =>
+                  a.id === s.id ? { ...a, title: e.target.value } : a,
                 ),
               })
             }
@@ -310,7 +328,7 @@ export function Curriculum({
             onClick={() =>
               review({
                 ...proposal,
-                skills: proposal.skills.filter((_, j) => i !== j),
+                skills: proposal.skills.filter(a => a.id !== s.id),
                 complete: false,
               })
             }
@@ -318,7 +336,7 @@ export function Curriculum({
             Skip
           </button>
         </div>
-      ))}
+      ))}</fieldset>)}
       <div className="row">
         <button
           className="primary"
@@ -687,7 +705,7 @@ export function Curriculum({
             I’ve confirmed the course boundaries
           </label>
           {!proposal && build}
-          <div className="row" aria-label="Filter sections">
+          <div className="row courseFilters" aria-label="Filter sections">
             {['All', 'Included', 'Uncertain', 'Unmapped', 'Excluded'].map((name) => <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}{name !== 'All' && ` (${view.topics.filter((t) => name === 'Unmapped' ? t.effective === 'included' && t.detail !== 'mapped' : t.effective === name.toLowerCase()).length})`}</button>)}
           </div>
           {(() => {

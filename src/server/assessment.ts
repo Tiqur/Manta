@@ -25,7 +25,7 @@ export function assessmentFor(db: DatabaseSync, turnId: string) {
   if (!row) return
   const targets = db
     .prepare(
-      `SELECT id,kind,title,action,countsWhen FROM targets WHERE id IN (SELECT value FROM json_each(?))`,
+      `SELECT id,kind,title,action,countsWhen,level AS intendedLevel FROM scoped_targets WHERE id IN (SELECT value FROM json_each(?))`,
     )
     .all(row.intended)
   if (!targets.length) return

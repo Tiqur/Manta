@@ -31,6 +31,7 @@ export type Skill = {
 }
 export type Outline = { topics: Topic[]; known: boolean; analyzed?: Record<string, string> }
 export type Change =
+  | {op:'regroup';id:string;parent?:string;excludeFurniture?:boolean}
   | { op: 'add'; title: string; parent?: string; scope?: Scope; source?: Range; reason?: string }
   | {
       op: 'edit'

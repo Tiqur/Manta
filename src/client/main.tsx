@@ -471,6 +471,8 @@ function ArtifactView({
 }) {
   if (!artifact || artifact.type === 'usage' || artifact.type === 'plan-trace') return null
   if (artifact.type === 'course-change') return <CourseReceipt change={artifact}/>
+  if(artifact.type==='skill-audit')return <aside className="courseBox"><small>suggest_skill · {artifact.sectionTitle}</small><Prose text={artifact.focus}/><button onClick={()=>window.dispatchEvent(new CustomEvent('manta-review-skills',{detail:artifact}))}>Review pages and cost</button></aside>
+  if (artifact.type === 'skill-offer') return <SkillSuggestion item={artifact}/>
   if (artifact.type === 'memory') return (
     <details className="reason">
       <summary>Saved to study memory</summary>
@@ -1183,6 +1185,12 @@ function ContextComparison({ preview, last }: { preview?: Report | null; last?: 
 }
 
 function App() {
+  const [audit,setAudit]=useState<{courseId:string;section:string;focus:string}>()
+  useEffect(()=>{
+    function review(e:Event){setAudit((e as CustomEvent).detail);show('Courses')}
+    window.addEventListener('manta-review-skills',review)
+    return ()=>window.removeEventListener('manta-review-skills',review)
+  },[])
   const [status, setStatus] = useState<Status>()
   const [choice, choose] = useState<Choice>(
     () =>
@@ -2237,7 +2245,7 @@ function App() {
           </button>}
           {!demo && (
             <>
-              <button disabled={busy} onClick={() => show('Courses')}>
+              <button disabled={busy} onClick={() => {setAudit(undefined);show('Courses')}}>
                 <Library />
                 Courses
               </button>
@@ -3603,6 +3611,7 @@ function App() {
               )}
               {panel === 'Courses' && (
                 <CoursesPanel
+                  audit={audit}
                   choice={resolvedChoice('curriculum')}
                   resume={personal.discussing?undefined:async id=>{await personal.switchTo(id);show(null)}}
                   fail={fail}
@@ -3844,8 +3853,39 @@ function App() {
   )
 }
 applyTheme(readTheme())
-function CourseReceipt({change}:{change:{key:string;courseId:string;text:string}}){
-  const [message,status]=useState('')
+function SkillSuggestion({item}:{item:import('../shared/chat').SkillOffer}){
+  const path=`courses/${encodeURIComponent(item.courseId)}/curriculum`
+  const dismissal=`manta-skip-${item.key}`
+  const [status,say]=useState(()=>localStorage.getItem(dismissal)??'')
+  const [options,setOptions]=useState<{id:string;title:string}[]>()
+  const [busy,wait]=useState(false)
+  const [saved,save]=useState(!!item.accepted)
+  async function respond(action:'add'|'choose'|'link'|'skip',target?:string){
+    wait(true)
+    try{
+      if(action==='skip'){localStorage.setItem(dismissal,'Skipped');say('Skipped');return}
+      if(action==='choose'){
+        const view:import('../shared/curriculum').CourseView=await api(path)
+        setOptions(view.skills.filter(s=>s.active));return
+      }
+      await api(path,{revision:item.revision,key:item.key,changes:[target ? {op:'link',id:item.section,target}:
+        {op:'skill',id:item.section,skill:{title:item.title,kind:item.kind,action:item.title,countsWhen:item.countsWhen}}]})
+      save(true)
+    }catch{say('Check the latest skills and section in Curriculum before trying again.')}
+    finally{wait(false)}
+  }
+  if(saved || item.accepted)return <CourseReceipt change={{...item,text:`${item.sectionTitle} · Skill accepted. Next: a fresh unaided check. No retroactive credit.`}}/>
+  return <aside className="courseBox"><small>suggest_skill · {item.sectionTitle} · Not tracked yet</small><Prose text={item.title}/><p>{item.reason}</p><p>Counts when: {item.countsWhen}</p>
+    {status || <fieldset disabled={busy} className="row">
+      <button onClick={()=>void respond('add')}>Add skill</button>
+      <button onClick={()=>void respond('choose')}>Link existing</button>
+      {options && (options.length ? <select aria-label="Existing skill" defaultValue="" onChange={e=>{if(e.target.value)void respond('link',e.target.value)}}><option value="">Choose skill…</option>{options.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select>:<small>No active skills in this course</small>)}
+      <button onClick={()=>void respond('skip')}>Skip</button>
+    </fieldset>}
+  </aside>
+}
+function CourseReceipt({change}:{change:{key:string;courseId:string;text:string;undone?:boolean}}){
+  const [message,status]=useState(change.undone?'Undone':'')
   async function undo(){
     status('Checking…')
     const path=`courses/${encodeURIComponent(change.courseId)}/curriculum`
@@ -3855,6 +3895,6 @@ function CourseReceipt({change}:{change:{key:string;courseId:string;text:string}
       status('Undone')
     }catch{status('Could not undo. Review later changes in Curriculum.')}
   }
-  return <aside className="courseBox"><small>change_course · Saved</small><Prose text={change.text}/>{message||<button onClick={undo}>Undo</button>}</aside>
+  return <aside className="courseBox"><small>{change.key.startsWith('suggest:')?'suggest_skill':'change_course'}</small>{message!=='Undone'&&<Prose text={change.text}/>}{message?<span role="status">{message}</span>:<button onClick={undo}>Undo</button>}</aside>
 }
 createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('course-walkthrough')?<CourseWalkthrough/>:<App />)

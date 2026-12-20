@@ -26,6 +26,7 @@ type Request = Choice & {
 }
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const short = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 200
+const boilerplate = /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledg(?:e)?ments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
 
 async function analyze(
   db: DatabaseSync,
@@ -266,7 +267,6 @@ async function analyze(
     }
   }
   check(candidates.length,'No usable headings. Choose another outline or add sections manually.')
-  const boilerplate = /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledgments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
   for (const h of candidates) {
     const d = decisions.find((x) => x.from === h.from),
       title = d?.title ?? h.title
@@ -289,7 +289,7 @@ async function analyze(
       continue
     }
     if (original && !original.stale && (!d || original.scope === d.scope)) continue
-    const frontBack = !d && boilerplate.test(h.title)
+    const frontBack = d?.scope!=='included' && boilerplate.test(h.title)
     const reason = frontBack ? 'Front/back matter · excluded automatically' : d
       ? `${d.reason} · ${files.find((f) => f.id === d.file)?.name} p. ${d.page}`
       : 'Heading only · confirm scope'
@@ -308,7 +308,7 @@ async function analyze(
       existing: original?.id,
       before: original?.scope,
       title,
-      scope: d?.scope ?? original?.scope ?? (frontBack ? 'excluded' : 'uncertain'),
+      scope: frontBack ? 'excluded' : d?.scope ?? original?.scope ?? 'uncertain',
       reason: reason.slice(0, 200),
       source: { file: main.id, from: h.from, to: h.to, stamp: main.stamp },
       dependencies,
@@ -346,6 +346,31 @@ export function registerBuild(
     active.clear()
   })
   type Params = { id: string }
+  app.get<{Params:Params}>(path+'regroup',req=>{
+    const view=courseView(db,req.params.id,clock())
+    const changes:Change[]=[], warnings:string[]=[]
+    for(const file of view.files){
+      const rows=view.topics.filter(t=>!t.parent&&!t.stale&&t.source?.file===file.id)
+      if(!rows.length)continue
+      const headings=outline(db,file.id)
+      for(const t of rows){
+        if(t.locked||view.topics.some(child=>child.parent===t.id))continue
+        const matches=headings.filter(h=>h.from===t.source?.from && norm(h.title)===norm(t.title))
+        if(matches.length!==1){warnings.push(`Check source position: ${t.title}`);continue}
+        const h=matches[0]
+        if(boilerplate.test(t.title)&&t.scope==='uncertain'){
+          changes.push({op:'regroup',id:t.id,excludeFurniture:true});continue
+        }
+        if(!h.chapter)continue
+        const parents=rows.filter(p=>p.id!==t.id && headings.some(c=>!c.chapter&&c.from===p.source?.from&&c.title===h.chapter))
+        if(parents.length!==1){warnings.push(`No unique chapter for ${t.title}`);continue}
+        const parent=parents[0]
+        if(parent.effective!=='included'&&parent.effective!==t.effective)warnings.push(`${parent.title} may make ${t.title} ${parent.effective}.`)
+        changes.push({op:'regroup',id:t.id,parent:parent.id})
+      }
+    }
+    return {changes,warnings,revision:view.revision}
+  })
   app.post<{ Params: Params; Body: Request }>(path + 'analyze', (req, reply) => {
     const id = req.params.id,
       b = req.body

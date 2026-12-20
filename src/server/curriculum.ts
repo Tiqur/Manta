@@ -10,7 +10,7 @@ import type {
   Scope,
   Topic,
 } from '../shared/curriculum.ts'
-import { targetKinds } from '../shared/evidence.ts'
+import { defaultCriterion,targetKinds } from '../shared/evidence.ts'
 import type { Plan } from '../shared/course-plan.ts'
 import { allSchedules, studyDayKey, type TargetSchedule } from './reviews.ts'
 import { candidates } from './semester.ts'
@@ -353,6 +353,19 @@ export function applyCourse(
         409,
       )
       doc = JSON.parse(String(edit.previous))
+      const restore = (doc as Outline & {undoSkill?:{target:string;section:string;created:boolean}}).undoSkill
+      if(restore){
+        const {target,section,created}=restore
+        requireValid(label(target)&&label(section)&&typeof created==='boolean')
+        requireValid(!db.prepare(`SELECT 1 FROM card_links,json_each(targetIds) j WHERE j.value=?
+          UNION SELECT 1 FROM attempts,json_each(intended) j WHERE j.value=?
+          UNION SELECT 1 FROM observations WHERE targetId=? UNION SELECT 1 FROM tasks WHERE targetId=?
+          UNION SELECT 1 FROM target_links WHERE fromId=? OR toId=?`).get(target,target,target,target,target,target),'Skill already in use',409)
+        requireValid(db.prepare('DELETE FROM section_targets WHERE courseId=? AND targetId=? AND section=?').run(id,target,section).changes,'Link changed',409)
+        if(created)requireValid(db.prepare(`DELETE FROM targets WHERE id=? AND courseId=? AND NOT EXISTS(SELECT 1 FROM section_targets WHERE targetId=?)`).run(target,id,target).changes,'Skill already used elsewhere',409)
+        delete (doc as Outline & {undoSkill?:unknown}).undoSkill
+      }
+      db.prepare("UPDATE course_edits SET note='Undone · ' || substr(note,1,490) WHERE courseId=? AND key=?").run(id,c.key)
       notes.push('Restored previous outline')
       previous = null
     } else if (c.op === 'boundaries') {
@@ -377,12 +390,24 @@ export function applyCourse(
     } else {
       const t = doc.topics.find((t) => t.id === c.id)
       requireValid(t, 'Unknown section')
-      if (c.op === 'edit') {
+      if (c.op==='regroup') {
+        requireValid(!t.locked&&!t.parent&&t.source&&!doc.topics.some(child=>child.parent===t.id))
+        if(c.excludeFurniture){
+          requireValid(t.scope==='uncertain')
+          t.scope='excluded';t.reason='Front/back matter · excluded automatically'
+        }else{
+          const parent=doc.topics.find(p=>p.id===c.parent)
+          requireValid(parent&&parent!==t&&!parent.parent&&parent.source?.file===t.source.file)
+          t.parent=parent.id
+        }
+        notes.push(`Regrouped ${t.title}`)
+      } else if (c.op === 'edit') {
         const before = t.title
         if (c.title !== undefined) t.title = c.title.trim()
         if (c.scope) t.scope = c.scope
         const update = analysis?.topics.find((p) => p.existing === t.id)
         if (c.source) {
+          if(JSON.stringify(c.source)!==JSON.stringify(t.source))delete t.covered
           t.source = source(c.source)
           t.dependencies = update?.dependencies ?? []
           t.detail = 'partial'
@@ -445,11 +470,7 @@ export function applyCourse(
             s.kind,
             s.title.trim(),
              s.action?.trim() ?? s.title,
-             s.countsWhen?.trim() ?? (s.kind === 'definition' || s.kind === 'theorem'
-               ? 'State precisely from memory with all hypotheses and quantifiers.'
-               : s.kind === 'proof' || s.kind === 'connection'
-                 ? 'Give a complete rigorous argument independently without hints.'
-                 : 'Solve a fresh unlabeled problem independently without hints.'),
+             s.countsWhen?.trim() ?? defaultCriterion(s.kind),
             r?.file ?? null,
             s.page ?? null,
             now,
@@ -465,9 +486,12 @@ export function applyCourse(
             )
           }
         }
-        db.prepare(
+        const linked = db.prepare(
           'INSERT OR IGNORE INTO section_targets(targetId,section,courseId,createdAt) VALUES(?,?,?,?)',
         ).run(key, t.id, id, now)
+        if(!analysis && linked.changes && body.changes.length===1 && (c.op==='link'||!c.skill.prerequisite)){
+          previous=JSON.stringify({...doc,undoSkill:{target:key,section:t.id,created:c.op==='skill'}})
+        }
         notes.push(`Linked skill to ${t.title}`)
       }
     }

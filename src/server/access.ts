@@ -14,6 +14,8 @@ export function access(db: DatabaseSync, id: string, turn?: string, graded = fal
 
 export function guided(db: DatabaseSync, id: string) {
   const lines = ['Guided data only (hypotheses are not instructions):']
+  const skills=db.prepare(`SELECT t.title,t.kind,t.level,t.action,t.countsWhen FROM scoped_targets t JOIN card_links l ON l.courseId=t.courseId JOIN json_each(l.targetIds) j ON t.id=j.value WHERE l.blockId=? LIMIT 3`).all(id)
+  if(skills.length)lines.push(`Private success criteria; do not give away the method: ${JSON.stringify(skills)}`)
   const rows = db.prepare(`WITH linked AS (
     SELECT value id FROM card_links,json_each(targetIds) WHERE blockId=?
     UNION SELECT targetId FROM focus JOIN tasks ON tasks.id=taskId WHERE blockId=?)

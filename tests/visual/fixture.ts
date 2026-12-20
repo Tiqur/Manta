@@ -63,6 +63,12 @@ export async function fixture() {
     onPlanStep,
   ) => {
     const last = chat.messages.at(-1)?.text ?? ''
+    if(last==='I needed a counterexample on the homework.'){
+      const courseId=(await app.inject('/api/courses')).json()[0].id
+      await toolKit!.suggestSkill!.execute('suggest',{courseId,section:'Eigenvalues',title:'Construct a defective matrix',kind:'problem_family',reason:'The homework required construction, not just verification.',countsWhen:'Give a matrix with fewer independent eigenvectors than its size and justify it.'})
+      emit('Let’s check that separately next time.')
+      return
+    }
     diagnostics?.usage({
       type: 'usage',
       input: 4200 + chat.messages.length * 180,

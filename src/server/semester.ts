@@ -131,6 +131,16 @@ export function candidates(
       .map((r) => [String(r.target), String(r.id)]),
   )
   const measure = measuredMinutes(db)
+  // Instruction schedules a diagnostic, never a review or a pass. Suggestions
+  // use the accepted link, so untracked chat alone cannot change the plan.
+  const taught = new Map(db.prepare(`SELECT target,max(at) at FROM (
+    SELECT j.value target,t.createdAt at FROM card_links l JOIN study_cards c USING(blockId)
+    JOIN turns t USING(blockId) JOIN json_each(l.targetIds) j
+    WHERE l.courseId=? AND c.kind='lesson' AND t.status='complete'
+    UNION ALL
+    SELECT s.targetId,e.at FROM course_edits e JOIN section_targets s ON s.courseId=e.courseId AND s.createdAt=e.at
+    WHERE e.courseId=? AND e.key LIKE 'suggest:%'
+  ) GROUP BY target`).all(id,id).map(r=>[String(r.target),dayNumber(studyDayKey(Number(r.at),studyDayStartHour(db)))]))
   const byKey = new Map<string, Recommendation>()
   const frontier = view.topics.findLastIndex((t) => t.pace && t.effective === 'included')
   for (const [index, t] of view.topics.entries()) {
@@ -150,12 +160,15 @@ export function candidates(
       )
       const due = !!(schedule?.due || schedule?.readiness?.overdue),
         weak = schedule?.readiness?.band === 'weak'
+      const taughtOn=target?taught.get(target):undefined
+      const firstCheck=taughtOn!==undefined && !schedule?.lastAt && (taughtOn<today || (event && dayNumber(event.date)<=today+1))
       const behind = index <= frontier && !t.attempts
       const range = skill ? (measure(skill) ?? undefined) : undefined
       const action = due
         ? 'Due recall'
         : weak
           ? 'Repair after help or a miss'
+          : firstCheck ? 'First check · offer a fresh standalone problem with all givens before any hints or warmup'
           : t.familiar && !t.attempts
             ? 'Check reported familiarity'
             : behind
@@ -169,7 +182,7 @@ export function candidates(
                     : 'Transfer to an unfamiliar problem'
       const priority =
         (event ? 120 / (dayNumber(event.date) - today + 2) + (event.weight ?? 25) / 5 : 0) +
-        (due ? 230 : weak ? 125 : behind ? 20 : !schedule?.lastAt ? 10 : 0)
+        (due ? 300 : weak ? 200 : firstCheck ? 100 : behind ? 20 : !schedule?.lastAt ? 10 : 0)
       const key = target ?? `section:${t.id}`
       if ((byKey.get(key)?.priority ?? -1) >= priority) continue
       byKey.set(key, {

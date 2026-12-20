@@ -309,8 +309,15 @@ export type TaskChange = {
   title: string
   operation: 'done' | 'reopen' | 'delete'
 }
+export type SkillOffer = {
+  accepted?:boolean; undone?:boolean
+  type:'skill-offer'; key:string; courseId:string; section:string; sectionTitle:string; revision:string
+  title:string; kind:import('./evidence.ts').TargetKind; countsWhen:string; reason:string
+}
 export type ToolArtifact =
-  | { type:'course-change'; courseId:string; key:string; text:string; revision:string }
+  | {type:'skill-audit';courseId:string;section:string;sectionTitle:string;focus:string}
+  | SkillOffer
+  | { type:'course-change'; courseId:string; key:string; text:string; revision:string; undone?:boolean }
   | { type: 'memory'; text: string }
   | { type: 'study-step'; kind: 'check' | 'problem' | 'wrap'; text: string }
   | { type: 'search'; query: string; hits: SearchHit[] }
@@ -354,6 +361,8 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
   const id = (x: unknown) => str(x, 128)
   const noteOk = (x: string) => new TextEncoder().encode(x).length <= 150
   if (v.type === 'memory') return str(v.text, 300)
+  if (v.type==='skill-offer') return ['key','courseId','section','sectionTitle','revision','title','countsWhen','reason'].every(k=>!!v[k]&&str(v[k],200)) && ['definition','theorem','procedure','proof','problem_family','connection'].includes(String(v.kind))
+  if(v.type==='skill-audit')return ['courseId','section','sectionTitle','focus'].every(k=>!!v[k]&&str(v[k],200))
   if (v.type === 'course-change') return str(v.courseId,200)&&str(v.text,800)&&str(v.key,200)&&str(v.revision,100)
   if (v.type === 'study-step')
     return (v.kind === 'check' || v.kind === 'problem' || v.kind === 'wrap') &&

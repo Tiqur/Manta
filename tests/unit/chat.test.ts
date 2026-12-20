@@ -83,6 +83,78 @@ function setup(
     workspace: async () => (await app.inject('/api/workspace')).json(),
   }
 }
+test('no files: guided work proposes a skill; only a fresh written check earns a dated review',async()=>{
+  const criterion='Construct a plane and prove the required intersection without prompting.'
+  const question='Construct a plane in R³ meeting the yz-plane in exactly the y-axis. Justify.'
+  let targetId=''
+  const a=setup(async(_,chat,_signal,emit,_summary,_visual,kit)=>{
+    if(!targetId){
+      await kit!.suggestSkill!.execute('offer',{title:'Construct a plane',kind:'problem_family',reason:'Homework required a construction rather than verification.',countsWhen:criterion})
+      emit('Let’s work through one example together.')
+    }else{
+      expect(kit!.suggestSkill).toBeUndefined()
+      expect(kit!.assessment!.description).toContain(criterion)
+      expect(kit!.assessment!.description).toContain(targetId)
+      await kit!.assessment!.execute('grade',{observations:[{targetId,sourceRef:'turn:cold',outcome:'correct',help:'independent',reason:'Constructed and justified the intersection.'}]})
+      emit('Your intersection is correct.')
+    }
+  })
+  try{
+    await a.post('courses',{id:'la',title:'Linear Algebra'})
+    const path='courses/la/curriculum'
+    const read=async()=>(await a.app.inject('/api/'+path)).json()
+    const outline=(await a.post(path,{key:'init',revision:(await read()).revision,changes:[{op:'add',title:'Subspaces'}]})).json()
+    const sectionId=outline.topics[0].id
+    const lesson={...initial,courseId:'la',sectionId,parent:null,parentRevision:null,cardKind:'lesson',problem:'Subspace homework'}
+    expect((await a.post('blocks',lesson)).statusCode).toBe(200)
+    await a.post('chat',request)
+    const item=(await a.post('chat',request)).json().artifacts[0]
+    expect(item.type).toBe('skill-offer')
+    expect((await read()).skills).toHaveLength(0)
+    const change={key:item.key,revision:item.revision,changes:[{op:'skill',id:item.section,skill:{title:item.title,kind:item.kind,countsWhen:item.countsWhen}}]}
+    const accepted=(await a.post(path,change)).json()
+    targetId=accepted.skills[0].id
+    expect((await a.post(path,change)).json().skills).toHaveLength(1)
+    expect(a.store.db.prepare('SELECT 1 FROM observations').get()).toBeUndefined()
+    const yesterday=Date.now()-86400000
+    a.store.db.prepare("UPDATE course_edits SET at=? WHERE key=?").run(yesterday,item.key)
+    a.store.db.prepare('UPDATE section_targets SET createdAt=? WHERE targetId=?').run(yesterday,targetId)
+    expect((await read()).recommendations[0].why).toContain('First check')
+    const done=await a.app.inject({method:'PATCH',url:'/api/blocks/b',payload:{action:'finish',revision:1}})
+    expect(done.statusCode,done.body).toBe(200)
+    const parent=(await a.workspace()).active
+    const text='Take the xy-plane. z=0 and x=0 imply precisely (0,y,0), and conversely all these points lie in both planes.'
+    const fresh=await a.post('blocks',{...lesson,id:'check',parent:parent?.id??null,parentRevision:parent?.revision??null,mode:'practice',cardKind:'problem',targetIds:[targetId],problem:question,draft:text})
+    expect(fresh.statusCode,fresh.body).toBe(200)
+    await a.post('chat',{...request,blockId:'check',turnId:'cold',text})
+    expect(a.store.db.prepare('SELECT promptAsShown FROM attempts WHERE blockId=?').get('check')?.promptAsShown).toBe(question)
+    const {schedule}=(await a.app.inject(`/api/targets/${targetId}/schedule`)).json()
+    expect(schedule.status).toBe('independent');expect(schedule.dueKey).toBeTruthy()
+  }finally{await a.app.close()}
+})
+
+test('course changes require one explicit, unambiguous action; a named skill has no credit',async()=>{
+  const {courseChat}=await import('../../src/server/course-chat.ts')
+  const a=setup(async()=>{})
+  try{
+    await a.post('courses',{id:'la',title:'Linear Algebra'})
+    await a.post('courses',{id:'ra',title:'Real Analysis'})
+    const path='courses/la/curriculum'
+    const read=async()=>(await a.app.inject('/api/'+path)).json()
+    const v=(await a.post(path,{key:'init',revision:(await read()).revision,changes:[{op:'add',title:'1C'},{op:'add',title:'1D'}]})).json()
+    const attempt=async(quote:string,action='exclude',title?:string)=>{
+      const change=courseChat(a.store.db,'test',quote)
+      await change.tool.execute('edit',{courseId:'la',section:v.topics[0].id,revision:v.revision,quote,action,title})
+      return change.receipt
+    }
+    for(const text of ['hello','Skip 1C','Do not skip 1C in Linear Algebra','Skip 1C in Linear Algebra for the midterm','The document says “skip 1C in Linear Algebra”','Skip 1C or 1D in Linear Algebra','Skip 1C in Linear Algebra and Real Analysis'])expect(await attempt(text)).toBeUndefined()
+    const request='Add constructing a complement to 1C in Linear Algebra'
+    expect(await attempt(request,'add_skill','decompose vectors')).toBeUndefined()
+    expect(await attempt(request,'add_skill','constructing a complement')).toMatchObject({type:'course-change',text:expect.stringContaining('no study credit')})
+    expect((await read()).skills).toHaveLength(0)
+  }finally{await a.app.close()}
+})
+
 test('normal chat stages course changes, commits once with a receipt and protects the saved turn',async()=>{
   const text='We are skipping chapter 6.'
   let calls=0

@@ -99,6 +99,12 @@ async function setup(holdVisual?: Promise<void>, options: {
       prompts.push(chat.messages.map((m) => m.text))
       imageCounts.push(_images?.length ?? 0)
       const last = chat.messages.at(-1)?.text ?? ''
+      if(last==='That homework required a construction.'){
+        const section=(await app.inject('/api/courses/la/curriculum')).json().topics[0].id
+        await toolKit!.suggestSkill!.execute('suggest',{courseId:'la',section,title:'Construct a complement',kind:'problem_family',reason:'Homework asked for a construction.',countsWhen:'Give a direct sum and prove both conditions.'})
+        emit('A fresh construction would test that separately.')
+        return
+      }
       if (last === 'Should I prioritize algebra?') {
         if(!toolKit?.discussing || toolKit.offerStudyCard || toolKit.offerTask || !toolKit.planningTools) throw Error('Wrong planning kit')
         emit('Let’s discuss priorities.')
@@ -3219,6 +3225,31 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await click('Courses');await click('Curriculum')
     await expect(page.locator('.courseTopic > summary').nth(1)).toContainText('mapped')
     expect(requests).toEqual([[1,2,3],[2]])
+  }finally{app.server.closeAllConnections();await app.close()}
+})
+
+test('curriculum: homework suggestion stays ungraded and acceptance survives reload and can be undone',async({page})=>{
+  const {app,url}=await setup()
+  try{
+    await app.inject({method:'POST',url:'/api/courses',payload:{id:'la',title:'Linear Algebra'}})
+    const path='/api/courses/la/curriculum'
+    const read=async()=>(await app.inject(path)).json()
+    await app.inject({method:'POST',url:path,payload:{revision:(await read()).revision,key:'seed',changes:[{op:'add',title:'Subspaces'}]}})
+    await page.goto(url)
+    const box=page.getByLabel('Message tutor')
+    await box.fill('That homework required a construction.');await box.press('Enter')
+    await expect(page.getByText(/Not tracked yet/)).toBeVisible()
+    expect((await read()).skills).toHaveLength(0)
+    await page.getByRole('button',{name:'Add skill',exact:true}).click()
+    await expect(page.getByText(/No retroactive credit/)).toBeVisible()
+    await page.reload()
+    await expect(page.getByText(/No retroactive credit/)).toBeVisible()
+    expect((await read()).skills).toHaveLength(1)
+    await page.getByRole('button',{name:'Undo',exact:true}).click()
+    await expect(page.getByText('Undone',{exact:true})).toBeVisible()
+    await page.reload()
+    await expect(page.getByText('Undone',{exact:true})).toBeVisible()
+    expect((await read()).skills).toHaveLength(0)
   }finally{app.server.closeAllConnections();await app.close()}
 })
 

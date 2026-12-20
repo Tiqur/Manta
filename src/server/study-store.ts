@@ -357,6 +357,13 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     }
     const parsedVisuals = parseVisuals(visuals)
     const parsedArtifacts = parseArtifacts(artifacts)
+    for(const item of parsedArtifacts??[]){
+      if(item.type==='skill-offer'||item.type==='course-change'){
+        const edit=db.prepare('SELECT note FROM course_edits WHERE courseId=? AND key=?').get(item.courseId,item.key)
+        if(item.type==='skill-offer')item.accepted=!!edit
+        if(String(edit?.note).startsWith('Undone · '))item.undone=true
+      }
+    }
     const feedback = feedbackFor.all(rest.id) as Turn['feedback']
     const attachments = [
       ...(uploadAttachmentsFor.all(rest.id) as NonNullable<Turn['attachments']>),
@@ -927,6 +934,9 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
               notes.push('[Manta event record: propose_profile_update showed a learner-profile proposal card.]')
             else if (artifact.type === 'task-change')
               notes.push(`[Manta event record: offer_task_change proposed "${artifact.operation}" for task "${artifact.title}".]`)
+            else if (artifact.type === 'skill-offer')
+              notes.push(`[Manta event record: suggest_skill proposed a check for ${artifact.title}. Consult current course coverage for acceptance. This was not evidence.]`)
+            else if(artifact.type==='skill-audit')notes.push(`[Manta event record: offered a review of ${artifact.sectionTitle}. No analysis dispatched.]`)
             else if (artifact.type === 'course-change')
               notes.push(`[Manta event record: change_course saved a change to ${artifact.courseId}. Read current scope before using it; it may have been undone.]`)
             else if (artifact.type === 'card-archive')

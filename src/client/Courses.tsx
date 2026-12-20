@@ -37,6 +37,7 @@ async function upload(courseId: string, file: File, role: string) {
 }
 
 export function CoursesPanel({
+  audit,
   choice,
   resume,
   fail,
@@ -46,6 +47,7 @@ export function CoursesPanel({
   onTodayChange,
 }: {
   choice:Choice
+  audit?:{courseId:string;section:string;focus:string}
   resume?:(id:string)=>Promise<void>
   fail: (s: string) => void
   openViewer: (fileId: string, page: number) => void
@@ -90,7 +92,7 @@ export function CoursesPanel({
     if(latest.current===courseId)setFiles(rows)
   }
   useEffect(() => {
-    void loadCourses(sessionStorage.getItem('manta-course')??undefined)
+    void loadCourses(audit?.courseId??sessionStorage.getItem('manta-course')??undefined)
       .catch(() => fail('Could not load courses.'))
   }, [])
   useEffect(() => {
@@ -100,9 +102,11 @@ export function CoursesPanel({
       setView('Materials')
       return
     }
-    autoView.current = true
+    const review=audit?.courseId===selected?audit:undefined
+    focus(review?.section)
+    autoView.current = !review
     sessionStorage.setItem('manta-course',selected)
-    setView('Readiness')
+    setView(review?'Curriculum':'Readiness')
     void loadFiles(selected).catch(() => fail('Could not load files.'))
     void api(`courses/${selected}/curriculum`)
       .then((course) => {
@@ -200,7 +204,7 @@ export function CoursesPanel({
           </div>
           {view==='Overview'||view==='Curriculum'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to course</button><DocumentViewer {...citation} fail={fail}/></>}
-            <div hidden={!!citation}><Curriculum focusSection={focusSection} key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
+            <div hidden={!!citation}><Curriculum audit={audit?.courseId===selected?audit:undefined} focusSection={focusSection} key={selected} id={selected} choice={choice} overview={view==='Overview'} go={pickView} open={(fileId,page)=>inspect({fileId,page})} start={startCard} block={openBlock} resume={resume}/></div>
           </>:view==='Brief'||view==='Calendar'?<>
             {citation&&<><button onClick={()=>inspect(undefined)}>Back to draft</button><DocumentViewer {...citation} fail={fail}/></>}
             <div hidden={!!citation}><CoursePlan key={selected} id={selected} calendar={view==='Calendar'} choice={choice} open={(fileId,page)=>inspect({fileId,page})}/></div>

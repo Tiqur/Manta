@@ -6,7 +6,7 @@ import { parseArtifacts } from '../shared/chat.ts'
 import { createHash } from 'node:crypto'
 import { makeHistoryTools } from './history.ts'
 import { planningMemory } from './memory.ts'
-import {courseChat} from './course-chat.ts'
+import {courseChat,suggestSkill} from './course-chat.ts'
 import {planGuard} from './semester.ts'
 import { learnerNote } from './today.ts'
 import {
@@ -203,6 +203,7 @@ export function registerChat(
           ...makeHistoryTools(store.db, store.historyFts).map((t) => t.name),
         ]
     if (policy.planner) tools.push(...makePlanningTools(store.db,store.clock).map(t=>t.name),...(store.sessionPhase(id)==='planning'?[]:['change_course','offer_study_card','offer_task','offer_task_change','offer_card_archive','propose_profile_update',...(memory?.tool ? ['save_study_memory'] : [])]))
+    if(!policy.cold && store.sessionPhase(id)!=='planning' && suggestSkill(store.db,id,'preview',policy.planner,()=>{}))tools.push('suggest_skill')
     if (!policy.cold && b.mode==='practice') tools.push('record_observations')
     if (!policy.cold && store.db.prepare("SELECT 1 FROM study_cards WHERE blockId=? AND kind='lesson'").get(id)) tools.push('set_study_step')
     return {...report,tools}
@@ -403,6 +404,10 @@ export function registerChat(
       const course=id&&correctionText&&policy?.planner&&!planSession&&!discussing?courseChat(store.db,id,correctionText):undefined
       const guard=planSession&&policy?.planner?planGuard(store.db,store.clock,planSession.minutes??45):undefined
       const coldStart = () => !!policy?.cold
+      const suggestion=accepted && id && policy && !policy.cold && !discussing && !planSession && !assessment ? suggestSkill(store.db,accepted.blockId,id,policy.planner,item=>{
+        if(artifacts.length>=actionCap)throw Error('Turn artifact limit')
+        artifacts.push(item)
+      }):undefined
       await run(
         models,
         chat,
@@ -428,10 +433,8 @@ export function registerChat(
           ? {
               dossier,
               planSession: policy?.planner ? planSession : undefined,
-              planningTools:
-                policy?.planner
-                  ? makePlanningTools(store.db, store.clock)
-                  : undefined,
+              planningTools:policy?.planner ? makePlanningTools(store.db,store.clock):undefined,
+              suggestSkill:suggestion,
               planStepDescriber:
                 policy?.planner && planSession
                   ? makePlanStepDescriber(store.db)
