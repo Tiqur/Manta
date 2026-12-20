@@ -237,7 +237,7 @@ export function deriveWorkflowState(
     return {
       steps,
       headline: 'Build your course outline',
-      detail: 'Use “Build course” for AI scope detection, or “Use headings offline” for a free instant outline.',
+      detail: 'Use “Build course” for a reviewable outline; detected chapters or transcribed pages are reused without extra vision calls, or “Use headings offline” reads headings with no model calls.',
     }
   }
   if (hasVisualGrouping && view.topics.some((t) => t.source)) {

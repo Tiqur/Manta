@@ -5,6 +5,7 @@ import type {
   Analysis,
   CourseView,
   CourseWrite,
+  FileRead,
   Outline,
   Range,
   Scope,
@@ -13,6 +14,7 @@ import type {
 import { defaultCriterion,targetKinds } from '../shared/evidence.ts'
 import type { Plan } from '../shared/course-plan.ts'
 import { allSchedules, studyDayKey, type TargetSchedule } from './reviews.ts'
+import { savedOutline } from './outline.ts'
 import { candidates } from './semester.ts'
 
 export const hash = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
@@ -191,7 +193,34 @@ export function courseView(
   requireValid(course && !['chat-uploads', 'notebook-captures'].includes(id), 'Unknown course', 404)
   const doc = readOutline(db, id),
     revision = courseRevision(db, id),
-    files = inventory(db, id)
+    files: CourseView['files'] = inventory(db, id).map((f) => {
+      const counts = db
+        .prepare(
+          `SELECT count(*) total, sum(CASE WHEN t.status IN ('ready','manual') THEN 1 ELSE 0 END) transcribed
+           FROM pages p LEFT JOIN transcripts t USING(fileId,number) WHERE p.fileId=?`,
+        )
+        .get(f.id) as { total: number; transcribed: number | null } | undefined
+      const total = Number(counts?.total ?? 0),
+        transcribed = Number(counts?.transcribed ?? 0)
+      const saved = savedOutline(db, f.id)
+      const toc = saved?.source === 'toc_vision' && saved.sections.length ? saved.sections.length : 0
+      return {
+        ...f,
+        read: {
+          total,
+          transcribed,
+          text:
+            total > 0 && transcribed === total
+              ? ('vision' as const)
+              : transcribed > 0
+                ? ('partial' as const)
+                : ('raw' as const),
+          toc,
+          outline: saved?.sections.length ? saved.source : ('headings' as const),
+          analyzed: f.pages > 0 && doc.analyzed?.[f.id] === f.stamp,
+        },
+      }
+    })
   const skills = db
     .prepare(
       `SELECT id,title,kind,level,action,countsWhen,sourceFileId,sourcePage,id IN (SELECT id FROM scoped_targets) active FROM targets WHERE courseId=? AND id NOT IN (SELECT targetId FROM restricted_targets) AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions')`,
@@ -289,7 +318,7 @@ export function courseView(
     warnings,
     recommendations: [],
     files,
-    primary: defaultOutline(files.filter(f => f.pages && doc.analyzed?.[f.id] !== f.stamp))?.name,
+    primary: defaultOutline(files.filter((f) => f.pages && doc.analyzed?.[f.id] !== f.stamp))?.name,
     nextEvent,
   }
   view.recommendations = candidates(db, id, view, now, schedules ?? allSchedules(db, now))

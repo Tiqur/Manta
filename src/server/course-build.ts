@@ -12,7 +12,7 @@ import {
   readOutline,
   requireValid as check,
 } from './curriculum.ts'
-import { outline } from './outline.ts'
+import { outlineFor, savedOutline, tocOutline } from './outline.ts'
 import type { Compile } from './course-plan.ts'
 
 type Request = Choice & {
@@ -73,13 +73,24 @@ async function analyze(
   const eligible = view.skills.filter(s=>s.active && (s.sourceFileId===main.id || (!s.sourceFileId && s.sourcePage==null)))
   const existing = section ? [ ...eligible.filter(s=>section.targets.includes(s.id)),
     ...eligible.filter(s=>!section.targets.includes(s.id)).slice(0,80) ].map(({id,title,action})=>({id,title,action})) : undefined
-  const headings = focused ? [] : outline(db, main.id)
+  const detected = focused ? [] : tocOutline(db, main.id)
+  const saved = focused ? [] : (savedOutline(db, main.id)?.sections ?? [])
+  const headings = focused ? [] : detected.length ? detected : saved.length ? saved : outlineFor(db, main.id)
+  // A saved TOC/bookmark outline is already a usable section list: show it for
+  // review without spending a model call. The learner can still map or refine
+  // individual sections afterwards.
+  const detectedOutline = !focused && (detected.length > 0 || saved.length > 0)
+  if (detectedOutline)
+    result.gaps.push(
+      `${main.name} · reusing detected chapters; no outline model request needed.`,
+    )
   const candidates = headings.filter((h) => h.title !== 'Unsectioned').slice(0, 500)
   if (headings.length > 500)
     result.gaps.push('Heading limit reached; review remaining pages manually.')
   const excerpts: { file: string; page: number; text: string }[] = []
   let truncated = false
-  for (const f of files) {
+  const useModel = !b.local && (focused || !detectedOutline)
+  if (useModel) for (const f of files) {
     const from = focused?.from ?? 1,
       to = focused?.to ?? f.pages
     const rows = db
@@ -124,7 +135,8 @@ async function analyze(
   }
   for (const h of headings.filter((h) => h.title === 'Unsectioned'))
     result.gaps.push(`No heading · ${main.name} pp. ${h.from}–${h.to}`)
-  check(excerpts.length, 'No readable pages. Transcribe or use manual setup.')
+  check(b.local || detectedOutline || excerpts.length, 'No readable pages. Transcribe or use manual setup.')
+  check(!b.local || !focused, 'Local headings cannot map a section')
   let decisions: {
     from: number
     title: string
@@ -133,7 +145,7 @@ async function analyze(
     file: string
     page: number
   }[] = []
-  if (!b.local) {
+  if (useModel) {
     check(
       compile &&
         providers.includes(b.provider) &&
@@ -392,7 +404,7 @@ export function registerBuild(
     for(const file of view.files){
       const rows=view.topics.filter(t=>!t.parent&&!t.stale&&t.source?.file===file.id)
       if(!rows.length)continue
-      const headings=outline(db,file.id)
+      const headings=outlineFor(db,file.id)
       for(const t of rows){
         if(t.locked||view.topics.some(child=>child.parent===t.id))continue
         const matches=headings.filter(h=>h.from===t.source?.from && norm(h.title)===norm(t.title))

@@ -562,6 +562,105 @@ test('cross-page prevTail skips failed pages and preserves manual edits', async 
   expect(p2.transcript.markdown).toBe('Manual fix for page 2')
 })
 
+test('outline reuses transcribed pages without calling vision again', async () => {
+  let calls = 0
+  let vision = 0
+  const convert: Convert = async (_, __, n) => {
+    vision++
+    return n === 1 ? 'Chapter 1 Spaces' : `Transcribed page ${n}`
+  }
+  const { app, dir, upload } = setup(undefined, convert, async () => {
+    calls++
+    return '{"topics":[]}'
+  })
+  try {
+    const post = (url: string, payload: object) =>
+      app.inject({ method: 'POST', url: '/api/' + url, payload })
+    await post('courses', { id: 'scan', title: 'Scanned' })
+    const pdf = await upload('scan', 'book.pdf', makePdf('scanned page', 4), 'textbook')
+    expect(typeof pdf.id).toBe('string')
+    const source = `files/${pdf.id}/source`
+    const quote = (await post(source, { action: 'estimate', pages: [1, 2, 3, 4] })).json()
+    expect(quote).toMatchObject({ pages: 4, mode: 'pages' })
+    expect((await post(source, { action: 'convert', token: quote.token })).statusCode).toBe(200)
+    await vi.waitFor(
+      async () => expect((await app.inject('/api/' + source)).json().running).toBe(false),
+      { timeout: 5000 },
+    )
+    expect(vision).toBe(4)
+    const path = '/api/courses/scan/curriculum'
+    const view = (await app.inject(path)).json()
+    expect(view.files[0].read).toMatchObject({ total: 4, transcribed: 4, text: 'vision' })
+    const accepted = await post('courses/scan/curriculum/analyze', {
+      key: 'scan-build',
+      revision: view.revision,
+      primary: pdf.id,
+      notes: '',
+      provider: 'openrouter',
+      model: 'mock',
+      local: false,
+    })
+    expect(accepted.statusCode, accepted.body).toBe(202)
+    await expect.poll(async () => (await app.inject(path)).json().proposal, { timeout: 5000 }).toBeTruthy()
+    expect(vision).toBe(4)
+    expect(calls).toBe(1)
+  } finally {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('outline reuses a detected table of contents without calling a model', async () => {
+  let calls = 0
+  const convert: Convert = async () => 'unused'
+  convert.probeToc = async () => ({
+    tocPages: [2],
+    entries: [
+      { title: 'Ch 1', chapter: '', printedPage: 1 },
+      { title: 'Ch 2', chapter: '', printedPage: 15 },
+    ],
+    firstBodyPdfPage: 6,
+  })
+  const { app, dir, upload } = setup(undefined, convert, async () => {
+    calls++
+    return '{"topics":[]}'
+  })
+  try {
+    const post = (url: string, payload: object) =>
+      app.inject({ method: 'POST', url: '/api/' + url, payload })
+    await post('courses', { id: 'outline', title: 'Linear Algebra' })
+    const pdf = await upload('outline', 'book.pdf', makePdf('', 30), 'textbook')
+    const source = `files/${pdf.id}/source`
+    const quote = (await post(source, { action: 'estimate', mode: 'toc-probe' })).json()
+    expect((await post(source, { action: 'convert', token: quote.token })).statusCode).toBe(200)
+    await vi.waitFor(
+      async () => expect((await app.inject('/api/' + source)).json().running).toBe(false),
+      { timeout: 5000 },
+    )
+    const path = '/api/courses/outline/curriculum'
+    const view = (await app.inject(path)).json()
+    expect(view.files[0].read).toMatchObject({ toc: 3, outline: 'toc_vision', transcribed: 0 })
+    const accepted = await post('courses/outline/curriculum/analyze', {
+      key: 'toc-build',
+      revision: view.revision,
+      primary: pdf.id,
+      notes: '',
+      provider: 'openrouter',
+      model: 'mock',
+    })
+    expect(accepted.statusCode, accepted.body).toBe(202)
+    await expect.poll(async () => (await app.inject(path)).json().proposal).toBeTruthy()
+    const proposal = (await app.inject(path)).json().proposal
+    expect(calls).toBe(0)
+    expect(proposal.topics.map((t: any) => t.title)).toEqual(['Front matter', 'Ch 1', 'Ch 2'])
+    expect(proposal.dispatches).toBe(0)
+    expect(proposal.topics[2]).toMatchObject({ source: { from: 20, to: 30 }, scope: 'uncertain' })
+  } finally {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('toc-probe, manual calibration, archive round-trip, and solutions gate', async ({
   onTestFinished,
 }) => {

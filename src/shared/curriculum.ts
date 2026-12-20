@@ -61,12 +61,27 @@ export type Recommendation = {
   range?: { low: number; high: number }
   priority: number
 }
+export type FileRead = {
+  total: number
+  transcribed: number
+  text: 'vision' | 'partial' | 'raw'
+  toc: number
+  outline: string
+  analyzed: boolean
+}
 export type CourseView = {
   running?: boolean
   proposal?: Analysis
   job?: { key: string; progress: JobProgress }
   primary?: string
-  files: { id: string; name: string; role: string; pages: number; stamp: string }[]
+  files: {
+    id: string
+    name: string
+    role: string
+    pages: number
+    stamp: string
+    read?: FileRead
+  }[]
   nextEvent?: { title: string; date: string }
   revision: string
   known: boolean

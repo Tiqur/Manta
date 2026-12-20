@@ -255,7 +255,21 @@ export function Curriculum({
     included.find((t) => t.id === rec?.id) ?? included.find((t) => !t.attempts) ?? included[0]
   const unplaced = view.skills.filter((s) => !view.topics.some((t) => t.targets.includes(s.id)))
   const selectedFile = view.files.find((f) => f.id === primary)
-  const needsExplicitFile = !primary && !view.primary && view.files.length > 0
+  const targetFile =
+    selectedFile ??
+    (view.primary ? view.files.find((f) => f.name === view.primary) : undefined) ??
+    view.files.find((f) => !f.read?.analyzed && f.pages > 0) ??
+    view.files[0]
+  const needsExplicitFile = !primary && !view.primary && !targetFile && view.files.length > 0
+  const readLabel = (f: CourseView['files'][number] | undefined) => {
+    if (!f) return ''
+    const r = f.read
+    if (!r) return ''
+    if (r.toc > 0) return `detected Table of Contents (${r.toc} sections)`
+    if (r.text === 'vision') return `${r.transcribed} vision-transcribed pages`
+    if (r.text === 'partial') return `${r.transcribed}/${r.total} vision-transcribed pages`
+    return `${r.total} pages of text`
+  }
 
   function change(c: Change, okMessage?: string) {
     return run(
@@ -410,20 +424,24 @@ export function Curriculum({
             </label>
           </div>
 
-          {needsExplicitFile ? (
+          {targetFile ? (
+            <div className="coursePreflight is-info">
+              <BookOpen size={14} aria-hidden="true" />
+              <span>
+                Will use <strong>{targetFile.name}</strong> ({readLabel(targetFile)}).{' '}
+                {targetFile.read?.toc
+                  ? 'Uses the detected chapters without re-transcribing or calling a model.'
+                  : targetFile.read?.text === 'vision' || targetFile.read?.text === 'partial'
+                    ? 'Already vision-transcribed pages are reused; no extra vision request. You’ll review the proposal before anything is saved.'
+                    : 'No vision transcription was found. You can transcribe later; this outline uses the available text.'}
+              </span>
+            </div>
+          ) : needsExplicitFile ? (
             <div className="coursePreflight is-warn">
               <CircleAlert size={14} aria-hidden="true" />
               <span>
                 All uploaded files were already analyzed. Pick a specific file in{' '}
                 <strong>Use as course outline</strong> to re-analyze it, or use headings offline.
-              </span>
-            </div>
-          ) : selectedFile ? (
-            <div className="coursePreflight is-info">
-              <BookOpen size={14} aria-hidden="true" />
-              <span>
-                Will scan <strong>{selectedFile.name}</strong> ({selectedFile.pages} pages) and show
-                a reviewable proposal before saving.
               </span>
             </div>
           ) : view.primary ? (
@@ -451,7 +469,7 @@ export function Curriculum({
             </button>
             <button
               type="button"
-              title="Import PDF/text headings immediately with zero model calls"
+              title="Read headings already in the uploaded text with zero model calls"
               disabled={view.running}
               onClick={() => analyze(undefined, true)}
             >

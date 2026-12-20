@@ -159,6 +159,15 @@ export function outlineWithSource(
   return { source: hasReal ? 'headings' : 'none', sections: parts }
 }
 
+export function tocOutline(db: DatabaseSync, file: string): Section[] {
+  const saved = savedOutline(db, file)
+  return saved?.source === 'toc_vision' ? saved.sections : []
+}
+
+export function outlineFor(db: DatabaseSync, file: string): Section[] {
+  return savedOutline(db, file)?.sections.length ? outline(db, file) : headingOutline(db, file)
+}
+
 export function outline(db: DatabaseSync, file: string): Section[] {
   return outlineWithSource(db, file).sections
 }

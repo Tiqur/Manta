@@ -277,8 +277,10 @@ export function registerSources(
               const offset = result.firstBodyPdfPage - 1
               const sections = buildSectionsFromToc(candidates, offset, totalPages)
               saveOutline(id, 'toc_vision', offset, sections, candidates)
-            } else {
+            } else if (candidates.length) {
               saveOutline(id, 'toc_vision', null, [], candidates)
+            } else {
+              saveOutline(id, 'toc_vision', null, [], [])
             }
             job.progress.done++
           } catch {
