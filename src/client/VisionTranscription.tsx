@@ -27,6 +27,16 @@ export type VisionSource = {
 
 const problem = (e: unknown) =>
   (e as { body?: { message?: string } }).body?.message ?? 'Vision transcription unavailable.'
+function pageRanges(pages: number[]) {
+  const ranges: string[] = []
+  for (let i = 0; i < pages.length; i++) {
+    const first = pages[i]
+    while (pages[i + 1] === pages[i] + 1) i++
+    ranges.push(first === pages[i] ? String(first) : `${first}–${pages[i]}`)
+  }
+  return ranges.join(', ')
+}
+
 function duration(seconds: number) {
   const minutes = Math.ceil(seconds / 60)
   return seconds < 60
@@ -319,10 +329,10 @@ export function VisionTranscription({
           Loading page details…
         </span>
       )}
-      {hasChapters && source && (
+      {hasChapters && source && !quote && (
         <div className="chapterSection">
           <div className="chapterHead">
-            <strong>Chapters ({source.outline.length})</strong>
+            <strong>Choose chapters or sections</strong>
             {!source.running && total > done && (
               <div className="row">
                 <button type="button" disabled={!canEdit} onClick={selectAllUnfinished}>
@@ -338,6 +348,7 @@ export function VisionTranscription({
               </div>
             )}
           </div>
+          <small>Open a title to preview its pages. Check boxes to estimate transcription.</small>
           <div className="chapterList" role="list" aria-label="Document chapters">
             {groupOutline(source.outline).map((g) => {
               const allSections = g.header ? [g.header, ...g.children] : g.children
@@ -547,6 +558,9 @@ export function VisionTranscription({
                 : `${quote.pages} ${quote.pages === 1 ? 'page' : 'pages'}`}{' '}
               · OpenRouter · {visionModels.find((m) => m.id === quote.model)?.label}
             </small>
+            {quote.pageNumbers && total > 1 && (
+              <strong className="quotedPages">PDF pages: {pageRanges(quote.pageNumbers)}</strong>
+            )}
             {quote.skipped !== undefined && quote.skipped > 0 && (
               <small>Skipping {quote.skipped} already-transcribed pages.</small>
             )}
@@ -607,11 +621,18 @@ export function VisionTranscription({
                     select(e.target.value)
                     if (e.target.value.trim()) setSelectedSections(new Set())
                   }}
-                  placeholder={selectedSections.size ? `${selectedSections.size} chapter(s) selected` : 'All unfinished pages'}
+                  placeholder={selectedSections.size ? 'Using checked sections' : 'All unfinished pages'}
                 />
               </label>
             </div>
             <div className="row">
+              {hasChapters && !range.trim() && (
+                <small role="status">
+                  {selectedSections.size
+                    ? `${buildSectionPages()?.filter(n => !['ready','manual'].includes(pageStatus.get(n) ?? '')).length ?? 0} unfinished pages selected`
+                    : `All ${total - done} unfinished pages`}
+                </small>
+              )}
               <button disabled={!canEdit} onClick={() => void send('estimate')}>
                 Review estimate
               </button>

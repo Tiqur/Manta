@@ -257,6 +257,11 @@ async function inject(
   return res.body ? (res.json() as unknown) : undefined
 }
 
+export const textbookPages = Array.from({length:24}, (_,i) => [
+  'Chapter 1 Vector Spaces', '1.1 Subspaces', '1.2 Sums and direct sums',
+  'Chapter 2 Linear Maps', '2.1 Null spaces and ranges', '2.2 Linear independence and bases',
+][i] ?? `Exercise ${i}: Prove that the kernel is a subspace.`)
+
 /** Deterministic demo content so every surface has something real to show. */
 async function seed(app: FastifyInstance) {
   const course = (await inject(app, 'POST', '/api/courses', {

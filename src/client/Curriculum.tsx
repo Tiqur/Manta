@@ -967,16 +967,20 @@ export function Curriculum({
                 >
                   {skills.length ? 'Study' : 'Study directly'}
                 </button>
+              </div>
                 {file && !proposal && (
-                  <>
+                  <div className="courseMapping">
+                    <strong>Map skills from these pages</strong>
+                    <small>Review suggested exercises and what counts as success before saving. Mapping is optional.</small>
                     <input
                       aria-label={`Focus for ${t.title}`}
-                      placeholder="Optional focus, e.g. proof exercises"
+                      placeholder="Optional focus, e.g. proofs"
                       maxLength={1000}
                       value={sectionNotes[t.id] ?? ''}
                       onChange={(e) => setSectionNotes({ ...sectionNotes, [t.id]: e.target.value })}
                     />
-                    <button
+                    <div className="row">
+                    <button className="courseMapButton"
                       type="button"
                       disabled={!choice.model || t.stale || view.running}
                       onClick={() => analyze(t.id)}
@@ -1002,9 +1006,9 @@ export function Curriculum({
                         Check for missing skills
                       </button>
                     )}
-                  </>
+                    </div>
+                  </div>
                 )}
-              </div>
               {file && !proposal && (
                 <div className="courseEstimateRow">
                   <small className="courseCostNote">
@@ -1485,7 +1489,12 @@ export function Curriculum({
             </div>
           )}
 
-          {!proposal && build}
+          {!proposal && (view.topics.length ? (
+            <details className="courseUpdate" open={groups ? true : undefined}>
+              <summary>Update from materials</summary>
+              {build}
+            </details>
+          ) : build)}
 
           <form
             className="row courseAddBar"

@@ -222,6 +222,7 @@ export function registerSources(
         measured: samples.length,
         mode: 'pages',
         skipped,
+        pageNumbers: numbers,
       }
     }
     offers.delete(id)

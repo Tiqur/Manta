@@ -610,7 +610,8 @@ strong {
 .visionJob, .visionQuote { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; text-align: left; }
 .visionJob { border-top: 1px solid var(--edge); padding: 10px 4px; }
 .visionJob button { justify-self: start; }
-.visionOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+.visionOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.quotedPages { overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
 .visionOptions label { gap: 5px; align-content: space-between; }
 .visionQuote { padding: 10px; border-radius: 8px; background: var(--study-bg); border: 1px solid var(--edge); }
 .visionQuote dl { margin: 0; display: flex; gap: 14px; flex-wrap: wrap; }
@@ -4943,6 +4944,20 @@ button.skillTile:hover, button.skillTile:focus-visible { transform: scale(1.3); 
   gap: 6px;
 }
 .courseEstimateRow { display: grid; gap: 4px; }
+.courseMapping { display: grid; gap: 8px; border-top: 1px solid var(--study-border); padding-top: 10px; }
+.courseMapping input { width: 100%; min-width: 0; }
+.courseMapping .courseMapButton { border: 1px solid var(--study-rail); background: var(--raised); }
+.courseUpdate > summary { padding: 6px 0; color: var(--sub); }
+.courseTopic > summary::before { content: '▸'; color: var(--sub); }
+.courseTopic[open] > summary::before { content: '▾'; }
+@media (max-width: 540px) {
+  .courseSurface .courseToolbar { position: static; }
+  .courseGuide .courseSteps { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  .courseGuide .courseStep { padding: 6px; align-content: start; }
+  .courseGuide .courseStepTitle { font-size: .76rem; }
+  .courseGuide .courseStep small { font-size: .68rem; }
+  .courseGuide .courseStepTitle svg { display:none; }
+}
 .courseEstimate {
   font-family: var(--chrome);
   font-size: .76rem;

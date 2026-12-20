@@ -50,6 +50,7 @@ export type ConversionQuote = {
   measured: number
   mode?: ConversionMode
   skipped?: number
+  pageNumbers?: number[]
 }
 export type ConversionProgress = {
   total: number

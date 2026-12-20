@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { archivedPlanFixtureTask, chatWidthVariants, fixture, skillReviewFixture } from './fixture.ts'
+import { archivedPlanFixtureTask, chatWidthVariants, fixture, skillReviewFixture, textbookPages } from './fixture.ts'
 import { resetShots, shot, writeGallery } from './support.ts'
 
 /**
@@ -62,6 +62,55 @@ async function notebookPage(browser: Browser) {
   await page.close()
   return png
 }
+
+test('textbook to skills', async ({page}) => {
+  const book = await fixture()
+  try {
+    await page.setContent(textbookPages.map(t=>`<div style="break-after:page">${t}</div>`).join(''))
+    const buffer = await page.pdf()
+    await page.goto(book.url)
+    const drawer=page.locator('.drawer')
+    const click=(name:string)=>page.getByRole('button',{name,exact:true}).click()
+    const capture=async (name:string, selector:string)=>{
+      for(const width of [1440,390]) {
+        await page.setViewportSize({width,height:width===390?780:900})
+        await drawer.locator(selector).first().evaluate(e=>e.scrollIntoView({block:'center'}))
+        for(const theme of ['dracula','nord','gruvbox','manta']) {
+          await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+          await shot(page,`course/${name}-${width}-${theme}`)
+        }
+        expect(await drawer.evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1)
+      }
+      await page.setViewportSize({width:1440,height:900})
+    }
+    await click('Courses')
+    await expect(drawer.getByLabel('Current course')).toContainText('Linear Algebra')
+    await click('Materials')
+    await drawer.locator('input[type=file]').first().setInputFiles({name:'Linear Algebra.pdf',mimeType:'application/pdf',buffer})
+    await drawer.getByLabel('Select Chapter 1 Vector Spaces').check()
+    await capture('chapters','.visionJob')
+    await click('Review estimate')
+    await expect(drawer.locator('.visionQuote')).toContainText('3 pages')
+    await expect(drawer.locator('.visionQuote')).toContainText('PDF pages: 1–3')
+    await capture('quote','.visionQuote')
+    await click('Back')
+    const id=(await book.app.inject('/api/courses')).json()[0].id
+    const url=`/api/courses/${id}/curriculum`
+    const data=(await book.app.inject(url)).json()
+    const file=data.files.find((f:{name:string})=>f.name==='Linear Algebra.pdf')
+    const result=await book.app.inject({method:'POST',url,payload:{key:'book',revision:data.revision,changes:[{op:'add',title:'Subspaces',source:{file:file.id,stamp:file.stamp,from:2,to:3}}]}})
+    expect(result.statusCode).toBe(200)
+    await click('Curriculum')
+    await capture('outline','.courseGuide')
+    await drawer.locator('.courseTopic > summary').filter({hasText:'Subspaces'}).click()
+    await expect(drawer.locator('.courseEstimate').first()).toContainText('planned request')
+    await capture('mapping','details[open].courseTopic .courseActionZone')
+  } finally {
+    book.app.server.closeAllConnections()
+    await book.app.close()
+    rmSync(book.dir,{recursive:true,force:true})
+  }
+})
 
 test('desktop surfaces', async ({ page, browser }) => {
   const { url, store, dir } = app
