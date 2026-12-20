@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { AssessmentFeedback } from './AssessmentFeedback.tsx'
 import { createRoot } from 'react-dom/client'
 import {CourseWalkthrough} from './CourseWalkthrough.tsx'
+import { CourseMapPreview } from './CourseMapPreview.tsx'
 import {
   ArrowUp,
   ArrowRight,
@@ -3897,4 +3898,5 @@ function CourseReceipt({change}:{change:{key:string;courseId:string;text:string;
   }
   return <aside className="courseBox"><small>{change.key.startsWith('suggest:')?'suggest_skill':'change_course'}</small>{message!=='Undone'&&<Prose text={change.text}/>}{message?<span role="status">{message}</span>:<button onClick={undo}>Undo</button>}</aside>
 }
-createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('course-walkthrough')?<CourseWalkthrough/>:<App />)
+const preview = new URLSearchParams(location.search)
+createRoot(document.getElementById('root')!).render(preview.has('course-map') ? <CourseMapPreview/> : preview.has('course-walkthrough') ? <CourseWalkthrough/> : <App />)

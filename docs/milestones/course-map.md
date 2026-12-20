@@ -1,5 +1,7 @@
 # SK6.5 · Course map
 
+**Prototype ready for owner review.** `./scripts/study run test:visual -- --grep 'course map preview'` passed at 390 and 1440 pixels, four themes, 56 captures, zero API requests. Sample prompts, estimates and skill suggestions only. Live integration pending.
+
 Prototype first: `/?course-map` is an isolated walkthrough of MATH 110. No account, provider, grade, file or course writes. Review the interaction before replacing live tabs.
 
 - One section list for study and evidence. Direct study without mapping. Search opens matching branches. Keep setup out of the daily path. Show progress only for recorded work.

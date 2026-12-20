@@ -1,0 +1,224 @@
+.mapDemo {
+  height: 100dvh;
+  overflow: auto;
+  background: var(--main);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.mapSheet {
+  width: min(880px, 92%);
+  margin: auto;
+  padding: 5vh 0 15vh;
+}
+.mapDemo :is(button, a, summary) {
+  cursor: pointer;
+}
+.mapDemo :is(button, a) {
+  font: inherit;
+  font-size: 14px;
+  border-radius: 8px;
+  padding: 9px 12px;
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+}
+.mapDemo button:hover,
+.mapDemo a:hover,
+.mapDemo button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.mapDemo .primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 10px 20px;
+  font-weight: 600;
+}
+.mapDemo .primary:hover {
+  background: var(--accent-hover);
+  color: var(--accent-text);
+}
+.mapLine,
+.mapHero,
+.mapDemo nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mapLine span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.mapDemo h1 {
+  font-size: clamp(29px, 4vw, 38px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  margin: 12px 0 4px;
+}
+.mapDemo small {
+  font: 12px/1.5 var(--chrome);
+  color: var(--muted);
+}
+.mapDemo nav {
+  flex-direction: row;
+  justify-content: start;
+  gap: 4px;
+  margin: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.mapDemo nav button {
+  width: auto;
+  flex: none;
+}
+.mapDemo h2 .prose,
+.mapDemo h2 .prose p {
+  display: inline;
+  color: inherit;
+}
+.mapDemo nav button {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.mapDemo nav button:last-child {
+  margin-left: auto;
+}
+.mapDemo nav button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: none;
+  color: var(--accent);
+}
+.mapHero,
+.mapFocus {
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: 15px;
+  background: var(--study-bg);
+  border: 1px solid var(--study-border);
+}
+.mapHero small {
+  color: var(--study-text);
+}
+.mapDemo h2 {
+  font-size: 23px;
+  letter-spacing: -0.02em;
+  margin: 4px 0;
+  font-weight: 600;
+}
+.mapDemo p {
+  margin: 0;
+  color: var(--sub);
+}
+.mapTools {
+  margin: 20px 0 14px;
+}
+.mapTools label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  width: min(100%, 340px);
+}
+.mapTools input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 0;
+  background: none;
+  font-size: 14px;
+  color: var(--text);
+}
+.mapChapter {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.mapDemo .mapHead,
+.mapDemo .mapSection {
+  width: 100%;
+  color: var(--text);
+  font-size: 16px;
+  min-height: 52px;
+  gap: 14px;
+}
+.mapDemo .mapHead {
+  font-weight: 600;
+}
+.mapDemo button[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.mapDemo button small:last-of-type {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.mapDemo svg {
+  flex: none;
+}
+.mapChildren {
+  margin: 0 0 12px 20px;
+  padding-left: 14px;
+  border-left: 1px solid var(--edge);
+}
+.mapSection .prose {
+  flex: 1;
+  min-width: 0;
+}
+.mapSection small:first-child {
+  color: var(--link);
+}
+.mapSelected {
+  background: var(--raised);
+  border-radius: 10px;
+}
+.mapDetail {
+  padding: 0 14px 15px 42px;
+}
+.mapDemo details {
+  margin: 10px 0 16px;
+  color: var(--sub);
+}
+.mapFocus {
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+.mapFocus .mapLine,
+.mapFocus textarea {
+  width: 100%;
+}
+.mapFocus textarea {
+  background: var(--main);
+  border-radius: 10px;
+  padding: 16px;
+  min-height: 160px;
+}
+@media (max-width: 550px) {
+  .mapDemo button {
+    padding: 9px 6px;
+  }
+  .mapChildren {
+    margin-left: 10px;
+    padding-left: 6px;
+  }
+  .mapDemo .mapHead,
+  .mapDemo .mapSection {
+    gap: 8px;
+    font-size: 15px;
+  }
+  .mapHead small:last-child {
+    font-size: 11px;
+  }
+  .mapDetail {
+    padding-left: 24px;
+  }
+  .mapSheet {
+    padding-top: 16px;
+  }
+}

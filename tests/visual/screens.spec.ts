@@ -63,6 +63,50 @@ async function notebookPage(browser: Browser) {
   return png
 }
 
+import {courseMapSizes} from './fixture.ts'
+test('course map preview',async({page})=>{
+  const requests:string[]=[]
+  page.on('request',r=>{if(r.url().includes('/api/'))requests.push(r.url())})
+  for(const width of courseMapSizes){
+    await page.setViewportSize({width,height:width===390?844:900})
+    await page.goto(`${app.url}/?course-map`)
+    const click=(name:string|RegExp)=>page.getByRole('button',{name,exact:true}).click({timeout:3500})
+    const capture=async(name:string)=>{
+      await page.locator('.mapDemo').evaluate(d=>d.scrollTop=0)
+      for(const theme of ['dracula','nord','gruvbox','manta']){
+        await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+        await shot(page,`map/${name}-${width}-${theme}`)
+        expect(await page.locator('.mapDemo').evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1)
+      }
+    }
+    await capture('home')
+    await click('Study')
+    await page.getByLabel('Your attempt').fill('Zero is in U.')
+    await capture('attempt')
+    await click(/Back to sections/)
+    await click(/Prepare 3 sections/)
+    await click('Remove 1B')
+    await capture('estimate')
+    await click('Preview skills')
+    await capture('review')
+    await click('Add to map')
+    await expect(page.getByText('1 untested')).toHaveCount(2)
+    await capture('skills')
+    await click('Progress')
+    await capture('progress')
+    await click('Edit course')
+    await click(/Linear Maps/)
+    await capture('edit')
+    await page.locator('.mapChapter').nth(2).getByText('Include',{exact:true}).click()
+    await click('Sections')
+    await page.getByLabel('Find a section').fill('matrices')
+    await expect(page.getByText('Matrices',{exact:true})).toBeVisible()
+    await page.reload()
+    await expect(page.getByText(/Review 7 chapter/)).toBeVisible()
+  }
+  expect(requests).toEqual([])
+})
+
 test('textbook to skills', async ({page}) => {
   const book = await fixture()
   try {
