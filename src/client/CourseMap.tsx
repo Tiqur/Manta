@@ -650,19 +650,20 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   <button onClick={() => minimize(true)}>Continue studying →</button>
                 </div>
                 <div className="prepState">
-                  {!prep.paused && prep.activity.state === 'waiting' && (
+                  {(prep.activity.state === 'waiting' || prep.activity.stream) && !prep.paused && (
                     <span className="activitySpinner" aria-hidden="true" />
                   )}
                   <div>
                     <strong>{prep.paused ? 'Paused between steps' : prep.activity.label}</strong>
-                    {prep.activity.request && !prep.paused && <p>{prep.activity.request}</p>}
-                    {prep.activity.state === 'waiting' && prep.activity.startedAt && (
+                    {prep.activity.stream
+                      ? <p>The model has started responding. The current page group will open for review once its full response is validated.</p>
+                      : prep.activity.request && !prep.paused && <p>{prep.activity.request}</p>}
+                    {prep.activity.state === 'waiting' && prep.activity.startedAt &&
                       <small>
-                        Request running for{' '}
-                        {Math.max(0, Math.floor((now - prep.activity.startedAt) / 1000))}s ·
-                        Updating when the model responds
-                      </small>
-                    )}
+                        Request running for {Math.max(0, Math.floor((now - prep.activity.startedAt) / 1000))}s ·
+                        {prep.activity.stream ? ` Response chunks received: ${prep.activity.stream.chunks}` : ' Activity appears as soon as the model starts responding'}
+                      </small>}
+                    {prep.activity.section && <small>We’ll show all {prep.sections.length} selected sections below, including those waiting their turn.</small>}
                   </div>
                 </div>
                 <progress aria-label="Preparation progress" value={prep.done} max={prep.steps} />
@@ -674,6 +675,17 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     Sections analyzed: {prep.pages}/{prep.sections.length}
                   </span>
                   <span>Requests started: {job.progress.dispatches}</span>
+                </div>
+                <div className="prepSectionList" aria-label="Selected sections">
+                  {prep.sections.map(id => {
+                    const done=prep.sectionsDone.find(x=>x.id===id), isCurrent=prep.activity?.section===id
+                    const title=view.topics.find(t=>t.id===id)?.title
+                    return <div key={id} className="prepSectionRow">
+                      <span aria-hidden="true">{done?.outcome==='complete'?'✓':done?.outcome==='failed'?'!':isCurrent&&!prep.paused?'◌':'○'}</span>
+                      <Prose text={title??'Section'}/>
+                      <small>{done?.outcome==='complete'?'Ready for review':done?.outcome==='partial'?'Partly reviewed':done?.outcome==='failed'?'Failed':prep.paused&&isCurrent?'Pausing after this request':isCurrent?'In progress':'Waiting its turn'}</small>
+                    </div>
+                  })}
                 </div>
                 <small>
                   Progress advances when a page or section finishes, not continuously during a

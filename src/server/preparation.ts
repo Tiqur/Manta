@@ -124,6 +124,7 @@ export function registerPreparation(
       let calls = 0,
         planned = 0,
         input = 0
+      const sectionCalls:Record<string,number>={}
       const sizes =
         db.prepare(`SELECT p.number,CASE WHEN f.kind IN ('image','pdf') AND t.markdown IS NULL THEN 5400
    ELSE length(CAST(coalesce(t.markdown,p.text,'') AS BLOB)) END bytes
@@ -141,6 +142,7 @@ export function registerPreparation(
         let bytes = 0,
           inChunk = 0,
           chunks = 0
+        const beforeChunks=chunks
         for (const row of sizes.all(file, from, to)) {
           const n = Number(row.number)
           if (
@@ -158,8 +160,9 @@ export function registerPreparation(
           if (chunks <= 6) input += Math.ceil(Number(row.bytes) / 3)
         }
         check(count, `${t.title} has no remaining pages. Use Edit course to rescan.`)
-        calls += Math.min(6, count)
-        planned += Math.min(6, chunks)
+        planned += Math.min(12, chunks)
+        calls += Math.min(12, chunks)
+        sectionCalls[section]=Math.min(12,chunks)
         sets.set(file, pages)
       }
       const files: PreparationQuote['files'] = [],
@@ -214,6 +217,7 @@ export function registerPreparation(
           planned,
           analysisUsd,
           route: `${provider} / ${model} · ${effort}`,
+          sectionCalls,
         }
       for (const [k, t] of tickets) if (t.id === id || t.expires < Date.now()) tickets.delete(k)
       tickets.set(key, { id, quote, choice, sections, tokens, expires: Date.now() + 300000 })
@@ -241,9 +245,10 @@ export function registerPreparation(
       sections,
       paused: false,
       activity: {
-        state: 'idle' as 'idle' | 'waiting' | 'paused' | 'failed' | 'completed',
+        state: 'idle' as const,
         label: 'Waiting to start',
       },
+      sectionsDone: [],
       vision: offers.reduce((n, x) => n + x.offer.numbers.length, 0),
       visionDone: 0,
       pages: 0,
@@ -347,12 +352,13 @@ export function registerPreparation(
     }
     async function startStep(_stage: 'vision' | 'analysis', label: string, request: string) {
       guard()
-      prep.activity = { state: 'waiting', label, startedAt: clock(), request }
+      prep.activity = { state: 'waiting', label, startedAt: clock(), request,...(prep.activity.section?{section:prep.activity.section}:{}) }
       report(label)
     }
     async function run() {
       emit()
       let calls = 0
+      let sectionCalls = 0
       for (const { file, offer } of offers) {
         await gate()
         let stamp = inventory(db, id).find((f) => f.id === file)!.stamp
@@ -389,26 +395,39 @@ export function registerPreparation(
         )
       }
       for (const section of sections) {
+        sectionCalls=0
         const sectionName = sectionTitles.get(section)!
+        const sectionCount=quote.sectionCalls[section]??1
+        prep.activity.section=section
         await gate()
         progress.stage = 'extracting'
-        prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis' }
+        prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis',section }
         report()
         const result = await analyze(
           db,
           id,
           { ...choice, notes: '', revision, key, section },
-          async (c, prompt) => {
+          async (c, prompt, _activitySignal, _allowed, active) => {
             await gate()
             check(++calls <= quote.calls, 'Request limit reached')
             progress.dispatches++
+            sectionCalls++
+            const request=sectionCalls
             await startStep(
               'analysis',
-              `${sectionName} · request ${Math.min(calls, quote.planned)} of ${quote.planned}`,
+              `${sectionName} · step ${request} of ${sectionCount}`,
               'Waiting for the skill-analysis model to finish this response',
             )
             report()
-            return compile!(c, prompt, signal, guard)
+            return compile!(c,prompt,signal,guard,(activity)=>{
+              // UI progress only: no model content is persisted here.
+              if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section) return
+              const previous=prep.activity.stream
+              // Intermediate tokens are activity only. Never expose or persist the model's reasoning.
+              prep.activity.stream={kind:'writing',characters:(previous?.characters??0)+activity.characters,chunks:(previous?.chunks??0)+1,at:clock()}
+              if((previous?.characters??0)===0)report()
+              emit()
+            })
           },
           (update) => {
             guard()
@@ -418,6 +437,9 @@ export function registerPreparation(
         )
         guard()
         batch.push(result)
+        if (prep.paused) await gate()
+        const outcome=result.gaps.some(g=>g.startsWith('Extraction failed'))?'failed':result.complete?'complete':'partial'
+        prep.sectionsDone=[...(prep.sectionsDone??[]),{id:section,title:sectionTitles.get(section)!,outcome}]
         prep.done++
         prep.pages++
         prep.activity = {

@@ -471,3 +471,10 @@
 }
 
 .prepState>.activitySpinner{display:block;flex:none;width:17px;height:17px;min-width:17px;border:2px solid var(--edge);border-top-color:var(--study-rail);border-radius:50%;animation:courseSpin 1s linear infinite}
+
+.prepSectionList{border-block:1px solid var(--edge);margin:16px 0;border-radius:8px}
+.prepSectionRow{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:10px 2px}
+.prepSectionRow>span{width:12px;color:var(--study-rail)}
+.prepSectionRow>.prose{flex:1;min-width:160px}
+.prepSectionRow>.prose p{margin:0;color:var(--text)}
+.prepSectionRow>small{flex-basis:100%;padding-left:22px}

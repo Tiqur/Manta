@@ -175,6 +175,7 @@ export async function tutor(
   diagnostics?: { usage: (usage: TurnUsage) => void; context: (context: ContextSnapshot) => void },
   uploadedImageCount = 0,
   onPlanStep?: (step: PlanStepEvent) => void,
+  onProgress?: (activity: { kind: 'reasoning' | 'writing'; characters: number }) => void,
 ) {
   const model = models.getModel(chat.provider, chat.model)
   if (!model) throw Error('Unknown model')
@@ -862,7 +863,13 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
       if (call?.type === 'toolCall' && call.name === 'present_openui')
         toolKit?.onVisualPending?.(true)
     }
-    if (delta.type === 'text_delta') emit(delta.delta)
+    if (delta.type === 'text_delta') {
+      emit(delta.delta)
+      if (delta.delta.trim()) onProgress?.({kind:'writing',characters:delta.delta.length})
+    }
+    if (delta.type === 'thinking_delta' && delta.delta.trim()) {
+      onProgress?.({kind:'reasoning',characters:delta.delta.length})
+    }
     if (delta.type === 'thinking_delta' && reasoningSource !== 'summary') {
       reasoningSource = 'thinking'
       summary(delta.delta)

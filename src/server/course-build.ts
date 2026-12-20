@@ -162,20 +162,20 @@ export async function analyze(
     const chunks: (typeof excerpts)[] = [[]]
     let size = 0
     for (const page of excerpts) {
-      if (focused && chunks.at(-1)!.length && (size + page.text.length > 32000 || chunks.at(-1)!.length >= 15)) {
+      if (focused && chunks.at(-1)!.length && ((size + page.text.length > 32000 && process.env.MANTA_SPLIT_ANALYSIS === '1') || chunks.at(-1)!.length >= 15)) {
         chunks.push([])
         size = 0
       }
       chunks.at(-1)!.push(page)
       size += page.text.length
     }
-    if (chunks.length > 6) result.gaps.push(`Call limit reached. Pages ${chunks[6][0].page}–${excerpts.at(-1)!.page} were not processed.`)
+    if (chunks.length > 6) if(chunks.length>12)result.gaps.push(`This section needs ${chunks.length} analysis batches; the call limit is 12. Better to study it in smaller page groups or continue later.`)
     const clean = (text = '') => text.trim().replace(/\s+/g, ' ')
     const demand = (s: Skill) => JSON.stringify([s.kind,clean(s.title),clean(s.action),clean(s.countsWhen)])
     const active = view.skills.filter(s=>s.active)
     const used = new Set(active.filter(s=>section?.targets.includes(s.id)).map(demand))
     const titles = new Set(view.skills.map(s=>clean(s.title)))
-    for (const [index, batch] of chunks.slice(0, 6).entries()) {
+    for (const [index, batch] of chunks.slice(0, process.env.MANTA_SPLIT_ANALYSIS === '1'?12:6).entries()) {
     const pages = `pp. ${batch[0].page}–${batch.at(-1)!.page}`
     try {
     const prompt =
@@ -267,6 +267,7 @@ export async function analyze(
         titles.add(clean(skill.title))
         result.skills.push(skill)
       }
+      if (index > 0) result.gaps=result.gaps.filter(g=>!g.startsWith('Extraction incomplete'))
       if (parsed.complete !== true || parsed.gaps?.length || parsed.skills.length === 35 || result.skills.length >= 120)
         result.gaps.push(`Extraction incomplete · ${pages}`)
       else

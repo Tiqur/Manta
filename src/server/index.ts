@@ -32,13 +32,13 @@ app.addHook('onRequest', async (req, res) => {
 {
   const dir = process.env.MANTA_DATA || 'data'
   const store = registerStudy(app, dir)
-  const lib = registerLibrary(app, dir, store, visionConversion(credentials),async ({provider,model,effort},prompt,signal,beforeSend)=>{
+  const lib = registerLibrary(app, dir, store, visionConversion(credentials),async ({provider,model,effort},prompt,signal,beforeSend,onProgress)=>{
     if(!models.getModel(provider,model)||!await models.checkAuth(provider))throw Error('Model unavailable')
     let result=''
     signal?.throwIfAborted()
     beforeSend?.()
     const timeout = AbortSignal.timeout(120000)
-    await tutor(models,{provider,model,effort:effort ?? 'low',topic:'Course analysis',scratch:true,messages:[{role:'user',text:prompt}]},signal ? AbortSignal.any([signal,timeout]) : timeout,delta=>{result+=delta},()=>{})
+    await tutor(models,{provider,model,effort:effort ?? 'low',topic:'Course analysis',scratch:true,messages:[{role:'user',text:prompt}]},signal ? AbortSignal.any([signal,timeout]) : timeout,delta=>{result+=delta},()=>{},undefined,undefined,undefined,undefined,undefined,undefined,0,undefined,onProgress)
     return result
   },({provider,model})=>models.getModel(provider,model))
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {

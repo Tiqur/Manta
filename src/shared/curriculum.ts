@@ -100,7 +100,17 @@ export type CourseView = {
   recommendations: Recommendation[]
 }
 export type JobProgress = {
-  preparation?: {sections:string[];paused:boolean;done:number;steps:number;vision:number;visionDone:number;pages:number;activity:{state:'idle'|'waiting'|'paused'|'failed'|'completed';label:string;startedAt?:number;request?:string}}
+  preparation?: {
+    sectionsDone: {id:string;title:string;outcome:'complete'|'partial'|'failed'}[]
+    sections: string[]
+    paused: boolean
+    done: number
+    steps: number
+    vision: number
+    visionDone: number
+    pages: number
+    activity: {state:'idle'|'waiting'|'paused'|'failed'|'completed';label:string;startedAt?:number;request?:string;section?:string;stream?:{kind:'reasoning'|'writing';characters:number;chunks:number;at:number}}
+  }
   version: 1
   stage: 'scanning'|'extracting'|'validating'
   dispatches: number
@@ -124,6 +134,6 @@ export type Analysis = {
   ranges: Range[]
 }
 export type PreparationQuote = {
-  key:string; revision:string; route:string; calls:number; planned:number; analysisUsd:number|null
+  key:string; revision:string; route:string; calls:number; planned:number; sectionCalls:Record<string,number>; analysisUsd:number|null
   files:{file:string;name:string;pages:number[];reuse:number;vision?:Omit<import('./sources.ts').ConversionQuote,'token'>}[]
 }
