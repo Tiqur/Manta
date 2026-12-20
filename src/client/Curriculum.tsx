@@ -296,7 +296,9 @@ export function Curriculum({
             ))}{' '}
             <button
               onClick={() =>
-                review({ ...proposal, topics: proposal.topics.filter((_, j) => j !== i) })
+                review({ ...proposal, topics: proposal.topics.filter((_, j) => j !== i).map(child =>
+                  child.parent===t.id ? {...child,scope:child.scope==='included'?'uncertain':child.scope,
+                    reason:'Chapter skipped · confirm section scope after acceptance'} : child) })
               }
             >
               Skip
@@ -305,7 +307,7 @@ export function Curriculum({
         </div>
       ))}
       {!!proposal.skills.length && <p>{proposal.skills.length} selected · Skip any you don’t want to accept.</p>}
-      {Array.from(Map.groupBy(proposal.skills,s=>s.link?'Review possible matches':`${s.level} · ${s.kind}`))
+      {Array.from(Map.groupBy(proposal.skills,s=>s.link||s.sharedTitle?'Review possible matches':`${s.level} · ${s.kind}`))
         .sort(([a],[b])=>a.startsWith('Review')?-1:b.startsWith('Review')?1:skillLevels.findIndex(l=>a.startsWith(l))-skillLevels.findIndex(l=>b.startsWith(l)))
         .map(([group,skills])=><fieldset key={group}><legend>{group} ({skills.length})</legend>
         {skills.length>1&&<button onClick={()=>review({...proposal,skills:proposal.skills.filter(s=>!skills.includes(s)),complete:false})}>Skip group</button>}
@@ -330,7 +332,8 @@ export function Curriculum({
             const level = e.target.value
             review({ ...proposal, skills: proposal.skills.map((a) => a.id === s.id ? { ...a, level } : a) })
           }}>{skillLevels.map((level) => <option key={level}>{level}</option>)}</select>
-          <details open={!!s.link}><summary>{s.link?'Link existing':'What counts'}</summary>
+          <details open={!!s.link || !!s.sharedTitle}><summary>{s.link?'Link existing':'What counts'}</summary>
+            {s.sharedTitle && <p>“{s.sharedTitle}” already names a different check. Review the suggested title or link an existing skill.</p>}
             <p>{s.evidence}</p>
             <select aria-label={`Link ${s.title}`} value={s.link??''} onChange={e=>review({...proposal,skills:proposal.skills.map(a=>a.id===s.id?{...a,link:e.target.value||undefined}:a)})}>
               <option value="">Create new skill</option>

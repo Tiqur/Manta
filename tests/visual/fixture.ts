@@ -12,6 +12,14 @@ import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 
 export const chatWidthVariants = [740, 820] as const
 export const archivedPlanFixtureTask = 'Warmup: state the eigenvalue definition'
+export const skillReviewFixture = {
+  stale: {id:'spaces', title:'Subspaces', source:true, stale:true},
+  collision: {
+    id:'construction', sharedTitle:'Subspaces', title:'Construct a plane with a prescribed intersection',
+    action:'Construct a plane with a prescribed intersection', kind:'problem_family', level:'standard',
+    countsWhen:'Give the plane and prove both inclusions independently.', page:7, evidence:'Exercise 4 asks for construction, not verification.',
+  },
+}
 
 /**
  * A throwaway Manta server for screenshot capture: real store, library and chat

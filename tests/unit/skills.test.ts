@@ -1,4 +1,4 @@
-// Opt-in review regressions. See docs/milestones/review-sk1-6.md.
+// SK1–6 regressions. See docs/milestones/review-sk1-6.md.
 import Fastify from 'fastify'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -180,6 +180,21 @@ test('distinct actions shared title', async (t) => {
     p = (await a.scan(id, [verify, construct, proof])).proposal
   expect(a.prompts[0].excerpts[6].text).toContain('E4')
   expect(p.skills.map((s: any) => s.action)).toContain(construct.action)
+  const accepted = await a.accept(p)
+  expect(new Set(accepted.skills.map((s:any)=>s.id)).size).toBe(3)
+  expect(accepted.skills.find((s:any)=>s.action===construct.action).countsWhen).toBe(construct.countsWhen)
+  const audit = await a.scan(id,[construct,verify,proof],true)
+  expect(audit.proposal.skills).toEqual([])
+})
+test('an unresolved page splits old coverage without reopening its neighbors',async t=>{
+  const a=await fixture(t),id=await a.init()
+  await a.accept((await a.scan(id,[verify])).proposal)
+  const {proposal}=await a.scan(id,[{...proof,page:4}],true)
+  const accepted=await a.accept({...proposal,skills:[]})
+  expect(accepted.topics[0].covered.map((r:any)=>[r.from,r.to])).toEqual([[1,3],[5,7]])
+  const next=await a.scan(id,[{...proof,page:4}])
+  expect(a.prompts[2].excerpts.map((p:any)=>p.page)).toEqual([4])
+  expect((await a.accept(next.proposal)).topics[0].detail).toBe('mapped')
 })
 test('continue after skipping a new row on audit', async (t) => {
   const a = await fixture(t),
@@ -267,6 +282,19 @@ test('scope change and carryover', async (t) => {
     },
   })
   expect([400, 409]).toContain(resumed.statusCode)
+  await a.change({op:'edit',id:sectionId,scope:'included'})
+  await a.post('blocks',{...orig,id:'valid',parent:'new',parentRevision:0,carryover:{action:'resume',blockId:'old'}})
+  expect(db.prepare('SELECT courseId,sectionId FROM card_links WHERE blockId=?').get('valid')).toEqual({courseId:'la',sectionId})
+})
+test('ambiguous titles require an included selector and reject atomically',async t=>{
+  const a=await fixture(t)
+  const v=await a.change({op:'add',title:'Exercises'},{op:'add',title:'Exercises'})
+  const body={...verify,courseId:'la'}
+  const res=await a.app.inject({method:'POST',url:'/api/targets',payload:{...body,section:'Exercises'}})
+  expect(res.statusCode).toBe(400)
+  expect((await a.read()).skills).toHaveLength(0)
+  const saved=await a.post('targets',{...body,sectionId:v.topics[1].id})
+  expect((await a.read()).topics.map((s:any)=>s.targets)).toEqual([[],[saved.id]])
 })
 test('manual section ID resolution', async (t) => {
   const a = await fixture(t),
@@ -416,4 +444,6 @@ test('a past-paper recall question cannot certify a construction on the same pag
     'A subset that contains zero and is closed under addition and scalar multiplication.',
   )
   expect(s.readiness?.current?.level).not.toBe('exam')
+  expect(s.status).toBe('untested')
+  expect(a.store.db.prepare("SELECT bases FROM card_basis WHERE blockId='b'").get()?.bases).toBe('{}')
 })

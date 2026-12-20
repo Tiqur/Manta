@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { archivedPlanFixtureTask, chatWidthVariants, fixture } from './fixture.ts'
+import { archivedPlanFixtureTask, chatWidthVariants, fixture, skillReviewFixture } from './fixture.ts'
 import { resetShots, shot, writeGallery } from './support.ts'
 
 /**
@@ -291,6 +291,27 @@ test('desktop surfaces', async ({ page, browser }) => {
   await shot(page, 'desktop/11-readiness-matrix')
   await themes('readiness-matrix')
   await drawer.getByRole('button', { name: 'Skill Tiles', exact: true }).click()
+  // Display-only review states; keep the saved course intact for later shots.
+  const {stale,collision}=skillReviewFixture
+  await page.route('**/courses/*/curriculum',async route=>{
+    const response=await route.fetch(), data=await response.json()
+    const proposal={key:'review',section:stale.id,revision:data.revision,topics:[],skills:[collision],gaps:[],dispatches:1,ranges:[{from:7,to:7}]}
+    await route.fulfill({response,json:{...data,proposal}})
+  })
+  await tab('Curriculum')
+  await expect(drawer.getByText(/already names a different check/)).toBeVisible()
+  await themes('skill-collision')
+  await page.unroute('**/courses/*/curriculum')
+  await page.route('**/courses/*/readiness',async route=>{
+    const response=await route.fetch(), data=await response.json()
+    const gaps={...data.gaps,included:1,mapped:0,partial:1,sections:[stale]}
+    await route.fulfill({response,json:{...data,total:0,gaps,sectionOptions:[{id:stale.id,label:stale.title}]}})
+  })
+  await tab('Readiness')
+  await tab('+ Add skill manually')
+  await drawer.getByRole('combobox', { name: 'Existing section', exact: true }).selectOption(stale.id)
+  await themes('manual-skill-section')
+  await page.unroute('**/courses/*/readiness')
   await page.getByRole('button', { name: 'Materials' }).click()
 
   await page.getByRole('button', { name: /linear-algebra-notes\.txt/ }).click()

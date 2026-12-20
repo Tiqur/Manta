@@ -609,7 +609,7 @@ export function registerEvidence(
       return { assessmentId, assessmentStatus }
     })
   })
-  app.post('/api/targets', async (req) => {
+  app.post('/api/targets', async (req) => atomic(() => {
     const b = object(req.body),
       kind = field(b.kind),
       id = randomUUID()
@@ -625,6 +625,23 @@ export function registerEvidence(
     }
     if (course && !db.prepare('SELECT 1 FROM courses WHERE id=?').get(course))
       invalid('Unknown course')
+    let section = b.section === undefined ? undefined : field(b.section, 200)
+    if (b.sectionId !== undefined) {
+      if (!course || section !== undefined) invalid('Choose one course section')
+      section = field(b.sectionId, 200)
+      if (!db.prepare("SELECT 1 FROM effective_nodes WHERE courseId=? AND id=? AND effective='included'").get(course,section))
+        invalid('Section is no longer included')
+    } else if (course && section) {
+      // Legacy callers and the new-section field supply a name. Never let it
+      // become a second, implicitly included selector for a real outline row.
+      const matches = db.prepare(`SELECT id,effective FROM effective_nodes WHERE courseId=?
+        AND (id=? OR lower(trim(title))=lower(?))`).all(course,section,section)
+      if (matches.length > 1) invalid('Select the specific section in the outline')
+      if (matches.length) {
+        if (matches[0].effective !== 'included') invalid('Section is not included')
+        section = String(matches[0].id)
+      }
+    }
     const page = b.sourcePage
     if (
       page !== undefined &&
@@ -649,14 +666,14 @@ export function registerEvidence(
       clock(),
       level as SkillLevel,
     )
-    if (b.section !== undefined) {
+    if (section !== undefined) {
       const meta = sectionMeta(b)
       db.prepare(
         'INSERT INTO section_targets(targetId,section,courseId,createdAt,subsection,sortOrder) VALUES(?,?,?,?,?,?)',
-      ).run(id, field(b.section, 200), course, clock(), meta.subsection ?? null, meta.sortOrder ?? null)
+      ).run(id, section, course, clock(), meta.subsection ?? null, meta.sortOrder ?? null)
     }
     return db.prepare('SELECT * FROM targets WHERE id=?').get(id)
-  })
+  }))
   app.post<{ Params: { id: string } }>('/api/targets/:id/exclude', async (req, res) => {
     const key = field(req.params.id, 128)
     if (!db.prepare('SELECT 1 FROM targets WHERE id=?').get(key))

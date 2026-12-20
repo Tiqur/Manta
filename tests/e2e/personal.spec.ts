@@ -3063,6 +3063,7 @@ test('readiness: course drill-down, heatmap modes, filters and scoped practice k
     await expect(page.getByText('Practice: Row reduction').first()).toBeVisible()
     const after = (await app.inject('/api/workspace')).json()
     expect(after.active.title).toBe('Practice: Row reduction')
+    expect(after.active.mode).toBe('learn')
     const original = (
       await app.inject(`/api/blocks/${originalBlockId}`)
     ).json()
@@ -3243,6 +3244,17 @@ test('curriculum: 44 unmapped sections, manual action and separate extraction ro
     }
     await click('+ Add skill manually')
     await expect(page.locator('.readiness form')).toBeVisible()
+    const selected = added.json().topics[39].id
+    await page
+      .locator('.readiness form')
+      .getByRole('combobox', { name: 'Existing section', exact: true })
+      .selectOption(selected)
+    await page.locator('.readiness form').getByLabel('Title', {exact:true}).fill('Find a linearly independent subset')
+    await click('Add skill')
+    await expect(page.getByText('Skill added.', {exact:true})).toBeVisible()
+    const after = (await app.inject(path)).json()
+    expect(after.topics).toHaveLength(44)
+    expect(after.topics[39].targets).toEqual([after.skills[0].id])
     await page.setViewportSize({ width: 1440, height: 900 })
     await click('Curriculum')
     expect(calls).toHaveLength(0)

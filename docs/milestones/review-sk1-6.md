@@ -1,15 +1,22 @@
 # SK1–6 review of `47544af`
 
-**Hold SK7.** Fix the evidence, extraction, authority and scope failures first. The shortest failing learning example: page 7 contains both verification and construction. The provider returned both, Manta discarded construction because the titles matched, and the section became “mapped”. Separately, a definition question on the same past-paper page could supply exam evidence for construction.
+**Remediation:** All ten failures below have passing regressions. The original findings describe `47544af`. The shortest failing example was a page containing both verification and construction. The provider returned both, but Manta discarded construction because the titles matched. Separately, a definition question on the same past-paper page could supply exam evidence for construction.
 
 ## Reproduce
 
 ```sh
-./scripts/study exec -- vitest run --root . tests/review/skills.test.ts --reporter=verbose
+./scripts/study exec -- vitest run --root . tests/unit/skills.test.ts --reporter=verbose
 ./scripts/study run test:e2e -- --grep 'curriculum: 44'
 ```
 
-The [review tests](../../tests/review/skills.test.ts) assert desired behavior. They are opt-in, outside `tests/unit`, so their failures are visible without changing the normal suite. **10 failed, 3 passed** on the reviewed code. Run them as a separate gate and promote each case to the normal suite as fixed. Keep the positive controls. The tests use disposable Fastify/SQLite instances, synthetic text split into pages, and scripted provider responses. The grading probes deliberately submit an overgenerous observation to test what Manta will accept. These are reproducible failure paths, not estimates of real model error rates.
+The [review tests](../../tests/unit/skills.test.ts) now run in the normal suite. **10 failed, 3 passed** on the reviewed code. All 13 and two additional edge cases now pass, including a skipped interior page and identical section labels. The tests use disposable Fastify/SQLite instances, synthetic text split into pages, and scripted provider responses. The grading probes deliberately submit an overgenerous observation to test what Manta will accept. These are reproducible failure paths, not estimates of real model error rates.
+
+## Changes under test
+
+- **1–3:** Verify the Brief snapshot again after authentication. Require source-question and demand agreement for supported difficulty; conservative matching may leave valid paraphrases unknown. Keep Readiness objectives in guided lessons. Withhold assessment for legacy `Practice:` problem labels and for recall-only prompts linked to production skills. No historical grades or difficulty snapshots were rewritten.
+- **4–5:** Compare the proposed kind, title, action and criterion, preserving mathematical case. For a conflicting title, display the original label and an editable suggestion rather than linking the old history. Automatic scope corrections require the action and its exact object in a single direct statement; ambiguous requests need clarification.
+- **6–7:** Recover and revalidate links when offering and starting a guided continuation. Manual entry supports explicit section IDs; legacy labels must resolve uniquely or be new. Reject stale, excluded or ambiguous selections atomically.
+- **8–10:** Subtract skipped pages from both previous and newly scanned spans. Omitted parents leave included children uncertain. Curriculum and Readiness share the same source freshness check.
 
 ## P1 — fix before building on the results
 

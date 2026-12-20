@@ -21,7 +21,7 @@ import {
   readinessLevelLong,
 } from '../shared/readiness.ts'
 import { computeOutcomes, loadLessonInterventions, loadOutcomeEvents } from './outcomes.ts'
-import {courseRevision,readOutline} from './curriculum.ts'
+import {courseRevision,inventory,readOutline,staleSource} from './curriculum.ts'
 import { coverage } from './readiness.ts'
 import {
   allSchedules,
@@ -284,12 +284,18 @@ export function buildCourseReadiness(
   const includedIds = new Set(included.map((target) => target.id))
   const nodes=db.prepare('SELECT id,title,effective,parent FROM effective_nodes WHERE courseId=? ORDER BY position').all(courseId)
   const mapped=new Set(sectionRows.filter(r=>includedIds.has(r.targetId)).map(r=>r.selector))
-  const titles=nodes.filter(t=>t.effective==='included'&&!mapped.has(String(t.id))&&!nodes.some(child=>child.parent===t.id)).map(t=>String(t.title))
+  const files = inventory(db,courseId)
   const pending=db.prepare("SELECT 1 FROM course_jobs WHERE courseId=? AND state='ready' AND revision=?").get(courseId,courseRevision(db,courseId))
   const leaves=readOutline(db,courseId).topics.filter(t=>!nodes.some(c=>c.parent===t.id))
   const visible=leaves.filter(t=>nodes.some(n=>n.id===t.id && n.effective==='included'))
-  const missing=visible.filter(t=>!mapped.has(t.id)||t.detail!=='mapped')
-  const nextSections=missing.sort((a,b)=>Number(!!b.pace)-Number(!!a.pace)).map(t=>({id:t.id,title:t.title,source:!!t.source}))
+  const missing=visible.filter(t=>!mapped.has(t.id)||t.detail!=='mapped'||staleSource(t,files))
+  // Legacy titles lists sections without any skill; sections also includes stale/partial maps.
+  const titles=missing.filter(t=>!mapped.has(t.id)).map(t=>t.title)
+  const nextSections=missing.sort((a,b)=>Number(!!b.pace)-Number(!!a.pace)).map(t=>({id:t.id,title:t.title,source:!!t.source,stale:staleSource(t,files)}))
+  const sectionOptions = nodes.filter(n=>n.effective==='included').map(n=>{
+    const parent = nodes.find(p=>p.id===n.parent)
+    return {id:String(n.id),label:`${parent ? parent.title+' / ' : ''}${n.title}`}
+  })
   const gaps:CourseReadiness['gaps']={titles,sections:nextSections,included:visible.length,mapped:visible.length-missing.length,partial:missing.filter(t=>mapped.has(t.id)||t.detail==='partial').length,uncertain:leaves.filter(t=>nodes.some(n=>n.id===t.id && n.effective==='uncertain')).length,
     known:nodes.length>0 && !!db.prepare("SELECT 1 FROM curricula WHERE courseId=? AND json_extract(data,'$.known')=1").get(courseId),
     next:pending?'Resume review':nodes.length?'Detail a section':db.prepare("SELECT 1 FROM files WHERE courseId=? AND role!='solutions'").get(courseId)?'Build course':'Add materials'}
@@ -568,7 +574,7 @@ export function buildCourseReadiness(
     title: course?.title ?? null,
     asOf: counts.latest,
     today,
-    gaps,
+    gaps, sectionOptions,
     examReady: counts.ready,
     standardOnly: counts.lower,
     untested: counts.unknown,

@@ -482,6 +482,7 @@ export function CourseReadinessView({
   const [criterion,setCriterion]=useState('')
   const [manualKind, setManualKind] = useState<TargetKind>('definition')
   const [manualSection, setManualSection] = useState('')
+  const [sectionId, setSectionId] = useState('')
   const [manualSubsection, setManualSubsection] = useState('')
   const [manualSortOrder, setManualSortOrder] = useState('')
 
@@ -573,8 +574,9 @@ export function CourseReadinessView({
     startWith(
       {
         type: 'study-card',
-        kind: 'problem',
+        kind: 'lesson',
         topic: `Practice: ${label}`.slice(0, 200),
+        brief: `Guide practice of ${targets[0].title} with a fresh example. This lesson is ungraded.`,
         courseId,
         targetIds: [targets[0].id],
       },
@@ -695,7 +697,7 @@ export function CourseReadinessView({
   }
 
   async function addManualTarget() {
-    if (!manualTitle.trim() || !manualSection.trim()) return
+    if (!manualTitle.trim() || !(sectionId || manualSection.trim())) return
     setBusy('manual')
     setNotice('')
     try {
@@ -707,7 +709,7 @@ export function CourseReadinessView({
         title: manualTitle.trim(),
         level,action:action.trim()||manualTitle.trim(),
         countsWhen:criterion.trim()||defaultCriterion(manualKind),
-        section: manualSection.trim(),
+        ...(sectionId ? { sectionId } : { section: manualSection.trim() }),
         ...(manualSubsection.trim() ? { subsection: manualSubsection.trim() } : {}),
         ...(sort !== undefined ? { sortOrder: sort } : {}),
       })
@@ -726,10 +728,10 @@ export function CourseReadinessView({
   }
 
   const gaps=data.gaps
-  const mappingAction=onExtract&&gaps&&(!data.total||gaps.titles.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next === 'Detail a section' ? 'Map skills' : gaps.next}</button>
+  const mappingAction=onExtract&&gaps&&(!data.total||gaps.sections.length>0||gaps.uncertain>0||gaps.next==='Resume review')&&<button type="button" className="primary" onClick={()=>onExtract(gaps.next)}>{gaps.next === 'Detail a section' ? 'Map skills' : gaps.next}</button>
   const scopeNote=gaps&&<div className="readinessNote">
     {gaps.known?'Confirmed course boundaries':'Course boundaries unknown'} · {gaps.included} included · {gaps.mapped} mapped · {gaps.partial} partial · {gaps.uncertain} uncertain sections.
-    {!!gaps.sections?.length && <><h4>Start mapping</h4>{gaps.sections.slice(0,4).map(t=><div className="readinessActions" key={t.id}><span>{t.title}</span><button onClick={()=>onExtract?.(gaps.next,t.id)}>{t.source?'Map skills':'Add skill or link pages'}</button></div>)}
+    {!!gaps.sections?.length && <><h4>Start mapping</h4>{gaps.sections.slice(0,4).map(t=><div className="readinessActions" key={t.id}><span>{t.title}</span><button onClick={()=>onExtract?.(gaps.next,t.id)}>{t.stale?'Review changed source':t.source?'Map skills':'Add skill or link pages'}</button></div>)}
     {gaps.sections.length>4 && <details><summary>Show all {gaps.sections.length} incomplete sections</summary>{gaps.sections.map(t=><button key={t.id} onClick={()=>onExtract?.(gaps.next,t.id)}>{t.title}</button>)}</details>}</>}
     {data.total > 0 && mappingAction}
   </div>
@@ -826,7 +828,13 @@ export function CourseReadinessView({
         <label>Level<select value={level} onChange={e=>setLevel(e.target.value)}>{skillLevels.map(l=><option key={l}>{l}</option>)}</select></label>
         <label>Action<input value={action} maxLength={200} onChange={e=>setAction(e.target.value)}/></label>
         <label>Counts when<input value={criterion} placeholder={defaultCriterion(manualKind)} maxLength={200} onChange={e=>setCriterion(e.target.value)}/></label>
-        <label>
+        {!!data?.sectionOptions?.length && <label>Existing section
+          <select value={sectionId} onChange={e=>setSectionId(e.target.value)}>
+            <option value="">Enter a new section</option>
+            {data.sectionOptions.map((s,i)=><option key={s.id} value={s.id}>{i+1}. {s.label}</option>)}
+          </select>
+        </label>}
+        {!sectionId && <label>
           Chapter / section
           <input
             value={manualSection}
@@ -834,7 +842,7 @@ export function CourseReadinessView({
             required
             onChange={(event) => setManualSection(event.target.value)}
           />
-        </label>
+        </label>}
         <label>
           Subsection
           <input
@@ -852,7 +860,7 @@ export function CourseReadinessView({
             onChange={(event) => setManualSortOrder(event.target.value)}
           />
         </label>
-        <button disabled={busy === 'manual' || !manualTitle.trim() || !manualSection.trim()}>
+        <button disabled={busy === 'manual' || !manualTitle.trim() || !(sectionId || manualSection.trim())}>
           Add skill
         </button>
       </form>

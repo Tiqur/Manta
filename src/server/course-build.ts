@@ -156,8 +156,11 @@ async function analyze(
       size += page.text.length
     }
     if (chunks.length > 6) result.gaps.push(`Call limit reached. Pages ${chunks[6][0].page}–${excerpts.at(-1)!.page} were not processed.`)
-    const demand = (title:string)=>title.trim().replace(/\s+/g,' ')
-    const used = new Set(view.skills.filter(s=>section?.targets.includes(s.id) && s.active).map(s=>demand(s.title)))
+    const clean = (text = '') => text.trim().replace(/\s+/g, ' ')
+    const demand = (s: Skill) => JSON.stringify([s.kind,clean(s.title),clean(s.action),clean(s.countsWhen)])
+    const active = view.skills.filter(s=>s.active)
+    const used = new Set(active.filter(s=>section?.targets.includes(s.id)).map(demand))
+    const titles = new Set(view.skills.map(s=>clean(s.title)))
     for (const [index, batch] of chunks.slice(0, 6).entries()) {
     const pages = `pp. ${batch[0].page}–${batch.at(-1)!.page}`
     try {
@@ -226,11 +229,28 @@ async function analyze(
       }
       for (const skill of validated) {
         if (result.skills.length >= 120) break
-        const title = demand(skill.title)
-        if (used.has(title)) continue
-        const match=view.skills.find(s=>s.active && demand(s.title)===title)
-        if(match) skill.link=match.id
-        used.add(title)
+        const key = demand(skill)
+        if (used.has(key)) continue
+        // A prior review may already have adopted the action as its title.
+        const renamed = demand({...skill,title:clean(skill.action)})
+        if (titles.has(clean(skill.title)) && used.has(renamed)) continue
+        const match = active.find(s=>demand(s)===key || (titles.has(clean(skill.title)) && demand(s)===renamed))
+        if (match) skill.link=match.id
+        else if (titles.has(clean(skill.title))) {
+          // A shared label may hide a different check. Keep the proposal's ID,
+          // action and rubric intact and suggest a distinct, editable name.
+          skill.sharedTitle = skill.title
+          const base = clean(skill.action)
+          let candidate = base
+          for (let n=2; titles.has(candidate); n++) {
+            const suffix = ` (${n})`
+            candidate = base.slice(0,200-suffix.length) + suffix
+          }
+          skill.title = candidate
+        }
+        used.add(key)
+        used.add(demand(skill))
+        titles.add(clean(skill.title))
         result.skills.push(skill)
       }
       if (parsed.complete !== true || parsed.gaps?.length || parsed.skills.length === 35 || result.skills.length >= 120)
@@ -515,14 +535,15 @@ export function registerBuild(
                 scope: t.scope,
                 source: original.source,
               }
+            const omittedParent = original.parent && saved.topics.some(p=>p.id===original.parent && !p.existing) &&
+              !b.topics.some(p=>p.id===original.parent)
             return {
               op: 'add',
               title: t.title,
-              scope: t.scope,
+              scope: omittedParent && t.scope==='included' ? 'uncertain' : t.scope,
               source: original.source,
-               reason: original.reason,
-               parent: original.parent && (saved.topics.some((p) => p.id === original.parent && !p.existing) ?
-                 b.topics.some((p) => p.id === original.parent) ? original.parent : undefined : original.parent),
+              reason: omittedParent ? 'Chapter skipped · confirm section scope' : original.reason,
+              parent: omittedParent ? undefined : original.parent,
             }
           })
       applyCourse(

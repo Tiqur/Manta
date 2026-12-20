@@ -18,6 +18,7 @@ export type Topic = {
   covered?: Range[]
 }
 export type Skill = {
+  sharedTitle?: string
   link?: string
   evidence?: string
   id?: string

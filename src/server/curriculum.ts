@@ -176,6 +176,11 @@ function orderSkills(db: DatabaseSync, id: string, skills: CourseView['skills'],
     (a.sourceFileId??'').localeCompare(b.sourceFileId??'') || (a.sourcePage??Infinity)-(b.sourcePage??Infinity) ||
     kinds.indexOf(a.kind)-kinds.indexOf(b.kind) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
+export function staleSource(t: Topic, files: CourseView['files']) {
+  const changed = (r: Range) => !files.some(f=>f.id===r.file && f.stamp===r.stamp)
+  return !!(t.source && changed(t.source)) || !!t.dependencies?.some(changed)
+}
+
 export function courseView(
   db: DatabaseSync,
   id: string,
@@ -213,9 +218,7 @@ export function courseView(
     const file = t.source && files.find((f) => f.id === t.source?.file)
     const blocked =
       (t.source && !file) || t.dependencies?.some((r) => !files.some((f) => f.id === r.file))
-    const stale =
-      (!!t.source && file?.stamp !== t.source.stamp) ||
-      !!t.dependencies?.some((r) => !files.some((f) => f.id === r.file && f.stamp === r.stamp))
+    const stale = staleSource(t, files)
     const history = practice.filter((r) => r.section === t.id)
     const targets = members
       .filter((r) => r.section === t.id && skills.some((s) => s.id === r.targetId))
@@ -451,7 +454,7 @@ export function applyCourse(
               targetKinds.includes(s.kind) &&
               !db
                 .prepare(
-                  'SELECT 1 FROM targets WHERE courseId=? AND lower(trim(title))=lower(trim(?))',
+                  'SELECT 1 FROM targets WHERE courseId=? AND trim(title)=trim(?)',
                 )
                 .get(id, s.title),
             'Duplicate or invalid skill. Link an existing skill instead.',
@@ -506,8 +509,20 @@ export function applyCourse(
     const source = topic.source!
     const matches = (r: Range) => r.file === source.file && r.stamp === source.stamp && r.from >= source.from && r.to <= source.to
     const accepted = new Set(body.changes.map(c=>c.op==='skill'?c.skill.id:c.op==='link'?c.proposalId:undefined))
-    const skippedPages = new Set(analysis.skills.filter((s) => !accepted.has(s.id)).map((s) => s.page))
-    const covered = [...(topic.covered ?? []).filter(matches), ...analysis.ranges.filter(matches).filter((r) => !skippedPages.has(r.from))]
+    // A skipped demand reopens its page even if an earlier scan covered it.
+    const skipped = [...new Set(analysis.skills.filter(s=>!accepted.has(s.id)).map(s=>s.page!))].sort((a,b)=>a-b)
+    const covered = [...(topic.covered ?? []), ...analysis.ranges].filter(matches)
+      .flatMap(range => {
+        const parts: Range[] = []
+        let from = range.from
+        for (const page of skipped) {
+          if (page < from || page > range.to) continue
+          if (from < page) parts.push({...range, from, to:page-1})
+          from = page + 1
+        }
+        if (from <= range.to) parts.push({...range, from})
+        return parts
+      })
       .sort((a,b) => a.from-b.from)
     const spans: Range[] = []
     for (const range of covered) {
@@ -517,7 +532,7 @@ export function applyCourse(
     }
     topic.covered = spans
     const mapped = spans.length === 1 && spans[0].from === source.from && spans[0].to === source.to
-    topic.detail = mapped && !skippedPages.size && (analysis.complete || topic.detail === 'mapped') ? 'mapped' : 'partial'
+    topic.detail = mapped && !skipped.length && (analysis.complete || topic.detail === 'mapped') ? 'mapped' : 'partial'
   }
   checkDoc(doc)
   db.prepare('INSERT OR REPLACE INTO curricula VALUES(?,?)').run(id, JSON.stringify(doc))
