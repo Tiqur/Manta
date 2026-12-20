@@ -333,6 +333,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
     [expanded, expand] = useState<Record<string, boolean>>({}),
     [current, select] = useState('')
   const [scopeReview, showScope] = useState(false)
+  const [dismissedFailure, dismissFailure] = useState<string | null>(null)
   const [selection, pick] = useState<string[] | null>(null),
     [quote, price] = useState<PreparationQuote>(),
     [small, minimize] = useState(false)
@@ -350,7 +351,8 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
   const job = liveJob,
     prep = job?.progress.preparation
   const busyJob = !!(job || proposal)
-  const failed = !job && view.warnings.find((x) => x.startsWith('Analysis failed.'))
+  const failed =
+    !job && view.warnings.find((x) => x.startsWith('Analysis failed.') && x !== dismissedFailure)
   const showing = !!(selection || (!small && (prep || proposal?.batch || (failed && !selection))))
   useEffect(() => {
     if (showing) top.current?.scrollIntoView({ block: 'start' })
@@ -651,6 +653,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                   <h2>Preparation stopped</h2>
                   <button
                     onClick={() => {
+                      dismissFailure(failed)
                       minimize(true)
                       choose(null)
                     }}
@@ -670,7 +673,15 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     Choose sections to retry
                   </button>
                 </div>
-                <button onClick={() => choose(null)}>← Choose sections</button>
+                <button
+                  onClick={() => {
+                    dismissFailure(failed)
+                    minimize(true)
+                    choose(null)
+                  }}
+                >
+                  ← Choose another section
+                </button>
               </>
             ) : prep && job ? (
               <>
