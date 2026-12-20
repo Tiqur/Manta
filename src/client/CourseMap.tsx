@@ -351,7 +351,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
     prep = job?.progress.preparation
   const busyJob = !!(job || proposal)
   const failed = !job && view.warnings.find((x) => x.startsWith('Analysis failed.'))
-  const showing = !!(selection || (!small && (prep || proposal?.batch || failed)))
+  const showing = !!(selection || (!small && (prep || proposal?.batch || (failed && !selection))))
   useEffect(() => {
     if (showing) top.current?.scrollIntoView({ block: 'start' })
   }, [showing, quote, proposal?.key, error])
@@ -649,7 +649,14 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
               <>
                 <div className="mapLine">
                   <h2>Preparation stopped</h2>
-                  <button onClick={() => minimize(true)}>Continue studying →</button>
+                  <button
+                    onClick={() => {
+                      minimize(true)
+                      choose(null)
+                    }}
+                  >
+                    Dismiss
+                  </button>
                 </div>
                 <p role="alert">{failed.replace(/^Analysis failed\. /, '')}</p>
                 <p>No automatic retry was made because the failed request may have been billed.</p>
@@ -663,6 +670,7 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                     Choose sections to retry
                   </button>
                 </div>
+                <button onClick={() => choose(null)}>← Choose sections</button>
               </>
             ) : prep && job ? (
               <>
