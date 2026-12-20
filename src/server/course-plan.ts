@@ -17,7 +17,7 @@ import {readOutline,courseRevision} from './curriculum.ts'
 import { outline } from './outline.ts'
 import { archiveCalendarNotes } from './memory.ts'
 
-export type Compile = (choice: Choice, prompt: string) => Promise<string>
+export type Compile = (choice: Choice, prompt: string, signal?: AbortSignal, beforeSend?: () => void) => Promise<string>
 function check(ok: unknown, message = 'Invalid course data', statusCode = 400): asserts ok {
   if (!ok) throw Object.assign(Error(message), { statusCode })
 }

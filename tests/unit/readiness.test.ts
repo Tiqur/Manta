@@ -205,6 +205,12 @@ test('week six: deadlines compete with unmapped sections; scope follows rename t
   const dossier=buildSemesterDossier(store.db,now,{availableMinutes:90})
   for(const fact of ['Algebra quiz','Uniform assignment','Late untouched section','Arzelà–Ascoli'])expect(dossier).toContain(fact)
   const guard=planGuard(store.db,()=>now,25)
+  const lesson={type:'study-card' as const,kind:'lesson' as const,courseId:'ra',topic:'Outline only'}
+  const scopeGuard=planGuard(store.db,()=>now,90)
+  expect(scopeGuard.check(lesson)).toBeUndefined()
+  expect(scopeGuard.check({...lesson,sectionId:skip.id})).toBeUndefined()
+  expect(scopeGuard.check({...lesson,targetIds:[(await api('courses/la/curriculum')).skills[0].id]})).toBeUndefined()
+  expect(scopeGuard.check({...lesson,sectionId:before.topics[3].id})).toBeTruthy()
   const offer=guard.check({type:'task-offer',tasks:[cauchy,cauchy,uniform,skip].map(t=>({title:t.title,targetId:t.targets[0]}))})
   expect(offer).toMatchObject({tasks:[{targetId:cauchy.targets[0]}]});expect(guard.omitted).toBe(3)
   const restored=setup(now)

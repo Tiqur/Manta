@@ -104,7 +104,8 @@ function checkDoc(doc: Outline) {
       t.dependencies === undefined ||
         (Array.isArray(t.dependencies) && t.dependencies.length <= 100),
     )
-    for (const r of [...(t.dependencies ?? []), ...(t.source ? [t.source] : [])])
+    requireValid(t.covered === undefined || (Array.isArray(t.covered) && t.covered.length <= 2000))
+    for (const r of [...(t.covered ?? []), ...(t.dependencies ?? []), ...(t.source ? [t.source] : [])])
       requireValid(
         label(r.file) &&
           label(r.stamp) &&
@@ -165,6 +166,16 @@ export function restoreOutline(db: DatabaseSync, id: string, raw: string) {
     }
   db.prepare('INSERT OR IGNORE INTO curricula VALUES(?,?)').run(id, raw)
 }
+function orderSkills(db: DatabaseSync, id: string, skills: CourseView['skills'], schedules: ReadonlyMap<string,TargetSchedule>) {
+  const waiting = new Set(db.prepare(`SELECT l.fromId,l.toId FROM target_links l JOIN scoped_targets p ON p.id=l.fromId
+    JOIN scoped_targets t ON t.id=l.toId WHERE l.relation='prerequisite' AND t.courseId=? AND p.courseId=t.courseId`).all(id)
+    .filter(e=>schedules.get(String(e.fromId))?.status !== 'independent').map(e=>e.toId))
+  const kinds = ['definition','theorem','procedure','problem_family','proof','connection']
+  const levels = ['foundational','standard','exam']
+  skills.sort((a,b)=>Number(waiting.has(a.id))-Number(waiting.has(b.id)) || levels.indexOf(a.level)-levels.indexOf(b.level) ||
+    (a.sourceFileId??'').localeCompare(b.sourceFileId??'') || (a.sourcePage??Infinity)-(b.sourcePage??Infinity) ||
+    kinds.indexOf(a.kind)-kinds.indexOf(b.kind) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+}
 export function courseView(
   db: DatabaseSync,
   id: string,
@@ -178,9 +189,11 @@ export function courseView(
     files = inventory(db, id)
   const skills = db
     .prepare(
-      `SELECT id,title,id IN (SELECT id FROM scoped_targets) active FROM targets WHERE courseId=? AND id NOT IN (SELECT targetId FROM restricted_targets) AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions') ORDER BY title`,
+      `SELECT id,title,kind,level,action,countsWhen,sourceFileId,sourcePage,id IN (SELECT id FROM scoped_targets) active FROM targets WHERE courseId=? AND id NOT IN (SELECT targetId FROM restricted_targets) AND NOT EXISTS(SELECT 1 FROM files WHERE id=targets.sourceFileId AND role='solutions')`,
     )
     .all(id) as CourseView['skills']
+  schedules ??= allSchedules(db,now)
+  orderSkills(db,id,skills,schedules)
   const members = db
     .prepare('SELECT targetId,section FROM section_targets WHERE courseId=?')
     .all(id)
@@ -292,7 +305,7 @@ export function applyCourse(
   requireValid(
     label(body?.key) &&
       Array.isArray(body.changes) &&
-      body.changes.length > 0 &&
+      (body.changes.length > 0 || !!analysis?.section) &&
       body.changes.length <= 500,
   )
   const requestHash = hash([body, turnId])
@@ -328,6 +341,7 @@ export function applyCourse(
     return { file: r.file, stamp: r.stamp, from: r.from, to: r.to }
   }
   const notes: string[] = []
+  const proposalIds = new Map(analysis?.topics.filter((t) => !t.existing).map((t) => [t.id, randomUUID()]))
   for (const c of body.changes) {
     if (c.op === 'undo') {
       const edit = db
@@ -349,10 +363,10 @@ export function applyCourse(
       requireValid(label(c.title))
       const inferred = analysis?.topics.find((t) => t.source?.from === c.source?.from)
       doc.topics.push({
-        id: randomUUID(),
+        id: (inferred && proposalIds.get(inferred.id)) || randomUUID(),
         title: c.title.trim(),
         scope: c.scope ?? 'included',
-        parent: c.parent,
+        parent: c.parent && (proposalIds.get(c.parent) ?? c.parent),
         source: c.source && source(c.source),
         dependencies: inferred?.dependencies,
         reason: c.reason ?? (turnId ? 'Learner correction in chat' : 'Added by learner'),
@@ -406,6 +420,9 @@ export function applyCourse(
           const s = c.skill
           requireValid(
             label(s.title) &&
+              (s.action === undefined || label(s.action)) &&
+              (s.countsWhen === undefined || label(s.countsWhen)) &&
+              (s.level === undefined || ['foundational', 'standard', 'exam'].includes(s.level)) &&
               targetKinds.includes(s.kind) &&
               !db
                 .prepare(
@@ -421,17 +438,22 @@ export function applyCourse(
           )
           key = randomUUID()
           db.prepare(
-            `INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,excluded) VALUES(?,?,?,?,?,?,?,?,?,0)`,
+            `INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,level,excluded) VALUES(?,?,?,?,?,?,?,?,?,?,0)`,
           ).run(
             key,
             id,
             s.kind,
             s.title.trim(),
-            s.title,
-            'Independently demonstrate on a fresh problem',
+             s.action?.trim() ?? s.title,
+             s.countsWhen?.trim() ?? (s.kind === 'definition' || s.kind === 'theorem'
+               ? 'State precisely from memory with all hypotheses and quantifiers.'
+               : s.kind === 'proof' || s.kind === 'connection'
+                 ? 'Give a complete rigorous argument independently without hints.'
+                 : 'Solve a fresh unlabeled problem independently without hints.'),
             r?.file ?? null,
             s.page ?? null,
             now,
+            s.level ?? 'standard',
           )
           if (s.prerequisite) {
             requireValid(view.skills.some((x) => x.active && x.id === s.prerequisite))
@@ -457,8 +479,21 @@ export function applyCourse(
     }
   if (analysis?.section) {
     const topic = doc.topics.find((t) => t.id === analysis.section)!
-    topic.detail =
-      analysis.complete && body.changes.length === analysis.skills.length ? 'mapped' : 'partial'
+    const source = topic.source!
+    const matches = (r: Range) => r.file === source.file && r.stamp === source.stamp && r.from >= source.from && r.to <= source.to
+    const accepted = new Set(body.changes.map(c=>c.op==='skill'?c.skill.id:c.op==='link'?c.proposalId:undefined))
+    const skippedPages = new Set(analysis.skills.filter((s) => !accepted.has(s.id)).map((s) => s.page))
+    const covered = [...(topic.covered ?? []).filter(matches), ...analysis.ranges.filter(matches).filter((r) => !skippedPages.has(r.from))]
+      .sort((a,b) => a.from-b.from)
+    const spans: Range[] = []
+    for (const range of covered) {
+      const last = spans.at(-1)
+      if (last && last.to + 1 >= range.from) last.to = Math.max(last.to, range.to)
+      else spans.push({ ...range })
+    }
+    topic.covered = spans
+    const mapped = spans.length === 1 && spans[0].from === source.from && spans[0].to === source.to
+    topic.detail = mapped && !skippedPages.size && (analysis.complete || topic.detail === 'mapped') ? 'mapped' : 'partial'
   }
   checkDoc(doc)
   db.prepare('INSERT OR REPLACE INTO curricula VALUES(?,?)').run(id, JSON.stringify(doc))
@@ -503,6 +538,9 @@ export function registerCurriculum(
     return {
       ...data,
       running: job?.state === 'running',
+      job: job?.state === 'running' && job.result
+        ? { key: job.key, state:'running', progress: JSON.parse(String(job.result), (key,value)=>key==='checkpoint'?undefined:value) }
+        : undefined,
       proposal: job?.state === 'ready' ? JSON.parse(String(job.result)) : undefined,
     }
   })

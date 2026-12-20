@@ -1,4 +1,4 @@
-import type { TargetKind } from './evidence.ts'
+import type { SkillLevel, TargetKind } from './evidence.ts'
 
 export type Scope = 'included' | 'excluded' | 'uncertain'
 export type Range = { file: string; from: number; to: number; stamp: string }
@@ -15,9 +15,15 @@ export type Topic = {
   locked?: boolean
   detail?: 'partial' | 'mapped'
   dependencies?: Range[]
+  covered?: Range[]
 }
 export type Skill = {
+  link?: string
+  evidence?: string
+  id?: string
   title: string
+  action?: string
+  countsWhen?: string
   kind: TargetKind
   page?: number
   prerequisite?: string
@@ -37,7 +43,7 @@ export type Change =
       release?: boolean
       source?: Range
     }
-  | { op: 'link'; id: string; target: string }
+  | { op: 'link'; id: string; target: string; proposalId?:string }
   | { op: 'skill'; id: string; skill: Skill }
   | { op: 'boundaries'; known: boolean }
   | { op: 'undo'; key: string }
@@ -55,6 +61,8 @@ export type Recommendation = {
 }
 export type CourseView = {
   running?: boolean
+  proposal?: Analysis
+  job?: { key: string; progress: JobProgress }
   primary?: string
   files: { id: string; name: string; role: string; pages: number; stamp: string }[]
   nextEvent?: { title: string; date: string }
@@ -68,10 +76,21 @@ export type CourseView = {
     targets: string[]
     history: { blockId: string; title: string }[]
   })[]
-  skills: { id: string; title: string; active: number }[]
+  skills: { id: string; title: string; active: number; kind: TargetKind; level: SkillLevel; action: string; countsWhen: string; sourceFileId: string|null; sourcePage: number | null }[]
   history: { key: string; note: string; at: number; canUndo: boolean }[]
   warnings: string[]
   recommendations: Recommendation[]
+}
+export type JobProgress = {
+  version: 1
+  stage: 'scanning'|'extracting'|'validating'
+  dispatches: number
+  section?: string
+  chunk?: number
+  total?: number
+  label: string
+  startedAt: number
+  route: string
 }
 export type Analysis = {
   key: string
@@ -79,7 +98,7 @@ export type Analysis = {
   section?: string
   gaps: string[]
   topics: (Topic & { existing?: string; before?: string })[]
-  skills: Skill[]
+  skills: (Skill & { id: string })[]
   complete: boolean
   dispatches: number
   ranges: Range[]

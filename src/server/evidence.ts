@@ -614,6 +614,8 @@ export function registerEvidence(
       kind = field(b.kind),
       id = randomUUID()
     if (!targetKinds.some((k) => k === kind)) invalid('Invalid target kind')
+    const level=b.level===undefined?'standard':b.level
+    if(!skillLevels.includes(level as SkillLevel)) invalid('Invalid skill level')
     let course = b.courseId === undefined ? null : field(b.courseId, 128)
     const file = b.sourceFileId === undefined ? null : field(b.sourceFileId, 128)
     if (file) {
@@ -634,17 +636,18 @@ export function registerEvidence(
     )
       invalid('Invalid source page')
     db.prepare(
-      'INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,excluded) VALUES(?,?,?,?,?,?,?,?,?,0)',
+      'INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,level,excluded) VALUES(?,?,?,?,?,?,?,?,?,?,0)',
     ).run(
       id,
       course,
       kind,
       field(b.title, 200),
-      field(b.action),
-      field(b.countsWhen),
+      field(b.action,200),
+      field(b.countsWhen,200),
       file,
       page ?? null,
       clock(),
+      level as SkillLevel,
     )
     if (b.section !== undefined) {
       const meta = sectionMeta(b)

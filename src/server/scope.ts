@@ -28,5 +28,8 @@ export function installScope(db: DatabaseSync) {
       AND NOT EXISTS(SELECT 1 FROM restricted_targets WHERE targetId=t.id)
       AND (t.sourceFileId IS NULL OR EXISTS(SELECT 1 FROM files WHERE id=t.sourceFileId AND role!='solutions'))
       AND (NOT EXISTS(SELECT 1 FROM section_targets WHERE targetId=t.id) OR EXISTS(SELECT 1 FROM scoped_sections WHERE targetId=t.id));
-    UPDATE course_jobs SET state='interrupted' WHERE state='running'; PRAGMA user_version=23`)
+    UPDATE course_jobs SET state='ready',result=json_set(result->'checkpoint','$.complete',json('false'),
+      '$.dispatches',result->>'dispatches','$.gaps[#]','Interrupted during '||(result->>'label')||'. A request may have been billed. Review saved pages before continuing.')
+      WHERE state='running' AND json_valid(result) AND json_type(result,'$.checkpoint')='object';
+    UPDATE course_jobs SET state='interrupted',result='A request may have been billed.' WHERE state='running'; PRAGMA user_version=23`)
 }

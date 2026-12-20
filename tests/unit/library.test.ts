@@ -55,8 +55,16 @@ test('course outline sees late chapters, gates paid retries and maps just one ac
     calls++
     expect(prompt).not.toContain('secret solution')
     const body=JSON.parse(prompt.split('\n').at(-1)!)
-    sent=body.excerpts.map((x:{page:number})=>x.page)
-    if(body.section)return JSON.stringify({skills:[{kind:'proof',title:'Show uniform convergence',page:chapter,level:'exam'}],complete:true})
+    const pages=body.excerpts.map((x:{page:number})=>x.page)
+    if(body.section)sent.push(...pages)
+    if(body.section){
+      expect(prompt).toContain('exercise-only demands')
+      if (!pages.includes(chapter)) return JSON.stringify({ skills: [], complete: true })
+      return JSON.stringify({skills:[
+        {kind:'proof',title:'Show uniform convergence',action:'Prove uniform convergence',countsWhen:'Give a valid common bound without hints',page:chapter,level:'exam'},
+        {kind:'proof',title:'Refute uniform convergence',action:'Disprove uniform convergence',countsWhen:'Find a violating sequence independently',page:chapter,level:'exam'},
+      ],complete:true})
+    }
     return JSON.stringify({topics:body.headings.map((h:{from:number;title:string},i:number)=>({title:h.title,from:h.from,scope:[2,3,4,5,6,7,10].includes(i+1)?'included':'excluded',file:body.primary,page:1,reason:'Explicit scope'}))})
   })
   try{
@@ -69,8 +77,9 @@ test('course outline sees late chapters, gates paid retries and maps just one ac
     const post=(action:string,payload:object)=>app.inject({method:'POST',url:url+'/'+action,payload})
     const request={revision:(await read()).revision,key:'analysis',model:'mock',provider:'openrouter',notes:'Only chapters 2 through 7 and 10.'}
     const response=await post('analyze',request)
-    expect(response.statusCode,response.body).toBe(200)
-    const proposal=response.json()
+    expect(response.statusCode,response.body).toBe(202)
+    await expect.poll(async()=>(await read()).proposal).toBeTruthy()
+    const proposal=(await read()).proposal
     expect(proposal.topics).toHaveLength(18)
     expect(proposal.gaps.join()).toContain('41')
     expect((await read()).topics).toHaveLength(0)
@@ -83,14 +92,66 @@ test('course outline sees late chapters, gates paid retries and maps just one ac
     const late=view.topics[9]
     chapter=late.source.from
     const focused=await post('analyze',{...request,key:'focus',section:late.id,revision:view.revision})
-    expect(focused.statusCode,focused.body).toBe(200)
+    expect(focused.statusCode,focused.body).toBe(202)
+    await expect.poll(async()=>(await read()).proposal).toBeTruthy()
     expect(sent[0]).toBe(late.source.from);expect(sent.at(-1)).toBe(late.source.to)
-    const acceptedSkills=await post('accept',focused.json())
+    const skillsProposal=(await read()).proposal
+    const [first,second]=skillsProposal.skills
+    expect(first.id).not.toBe(second.id)
+    expect((await post('accept',{...skillsProposal,skills:[first,first]})).statusCode).toBe(400)
+    const acceptedSkills=await post('accept',{...skillsProposal,skills:[{...first,title:'Establish uniform convergence'}]})
     expect(acceptedSkills.statusCode,acceptedSkills.body).toBe(200)
     expect((await read()).skills).toHaveLength(1)
-    expect(calls).toBe(2)
+    expect((await read()).topics.find((t:{id:string})=>t.id===late.id).detail).toBe('partial')
+    expect((await app.inject('/api/targets')).json()[0]).toMatchObject({action:first.action,countsWhen:first.countsWhen})
+    expect(calls).toBe(3)
     expect((await app.inject('/api/courses/ra/readiness')).json().ready).toBe(0)
   }finally{await app.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('40-page mapping: cancel, keep two good chunks on failure, resume only remaining pages',async()=>{
+  const calls:number[][]=[]
+  let unblock!:()=>void, signal:AbortSignal|undefined
+  const hold=new Promise<void>(resolve=>{unblock=resolve})
+  const {app,dir,upload}=setup(undefined,undefined,async(_,prompt,abort)=>{
+    const {excerpts,earlierSkills}=JSON.parse(prompt.split('\n').at(-1)!)
+    const pages=excerpts.map((p:{page:number})=>p.page)
+    calls.push(pages)
+    if(calls.length===2){ signal=abort;await hold }
+    if(calls.length===5)throw Error('unexpected disconnect')
+    if(calls.length===4)expect(earlierSkills).toContain('Construct a plane')
+    return JSON.stringify({skills:[{title:'Construct a plane',page:pages[0],kind:'problem_family',level:'exam',action:'Produce a new plane',countsWhen:'Construct and justify the intersection without prompts.'}],complete:true})
+  })
+  try{
+    await app.inject({method:'POST',url:'/api/courses',payload:{id:'la',title:'Linear algebra'}})
+    await upload('la','spaces.txt',Buffer.from(Array.from({length:40},(_,i)=>(i?`page ${i+1}`:'Chapter 1 Spaces').padEnd(2250,'x')).join('\f')),'textbook')
+    const path='/api/courses/la/curriculum'
+    const read=async()=>(await app.inject(path)).json()
+    const post=async(route:string,payload:object)=>(await app.inject({method:'POST',url:path+route,payload})).json()
+    const view=await read(), file=view.files[0]
+    const initial=await post('',{key:'add',revision:view.revision,changes:[{op:'add',title:'Subspaces',source:{file:file.id,stamp:file.stamp,from:1,to:40}}]})
+    const run=async(key:string,revision=initial.revision)=>post('/analyze',{section:initial.topics[0].id,key,revision,model:'mock',provider:'openrouter',notes:''})
+    expect(await run('cancel')).toMatchObject({running:true})
+    await expect.poll(()=>calls.length).toBe(2)
+    await post('/dismiss',{key:'cancel'})
+    expect(signal?.aborted).toBe(true);unblock()
+    expect((await read()).revision).toBe(initial.revision)
+    await run('partial')
+    await expect.poll(async()=>(await read()).proposal).toBeTruthy()
+    const proposal=(await read()).proposal
+    expect(calls.slice(2).map(c=>c.length)).toEqual([14,14,12])
+    expect(calls.slice(2).flat()).toEqual(Array.from({length:40},(_,i)=>i+1))
+    expect(proposal.skills).toHaveLength(1)
+    expect(proposal.gaps.join()).toContain('29–40')
+    const partial=await post('/accept',proposal)
+    expect(partial.topics[0].detail).toBe('partial')
+    await run('resume',partial.revision)
+    await expect.poll(async()=>(await read()).proposal).toBeTruthy()
+    expect(calls[5]).toEqual(calls[4])
+    const complete=await post('/accept',(await read()).proposal)
+    expect(complete.topics[0].detail).toBe('mapped')
+    expect(complete.skills).toHaveLength(1)
+  }finally{unblock();await app.close();rmSync(dir,{recursive:true,force:true})}
 })
 
 test('solution classification invalidates an in flight build and deletion cannot launder a skill on import',async()=>{
@@ -109,7 +170,10 @@ test('solution classification invalidates an in flight build and deletion cannot
     await sent
     const classified=await post(`files/${f.id}/source`,{action:'classify',role:'solutions',professor:'same'})
     expect(classified.statusCode,classified.body).toBe(200)
-    release();expect((await work).statusCode).toBe(409);expect(calls).toBe(1)
+    expect((await work).statusCode).toBe(202)
+    release();expect(calls).toBe(1)
+    await expect.poll(async()=>(await app.inject('/api/'+path)).json().running).toBe(false)
+    expect((await app.inject('/api/'+path)).json().proposal).toBeUndefined()
     expect((await app.inject({method:'DELETE',url:'/api/files/'+f.id})).statusCode).toBe(200)
     const archive=(await app.inject('/api/export')).json()
     const restored=await other.app.inject({method:'POST',url:'/api/import',payload:archive})
