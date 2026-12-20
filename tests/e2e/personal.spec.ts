@@ -3161,6 +3161,118 @@ test('session duration switches to hours and minutes', async ({ page }) => {
   }
 })
 
+test('curriculum: 44 unmapped sections, manual action and separate extraction route', async ({
+  page,
+}) => {
+  const { app, url } = await setup()
+  try {
+    const path = '/api/courses/la/curriculum'
+    await app.inject({
+      method: 'POST',
+      url: '/api/courses',
+      payload: { id: 'la', title: 'Linear Algebra' },
+    })
+    await app.inject({
+      method: 'POST',
+      url: '/api/courses/la/files?name=notes.txt&role=textbook',
+      headers: { 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('Chapter 1 Spaces\f1.1 Subspaces'),
+    })
+    const {
+      revision,
+      files: [file],
+    } = (await app.inject(path)).json()
+    const changes = Array.from({ length: 44 }, (_, i) => ({
+      op: 'add',
+      title: `Section ${i + 1} · Subspaces and linear independence`,
+      source: { file: file.id, stamp: file.stamp, from: 1, to: 2 },
+    }))
+    const added = await app.inject({
+      method: 'POST',
+      url: path,
+      payload: { key: 'init', revision, changes },
+    })
+    expect(added.statusCode).toBe(200)
+    await page.route('**/api/providers', (r) =>
+      r.fulfill({
+        json: {
+          catalog: {
+            'openai-codex': { connected: true, models: ['base-model', 'extract-model'] },
+            openrouter: { connected: false, models: [] },
+          },
+          login: 'idle',
+        },
+      }),
+    )
+    const calls: { model: string; effort: string; section?: string }[] = []
+    await page.route('**/curriculum/analyze', (route) => {
+      calls.push(route.request().postDataJSON())
+      return route.fulfill({ status: 400, json: { message: 'Captured' } })
+    })
+    await page.route('**/plan/propose', (route) => {
+      calls.push(route.request().postDataJSON())
+      return route.fulfill({ status: 400, json: { message: 'Captured' } })
+    })
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(url)
+    await page.getByText('Settings').click()
+    await page.getByRole('tab', { name: 'Models' }).click()
+    const label = 'Course & Skill Extraction'
+    await page.getByLabel(`Custom model for ${label}`).check()
+    await page.getByLabel(`${label} model`).fill('extract-model')
+    await page.getByLabel(`${label} model`).press('Enter')
+    await page.getByLabel(`${label} reasoning effort`).selectOption('low')
+    await page.reload()
+    await click('Courses')
+    await click('Readiness')
+    await expect(page.getByText('Show all 44 incomplete sections')).toBeVisible()
+    const manual = page.getByRole('button', { name: '+ Add skill manually' })
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 780 })
+      await expect(manual).toBeVisible()
+      expect(
+        await manual.evaluate((el) => {
+          const r = document.createRange()
+          r.selectNodeContents(el)
+          return r.getClientRects().length
+        }),
+      ).toBe(1)
+      expect(
+        await page.locator('.drawer').evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1)
+    }
+    await click('+ Add skill manually')
+    await expect(page.locator('.readiness form')).toBeVisible()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await click('Curriculum')
+    expect(calls).toHaveLength(0)
+    await click('Build course')
+    await expect.poll(() => calls.length).toBe(1)
+    await page.locator('.courseTopic > summary').first().click()
+    await page.getByRole('button', { name: 'Map skills for study' }).first().click()
+    await expect.poll(() => calls.length).toBe(2)
+    await click('Materials')
+    await click('Brief')
+    await click('Build course')
+    await expect.poll(() => calls.length).toBe(3)
+    expect(calls[1].section).toBe(added.json().topics[0].id)
+    for (const c of calls) expect(c).toMatchObject({ model: 'extract-model', effort: 'low' })
+    await page.reload()
+    await page.getByText('Settings').click()
+    await page.getByRole('tab', { name: 'Models' }).click()
+    await page.getByLabel(`Custom model for ${label}`).uncheck()
+    await page.reload()
+    await click('Courses')
+    await click('Curriculum')
+    await click('Build course')
+    await expect.poll(() => calls.length).toBe(4)
+    expect(calls[3].model).toBe('base-model')
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
+})
+
 test('curriculum: failed build survives reload; running recovery never rebills or trusts missing citations',async({page})=>{
   let calls=0, release!:()=>void
   const hold=new Promise<void>(r=>{release=r})
