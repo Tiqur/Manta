@@ -412,7 +412,7 @@ export function usePersonal(
       await load().catch(() => {})
     }
   }
-  async function startCard({ kind, topic, brief, courseId, targetIds, taskId, parts,difficulty,carryover }: import('../shared/chat').CardOffer) {
+  async function startCard({ kind, topic, brief, courseId, sectionId, targetIds, taskId, parts,difficulty,carryover }: import('../shared/chat').CardOffer) {
     if (!(await flush()) || conflictRef.current) return false
     const active = activeRef.current
     try {
@@ -441,7 +441,7 @@ export function usePersonal(
           cardKind: kind,
           carryover,
           difficulty,
-          courseId, targetIds, taskId,
+          courseId, sectionId, targetIds, taskId,
           format: taskId ? (kind === 'check' ? 'recall' : 'written') : undefined,
           parent: active?.id ?? null,
           parentRevision: active?.revision ?? null,

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
-import { outcomes, targetKinds } from '../shared/evidence.ts'
+import { outcomes, skillLevels, targetKinds, type SkillLevel } from '../shared/evidence.ts'
 import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.ts'
 import { makeHistory } from './history.ts'
 import { validMemory } from '../shared/memory.ts'
@@ -187,6 +187,10 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
                     .get(key, Number(row.ordinal))
                 : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
+        if (table === 'card_links') {
+          row.sectionId ??= null
+          if (row.sectionId !== null) field(row.sectionId,200)
+        }
         if (table === 'tasks' && row.groupTitle === undefined) row.groupTitle = null
         if (table === 'tasks' && row.position === undefined) row.position = null
         if (table === 'tasks' && row.mode === undefined) row.mode = null
@@ -200,6 +204,10 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
           }
         }
         if (table === 'targets' && row.excluded === undefined) row.excluded = 0
+        if (table === 'targets') {
+          if (row.level === undefined) row.level = 'standard'
+          if (!skillLevels.includes(row.level as SkillLevel)) invalid('Invalid skill level')
+        }
         if (table === 'section_targets' && row.subsection === undefined) row.subsection = null
         if (table === 'section_targets' && row.sortOrder === undefined) row.sortOrder = null
         if (table === 'targets' && row.excluded !== 0 && row.excluded !== 1)

@@ -59,11 +59,9 @@ export function freezeCard(
             (/^(?:state|give|write|provide|recite)\b/i.test(question) &&
               /\b(full|complete|precise|formal|exact)\b/i.test(question)))
         const level =
-          row.role === 'past_exam' && row.professor === 'same'
+          intent === 'foundational' ? 'foundational' : row.role === 'past_exam' && row.professor === 'same'
             ? 'exam'
-            : /^basic\b/i.test(question)
-              ? 'foundational'
-              : 'standard'
+            : 'standard'
         bases[id] = {
           file: String(row.fileId),
           page: Number(row.number),

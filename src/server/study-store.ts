@@ -154,7 +154,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       version === 10 ||
       version === 11 || version === 12 || version === 13 || version === 14 || version === 15 ||
       version === 16 || version === 17 || version === 18 || version === 19 || version === 20 ||
-      version === 21 || version === 22 || version === 23 || version === 24 || version === 25
+      version === 21 || version === 22 || version === 23 || version === 24 || version === 25 || version === 26
     ) {
       db.exec(
         "UPDATE turns SET status='interrupted' WHERE status='pending'; UPDATE blocks SET activeSince=NULL WHERE activeSince IS NOT NULL",
@@ -279,7 +279,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         SELECT ?,id,row_number() OVER (ORDER BY position IS NULL,position,deadline IS NULL,deadline,rowid)-1
         FROM tasks WHERE dismissed=0`).run(session)
     }
-    db.exec('PRAGMA user_version=25')
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('targets') WHERE name='level'").get())
+      db.exec("ALTER TABLE targets ADD COLUMN level TEXT NOT NULL DEFAULT 'standard' CHECK(level IN ('foundational','standard','exam'))")
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('card_links') WHERE name='sectionId'").get())
+      db.exec('ALTER TABLE card_links ADD COLUMN sectionId TEXT')
+    db.exec('PRAGMA user_version=26')
   })
   function makeHistoryFts(handle: typeof db) {
     try {
@@ -558,6 +562,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
             ...(kind ? [kind, b.parent, b.taskId, b.format] : []),
             ...(b.difficulty!==undefined?[b.difficulty]:[]),
             ...(b.targetIds !== undefined || b.courseId !== undefined ? [b.courseId, b.targetIds] : []),
+            ...(b.sectionId !== undefined ? [b.sectionId] : []),
             ...(carry ? [sourceId, carryAction] : []),
           ]),
         )
@@ -579,8 +584,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         if (active && db.prepare('SELECT 1 FROM study_cards WHERE blockId=?').get(active.id))
           fail(409, 'Return to the main chat first')
       }
-      const links = kind && (b.taskId !== undefined || b.courseId !== undefined || b.targetIds !== undefined)
-        ? cardLinks(db, { type: 'study-card', kind, topic: problem, taskId: b.taskId, courseId: b.courseId, targetIds: b.targetIds }, b.format === 'written' && !!b.taskId)
+      const links = kind && (b.taskId !== undefined || b.courseId !== undefined || b.targetIds !== undefined || b.sectionId !== undefined)
+        ? cardLinks(db, { type: 'study-card', kind, topic: problem, taskId: b.taskId, courseId: b.courseId, sectionId: b.sectionId, targetIds: b.targetIds }, b.format === 'written' && !!b.taskId)
         : undefined
       if (b.taskId) {
         const target = db
@@ -627,7 +632,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
           'INSERT INTO study_cards(blockId,parentId,afterOrdinal,kind,sourceBlockId,carryAction) SELECT ?,?,coalesce(max(ordinal),0),?,?,? FROM turns WHERE blockId=?',
         ).run(key, parent, kind, sourceId ?? null, carryAction === 'resume' || carryAction === 'adapt' ? carryAction : null, parent)
       if (resumed) db.prepare('UPDATE blocks SET assistanceUsed=1 WHERE id=?').run(key)
-      if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds))
+      if (links) db.prepare('INSERT INTO card_links VALUES(?,?,?,?)').run(key, links.courseId ?? null, JSON.stringify(links.targetIds), typeof b.sectionId === 'string' ? b.sectionId : null)
       if(kind)freezeCard(db,key,b.difficulty,problem,links?.targetIds??[],mode==='practice')
       return block(key)
     }),
@@ -739,7 +744,7 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
         insertCard.run(p.id, parentId, after, 'problem')
         insertPart.run(key, p.id, p.index)
         if (p.links.courseId !== undefined || p.links.targetIds.length)
-          db.prepare('INSERT INTO card_links VALUES(?,?,?)').run(
+          db.prepare('INSERT INTO card_links(blockId,courseId,targetIds) VALUES(?,?,?)').run(
             p.id,
             p.links.courseId ?? courseId ?? null,
             JSON.stringify(p.links.targetIds),
@@ -763,7 +768,11 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
       idle()
       const draft =
         b.draft === undefined && action !== 'edit' ? String(current.draft) : text(b.draft)
-      if (action === 'resume') pauseActive()
+      if (action === 'resume') {
+        const link = db.prepare('SELECT * FROM card_links WHERE blockId=?').get(key)
+        if (link) cardLinks(db,{type:'study-card',kind:'lesson',topic:'Resume',courseId:link.courseId??undefined,sectionId:link.sectionId??undefined,targetIds:JSON.parse(String(link.targetIds))})
+        pauseActive()
+      }
       const status = action === 'finish' ? 'finished' : action === 'pause' ? 'paused' : 'active'
       const activeSince =
         action === 'resume' ? clock() : status === 'active' ? current.activeSince : null

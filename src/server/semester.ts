@@ -3,6 +3,7 @@ import type { CourseView, Recommendation } from '../shared/curriculum.ts'
 import type { Plan } from '../shared/course-plan.ts'
 import { measuredMinutes } from './agenda.ts'
 import { courseView } from './curriculum.ts'
+import { cardLinks } from './card-links.ts'
 import type { ToolArtifact } from '../shared/chat.ts'
 import { taskState } from './today.ts'
 import { dayNumber, studyDayKey, studyDayStartHour, type TargetSchedule } from './reviews.ts'
@@ -68,6 +69,7 @@ export function planGuard(db: DatabaseSync, now: () => number, minutes: number) 
         })
         return subset.length ? { ...a, tasks: subset } : undefined
       }
+      try { cardLinks(db, a) } catch { omitted++; return }
       const ids = a.targetIds ?? [],
         r = ids.length ? byTarget.get(ids[0]) : undefined
       if (
@@ -133,7 +135,7 @@ export function candidates(
   const frontier = view.topics.findLastIndex((t) => t.pace && t.effective === 'included')
   for (const [index, t] of view.topics.entries()) {
     if (t.effective !== 'included') continue
-    const active = t.targets.filter((x) => skills.has(x))
+    const active = view.skills.filter((s) => t.targets.includes(s.id) && skills.has(s.id)).map(s=>s.id)
     if (!active.length && view.topics.some((child) => child.parent === t.id)) continue
     for (const target of active.length ? active : [undefined]) {
       const skill = target ? skills.get(target) : undefined
@@ -167,7 +169,7 @@ export function candidates(
                     : 'Transfer to an unfamiliar problem'
       const priority =
         (event ? 120 / (dayNumber(event.date) - today + 2) + (event.weight ?? 25) / 5 : 0) +
-        (due ? 30 : weak ? 25 : behind ? 20 : !schedule?.lastAt ? 10 : 0)
+        (due ? 230 : weak ? 125 : behind ? 20 : !schedule?.lastAt ? 10 : 0)
       const key = target ?? `section:${t.id}`
       if ((byKey.get(key)?.priority ?? -1) >= priority) continue
       byKey.set(key, {

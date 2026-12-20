@@ -84,6 +84,7 @@ export type CardOffer = {
   topic: string
   brief?: string
   courseId?: string
+  sectionId?: string
   targetIds?: string[]
   taskId?: string
   parts?: CardOfferPart[]
@@ -374,6 +375,7 @@ export function isToolArtifact(value: unknown): value is ToolArtifact {
     const base =
       (v.kind === 'lesson' || v.kind === 'problem' || v.kind === 'check') &&
       (v.courseId === undefined || (!!v.courseId && id(v.courseId))) &&
+      (v.sectionId === undefined || (!!v.courseId && !!v.sectionId && id(v.sectionId) && !v.parts)) &&
       (v.taskId === undefined || (v.kind !== 'lesson' && !!v.taskId && id(v.taskId))) &&
       targetsOk(v.targetIds) &&
       typeof v.topic === 'string' &&

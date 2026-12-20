@@ -30,6 +30,9 @@ export const failureModes = [
 ] as const
 export type FailureMode = (typeof failureModes)[number]
 
+export const skillLevels = ['foundational', 'standard', 'exam'] as const
+export type SkillLevel = (typeof skillLevels)[number]
+
 export type Target = {
   id: string
   courseId?: string
@@ -37,6 +40,7 @@ export type Target = {
   title: string
   action: string
   countsWhen: string
+  level: SkillLevel
   sourceFileId?: string
   sourcePage?: number
   createdAt: number

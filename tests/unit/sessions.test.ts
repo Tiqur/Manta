@@ -147,7 +147,7 @@ function addChild(
     .run(id, parentId, afterOrdinal, kind)
   if (targets)
     ctx.store.db
-      .prepare('INSERT INTO card_links VALUES(?,NULL,?)')
+      .prepare('INSERT INTO card_links(blockId,courseId,targetIds) VALUES(?,NULL,?)')
       .run(id, JSON.stringify(targets))
 }
 
