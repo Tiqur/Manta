@@ -40,7 +40,7 @@ app.addHook('onRequest', async (req, res) => {
     const timeout = AbortSignal.timeout(120000)
     await tutor(models,{provider,model,effort:effort ?? 'low',topic:'Course analysis',scratch:true,messages:[{role:'user',text:prompt}]},signal ? AbortSignal.any([signal,timeout]) : timeout,delta=>{result+=delta},()=>{})
     return result
-  })
+  },({provider,model})=>models.getModel(provider,model))
   const sessions = registerSessions(app, store.db, store.clock, store.atomic, store.workspace, {
     models,
     run: tutor,

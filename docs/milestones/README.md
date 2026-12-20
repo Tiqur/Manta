@@ -1,8 +1,10 @@
 # What to work on
 
-**Next implementation: [SK1a](skills.md#sk1a--prove-the-learning-loop-first) · prove the learning loop on one section.** [SK1–7 handoff](skills.md) is planned, not shipped. The learner should be able to study without maintaining a catalog, discover demands found only in exercises and get a fresh, delayed check of the full problem. Use one slice per assignment. SK6–7 extend the existing retention work in place.
+**[SK1–6](skills.md) implemented locally; independent review pending.** SK7 remains planned. Start with Courses → Curriculum → expand a section. Opening the section estimates mapping locally. Selecting Map skills sends the request; accepting a skill grants no credit.
 
-**Starter prompt for a fresh session:** “Implement SK1a only from `docs/milestones/skills.md`, including review identity and the first two subspaces fixture steps. Follow AGENTS.md and the verification section. Use mocked providers. Update the milestone index with results and remaining gaps, commit locally and stop before SK1b.”
+**Verification (2026-12-20):** `./scripts/study run build` and `./scripts/study test` passed (166 tests). `./scripts/study run test:e2e` passed 58/58; after adding local estimates, reran `-- --grep 'curriculum:'` (4/4). Scripted providers only. `tests/unit/library.test.ts`: 40-page mapping dispatched 1–14, 15–28, 29–40; cancel stopped after two requests; after failure and partial acceptance only 29–40 retried. `tests/unit/chat.test.ts`: homework suggestion → zero credit → first check → recorded question and dated review. `tests/e2e/personal.spec.ts`: one outline request, zero additional requests for the estimate, one mapping request; suggestion acceptance and Undo survived reload. No paid quality test, visual review or independent review. Full subspaces, semester, archive interruption and 58-row mobile acceptance matrices remain unverified.
+
+**Storage and entry points:** `src/server/study-store.ts` schema 26 adds `targets.level` (legacy standard) and nullable `card_links.sectionId`. Accepted page spans live in the curriculum document; `course_jobs` stores progress and checkpoints. See `course-build.ts`, `curriculum.ts`, `scope.ts`, `semester.ts`, `course-chat.ts`, `assessment.ts` and `src/client/{Curriculum,CourseReadiness,Settings,main}.tsx`. Check archive round trips and source restrictions before release. Estimates use approximate token counts plus output reserve; provider billing may differ.
 
 **MP4–6 independently reviewed (2026-12-16).** Fixed solution-derived target exposure in proposals and planning, partial-word search precedence, circular prerequisites, unconfirmed draft replacement and crowded-calendar feasibility truncation. Verified with unit and browser regressions; providers mocked. [Earlier reviews](review-mp1-3.md) cover session orchestration, M11e.4 and MP1–3.
 
@@ -23,13 +25,13 @@
 | [MP9d](course-intelligence.md#mp9d) | Conversational corrections, lecture pace and Undo | 47+ / 57+ | Implemented · scripted Orchestrator |
 | [MP9e](course-intelligence.md#mp9e) | Section-level skill mapping at study time | 47+ / 55+ | Implemented · stubbed extraction and card start |
 | [MP9f](course-intelligence.md#mp9f) | Adaptive cross-course planning and semester acceptance | 52+ / 60+ | Review blocked · work through the sequence below before release |
-| [SK1](skills.md#sk1) | 1a · One section → distinct exercise demands → correct assessment | 47+ / 57+ | Next · existing fields, one call, include acceptance P2 |
-| [SK1b](skills.md#sk1b--settings-and-layout) | Extraction model role and readable empty Readiness | 41+ / 52+ | Planned · settings, routing and layout only |
-| [SK2](skills.md#sk2) | Background analysis, visible progress, cancellation and restart | 47+ / 57+ | Planned · one-call baseline |
-| [SK3](skills.md#sk3) | Persist skill criteria and level; scope guards, progression and difficulty | 47+ / 57+ | Planned · separate 3a–c; include both offer-time P1s |
-| [SK4](skills.md#sk4) | Resumable page coverage and exercise-family refinement | 47+ / 57+ | Planned · extend SK1a to longer sections |
-| [SK5](skills.md#sk5) | Existing-course hierarchy, Curriculum controls and Readiness launchpad | 41+ / 55+ | Planned · test the already-accepted flat outline |
-| [SK6](skills.md#sk6) = [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Chat corrections, homework → linked skill → first cold check | 47+ / 57+ | Planned · include quote P1 and zero mapped skills |
+| [SK1](skills.md#sk1) | 1a · One section → distinct exercise demands → correct assessment | 47+ / 57+ | Implemented · scripted proposals |
+| [SK1b](skills.md#sk1b--settings-and-layout) | Extraction model role and readable empty Readiness | 41+ / 52+ | Implemented · visual review pending |
+| [SK2](skills.md#sk2) | Background analysis, visible progress, cancellation and restart | 47+ / 57+ | Implemented · SQLite checkpoints |
+| [SK3](skills.md#sk3) | Persist skill criteria and level; scope guards, progression and difficulty | 47+ / 57+ | Implemented · scope regressions covered |
+| [SK4](skills.md#sk4) | Resumable page coverage and exercise-family refinement | 47+ / 57+ | Implemented · 40-page regression |
+| [SK5](skills.md#sk5) | Existing-course hierarchy, Curriculum controls and Readiness launchpad | 41+ / 55+ | Implemented · local regroup preview |
+| [SK6](skills.md#sk6) = [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Chat corrections, homework → linked skill → first cold check | 47+ / 57+ | Implemented · no-file path tested |
 | [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate theorem demands, full solutions and transfer; protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
 | [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Weekly cumulative work, harder unseen problems and pre-exam retests | 52+ / 57+ | Planned · daily review advice exists |
 | [MP9f.4](retention.md#mp9f4--one-review-dashboard) | All-course review schedule and skill breakdown | 41+ / 55+ | Planned · per-course Readiness exists |

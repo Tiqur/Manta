@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import {registerPlans,type Compile} from './course-plan.ts'
 import {registerCurriculum,restoreEdit,restoreOutline} from './curriculum.ts'
-import {registerBuild} from './course-build.ts'
+import {registerBuild,type CourseModel} from './course-build.ts'
 import { CHAT_UPLOADS_COURSE, type SearchHit } from '../shared/chat.ts'
 import type { registerStudy } from './study-store.ts'
 
@@ -122,7 +122,7 @@ async function extract(
   }
 }
 
-export function registerLibrary(app: FastifyInstance, dir: string, store: Store, convert?: Convert, compile?:Compile) {
+export function registerLibrary(app: FastifyInstance, dir: string, store: Store, convert?: Convert, compile?:Compile, modelFor?:CourseModel) {
   const db = store.db
   const filesDir = join(dir, 'files')
   mkdirSync(filesDir, { recursive: true, mode: 0o700 })
@@ -146,7 +146,7 @@ export function registerLibrary(app: FastifyInstance, dir: string, store: Store,
   const sources = registerSources(app, db, filesDir, atomic, indexPages, indexPage, convert)
   const restorePlan=registerPlans(app,db,atomic,compile)
   registerCurriculum(app,db,atomic,store.clock)
-  registerBuild(app,db,atomic,compile,store.clock)
+  registerBuild(app,db,atomic,compile,store.clock,modelFor)
   const effective = `SELECT coalesce(t.markdown,p.text) AS text,p.fileId,p.number FROM pages p
     JOIN files f ON f.id=p.fileId LEFT JOIN transcripts t USING(fileId,number)
     WHERE f.role!='solutions' AND f.courseId NOT IN (?,?)`

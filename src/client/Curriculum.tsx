@@ -11,6 +11,19 @@ const errorText = (e: unknown) =>
   (e as { body?: { message?: string } })?.body?.message ??
   'Could not save. Refresh and check your changes.'
 
+function MappingEstimate({path,revision,choice,topic,revisit}:{path:string;revision:string;choice:Choice;topic:Item;revisit:boolean}) {
+  const [label,show]=useState('Checking pages locally…')
+  useEffect(()=>{
+    let current=true
+    show('Checking pages locally…')
+    void api(path+'/estimate',{...choice,revision,section:topic.id,revisit}).then(({calls,usd,gaps})=>{
+      if(current)show([`${calls} planned request${calls===1?'':'s'}`,usd===null?'Price unavailable':`Estimated $${Number(usd).toFixed(3)} with output reserve`,...gaps].join(' · '))
+    }).catch(e=>{if(current)show(errorText(e))})
+    return ()=>{current=false}
+  },[path,revision,choice.model,choice.provider,choice.effort,topic.id,revisit])
+  return <small>{revisit?'Rescan':'Remaining pages'} · {label}</small>
+}
+
 export function Curriculum({
   id,
   overview,
@@ -44,6 +57,7 @@ export function Curriculum({
   const path = `courses/${encodeURIComponent(id)}/curriculum`
   const [now, tick] = useState(Date.now)
   const [filter, setFilter] = useState('All')
+  const [expanded,expand]=useState<Record<string,boolean>>({})
   const [groups,regroup]=useState<{changes:Extract<Change,{op:'regroup'}>[];warnings:string[];revision:string}>()
   const job = data?.job
   const elapsed = job ? Math.max(0, Math.floor((now-job.progress.startedAt)/1000)) : 0
@@ -365,7 +379,7 @@ export function Curriculum({
     const edit = (fields: Omit<Extract<Change, { op: 'edit' }>, 'id' | 'op'>) =>
       change({ op: 'edit', id: t.id, ...fields })
     return (
-      <details id={`section-${t.id}`} open={focusSection===t.id || undefined} key={t.id} className={'courseTopic' + (t.parent ? ' nestedTopic' : '')}>
+      <details id={`section-${t.id}`} open={focusSection===t.id || undefined} onToggle={e=>{const open=e.currentTarget.open;expand(old=>({...old,[t.id]:open}))}} key={t.id} className={'courseTopic' + (t.parent ? ' nestedTopic' : '')}>
         <summary>
           <Prose text={t.title} />
           <small>
@@ -430,6 +444,10 @@ export function Curriculum({
                 </button>
                 {!!skills.length && <button disabled={!choice.model || t.stale || view.running} onClick={()=>analyze(t.id,false,true)}>Check for missing skills</button>}
                 <small>{file.name} pp. {t.source?.from}–{t.source?.to} · up to 6 model requests · {choice.provider} / {choice.model} · {choice.effort} effort. Provider rates apply.</small>
+                {expanded[t.id] && choice.model && !view.running && !t.stale && <>
+                  <MappingEstimate path={path} revision={view.revision} choice={choice} topic={t} revisit={t.detail==='mapped'}/>
+                  {!!skills.length && t.detail!=='mapped' && !!t.covered?.length && <MappingEstimate path={path} revision={view.revision} choice={choice} topic={t} revisit/>}
+                </>}
               </>
             )}
           </div>

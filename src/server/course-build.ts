@@ -24,6 +24,9 @@ type Request = Choice & {
   local?: boolean
   revisit?: boolean
 }
+export type CourseModel = (choice:Choice)=>{contextWindow:number;maxTokens:number;cost?:{input:number;output:number}}|undefined
+const inputTokens=(text:string)=>Math.ceil(Buffer.byteLength(text)/3)+3500
+const outputReserve=(model:ReturnType<CourseModel>)=>Math.min(8192,model?.maxTokens??8192)
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const short = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 200
 const boilerplate = /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledg(?:e)?ments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
@@ -34,6 +37,7 @@ async function analyze(
   b: Request,
   compile?: Compile,
   progress?: (state: Partial<JobProgress>, checkpoint?: Analysis) => void,
+  model?:ReturnType<CourseModel>,
 ): Promise<Analysis> {
   const view = courseView(db, id)
   check(view.revision === b.revision, 'Refresh before analysis', 409)
@@ -92,7 +96,7 @@ async function analyze(
       for (const row of rows) {
         const text = String(row.body)
         if (!b.revisit && section?.covered?.some((r) => r.file === f.id && r.stamp === f.stamp && Number(row.page) >= r.from && Number(row.page) <= r.to)) continue
-        if (text.length > 42000) result.gaps.push(`Page ${row.page} exceeds the excerpt budget.`)
+        if (inputTokens(text)+outputReserve(model) > (model?.contextWindow??48000)) result.gaps.push(`Page ${row.page} exceeds the model context budget.`)
         else if (text.trim()) excerpts.push({ file: f.id, page: Number(row.page), text })
       }
       continue
@@ -170,7 +174,7 @@ async function analyze(
          earlierSkills: focused ? result.skills.map((s) => s.title) : undefined,
          excerpts: batch,
       })
-    check(!focused || prompt.length <= 96000,'The section context is too large. Narrow the source range or map manually.')
+    check(!focused || inputTokens(prompt)+outputReserve(model)<=(model?.contextWindow??48000),'The section context is too large. Narrow the source range or map manually.')
     progress?.({stage:'extracting',chunk:index+1,total:Math.min(6,chunks.length),label:section ? `Mapping skills · ${section.title} · ${index + 1}/${Math.min(6, chunks.length)} · ${pages}` : 'Analyzing outline'},index ? result : undefined)
     result.dispatches++
     let raw: string
@@ -337,6 +341,7 @@ export function registerBuild(
   atomic: <T>(fn: () => T) => T,
   compile?: Compile,
   clock = Date.now,
+  modelFor?:CourseModel,
 ) {
   const path = '/api/courses/:id/curriculum/'
   const active = new Map<string, AbortController>()
@@ -346,6 +351,21 @@ export function registerBuild(
     active.clear()
   })
   type Params = { id: string }
+  app.post<{Params:Params;Body:Request}>(path+'estimate',async req=>{
+    const b=req.body
+    check(short(b.section)&&short(b.model)&&providers.includes(b.provider))
+    const model=modelFor?.(b)
+    let input=0, calls=0
+    // Run the same page packing and prompt validation with a local counter.
+    // Never pass the provider callback or write a job from this endpoint.
+    const scan=await analyze(db,req.params.id,{...b,local:false,notes:'',key:'estimate'},async(_,prompt)=>{
+      input+=inputTokens(prompt);calls++
+      return '{"skills":[],"complete":true}'
+    },undefined,model)
+    const cost=model?.cost
+    const usd=cost && (cost.input>0||cost.output>0) ? (input*cost.input+calls*outputReserve(model)*cost.output)/1e6:null
+    return {calls,usd,gaps:scan.gaps}
+  })
   app.get<{Params:Params}>(path+'regroup',req=>{
     const view=courseView(db,req.params.id,clock())
     const changes:Change[]=[], warnings:string[]=[]
@@ -424,7 +444,7 @@ export function registerBuild(
           const result = await analyze(db, id, b, compile && ((choice, prompt) => {
             current()
             return compile(choice, prompt, controller.signal, ()=>report({dispatches:progress.dispatches+1}))
-          }),report)
+          }),report,modelFor?.(b))
           current()
           db.prepare("UPDATE course_jobs SET result=?,state='ready' WHERE courseId=? AND key=? AND state='running'")
             .run(JSON.stringify(result), id, b.key)
