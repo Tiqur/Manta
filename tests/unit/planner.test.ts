@@ -437,6 +437,7 @@ describe('agentic session planner', () => {
       })
       expect(coverage.courses[0].priorityTargets[0]).toMatchObject({
         targetId: first.id,
+        ...ctx.store.db.prepare('SELECT action,countsWhen,level FROM targets WHERE id=?').get(first.id),
         section: 'Eigenvalues',
         lastFailureMode: 'proof_gap',
         due: true,

@@ -7,6 +7,9 @@ import { diagnoseStudyCardLinks } from './card-links.ts'
 import type { CoverageCounts as CoverageSplit, CoverageWithBuckets } from '../shared/readiness.ts'
 
 type TargetRow = {
+  action: string
+  countsWhen: string
+  level: string
   id: string
   courseId: string | null
   kind: string
@@ -31,6 +34,9 @@ type CoverageCounts = {
 type CountedFailure = { mode: string; count: number }
 
 type PriorityTarget = {
+  action: string
+  countsWhen: string
+  level: string
   examBand?:string
   targetId: string
   title: string
@@ -125,7 +131,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
   const targets = (
     db
       .prepare(
-        `SELECT g.id,g.courseId,g.kind,g.title,g.sourceFileId,g.sourcePage,f.name AS sourceName
+        `SELECT g.id,g.courseId,g.kind,g.title,g.action,g.countsWhen,g.level,g.sourceFileId,g.sourcePage,f.name AS sourceName
          FROM scoped_targets g LEFT JOIN files f ON f.id=g.sourceFileId AND f.role!='solutions'
          WHERE coalesce(g.excluded,0)=0 AND (g.sourceFileId IS NULL OR f.id IS NOT NULL)
          ORDER BY coalesce(g.courseId,''), g.kind, g.title, g.id`,
@@ -184,6 +190,9 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
         examBand:schedule?.readiness?.band??'unknown',
         targetId: target.id,
         title: target.title,
+        action: target.action,
+        countsWhen: target.countsWhen,
+        level: target.level,
         kind: target.kind,
         section,
         status: schedule?.status ?? 'untested',

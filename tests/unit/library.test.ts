@@ -7,8 +7,8 @@ import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { courseContext, type Compile } from '../../src/server/course-plan.ts'
 import { blankEvent } from '../../src/shared/course-plan.ts'
-import { visionModel } from '../../src/shared/sources.ts'
-import { visionConversion, type Convert } from '../../src/server/transcribe.ts'
+import { visionModel, visionModels } from '../../src/shared/sources.ts'
+import { rasterSession, visionConversion, type Convert } from '../../src/server/transcribe.ts'
 
 function makePdf(text: string, count = 1) {
   const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`
@@ -1080,6 +1080,21 @@ test('course PDF beyond old 32 MB cap extracts and indexes', async () => {
   } finally {
     await app.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an empty PDF render never goes to paid transcription', async ({ onTestFinished }) => {
+  const send = vi.fn()
+  vi.stubGlobal('fetch', send)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const convert = visionConversion({ read: async () => ({ type: 'api_key', key: 'fixture' }) } as never)
+  const bytes = makePdf('')
+  const doc = rasterSession(bytes, 'pdf')
+  try {
+    await expect(convert(bytes, 'pdf', 1, new AbortController().signal, visionModels[0], doc)).rejects.toThrow('Blank PDF render')
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    await doc.close()
   }
 })
 

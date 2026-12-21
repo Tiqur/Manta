@@ -7,11 +7,21 @@ node scripts/book-eval.mjs ~/Downloads/Fraleigh_Abstract_Algebra_with_toc.pdf \
   '11-19:0 Sets and Relations' '20-29:1 Introduction and Examples' '29-37:2 Binary Operations'
 ```
 
-Inspect `input.json` (especially the actual detected outline) and `pixels.json` in the printed private temp directory. The runner uploads the full file locally and supplies hand-checked sections, so score automatic outline detection separately. Overlap is intentional: page 29 contains the last exercise of section 1 and the start of 2. Page 37 also starts section 3; check for leakage. Stock rendering failing is a result. For a **separate diagnostic**, append `--wasm` to inject the installed PDF.js decoder path in this process only. Even a genuine blank page stops this runner; inspect and exclude it before proceeding.
+Inspect `input.json` (especially the actual detected outline) and `pixels.json` in the printed private temp directory. The runner uploads the full file locally and supplies hand-checked sections, so score automatic outline detection separately. Overlap is intentional: page 29 contains the last exercise of section 1 and the start of 2. Page 37 also starts section 3; check for leakage. PDF.js decoder assets are now configured in the app. Even a genuine blank page stops this runner; inspect and exclude it before proceeding.
 
 Only with explicit authorization for that book and budget, add `--env-file=.env` **before** the script name and `--paid-usd 2` **after** the ranges (substitute the authorized limit). This sends selected page images and text to OpenRouter. DeepSeek V4.1 Flash 1214, low extraction effort. Each invocation starts fresh. The runner reserves $0.35 per concurrent request at fixed price ceilings and reconciles against returned usage; missing usage keeps the reservation. Allow room for three simultaneous pages. The script retries incomplete vision only while making progress, up to four attempts total. It uses the library's Fastify preparation routes, vision conversion and tutor runtime, with its own extraction callback mirroring `src/server/index.ts` and a 16K generation cap. It does not test browser behavior, acceptance, tutor delivery, grading or retention.
 
 Keep `study.sqlite` (see `transcripts`), `result.json` (`proposal.batch`), `calls.json` and per-attempt quotes private. Delete the temporary folder when finished; it includes the source book. Don't commit transcripts, PDFs, or credentials.
+
+## Live question and grading probes
+
+With separate authorization for generated questions and synthetic grading, inspect `result.json` and select zero-based `batch:skill` pairs (indices change each run). Example:
+
+```sh
+node --env-file=.env scripts/book-eval.mjs --probes /path/to/result.json 0:29 1:20 2:19 --paid-usd 0.40
+```
+
+Each probe seeds one skill in a temporary course, gives the planner a minimal dossier and real coverage tools, records the offered card, sends an unsupported argument to a matching standalone problem and separately starts a linked lesson with a flawed follow-up. Inspect `probes.json`: verify the link and difficulty, solve the actual question, check the response and `observations`, then inspect the guided step and repair. For positive controls repeat with `--answers /path/to/answers.json`, a JSON object keyed by those same selectors with `{ "question": "exact generated topic", "text": "independently written proof" }` per key. Each invocation has a fresh budget. These probes exercise the tutor runtime and Fastify block/chat paths with synthetic work, not a full timed exam or browser session.
 
 ## Review protocol
 
@@ -49,3 +59,9 @@ After the second resume, all 27 pages were ready. Six analysis calls produced 88
 | 2 | 28 | yes | 11/13 | No requirement to justify how associativity forces missing entries. Ex.15 is already valid with permuted variable names, but criterion asks for correction. Two rows teach section 3 from page 37. |
 
 The map distinguishes verifying a supplied relation from constructing a bijection, and completing a symmetric table from using associativity. It includes the moves behind all three fresh probes (bijection in both directions, order obstruction, associative rearrangement), but the criteria are tied to the source examples. For example the order criterion specifically demands order 6 and image 4; the fresh test needs order 12 versus order 3 for 8 modulo 12. Keep those numbers in evidence, require a general order comparison in the skill. Check with actual new problems before using these results to infer readiness.
+
+## Live follow-up — Fraleigh, December 2026
+
+- With decoder assets configured, 27/27 pages transcribed in one run. Three complete proposals (39/26/21). The page 19 sign error recurred despite a stronger transcription prompt. The first revision fixed the complex-root criterion and removed adjacent section 3 skills, but missed distinct matrix and function demands. After a further exercise-audit instruction, reran section 2 alone: 30 skills, including both demands, explicit justification for forced entries, and acceptance of renamed variables. One vision retry. No full 34-family rescore after that adjustment.
+- Before: one cold question supplied the very map to be constructed, another changed the meaning of U and allowed a shortcut by cardinality. After: three independently solved generated problems tested subset/indicator bijections with a fixed subset, isomorphisms of eighteenth roots of unity, and functions commuting with every real self-map. All three unsupported arguments were marked missed. All three correct proofs were recorded correct and independent, including a collision argument instead of a prescribed order computation.
+- A guided feedback turn incorrectly denied that a counterexample disproves a universal. After explicit quantifier guidance the focused retest correctly distinguished confirming and refuting instances. The guided tutor still used modular units for U instead of roots of unity in the isolated course. This is a different valid exercise, but not faithful course notation. The probes do not include the original textbook in the temporary course. Test with full source context before assuming real-course fidelity.

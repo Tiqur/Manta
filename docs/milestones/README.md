@@ -1,5 +1,7 @@
 # What to work on
 
+**Live skills benchmark (2026-12-20):** [Fraleigh 0–2 results and reusable runner](../book-eval.md). Decoder, extraction, planner criteria and tutor prompts updated. Three generated exam-style questions tested with valid and invalid proofs; guided feedback tested separately. Build and 203 unit tests passed. Check transcription signs and course notation on other books before generalizing. Timed exam delivery and delayed learning remain untested.
+
 **[SK1–6 correctness review](review-sk1-6.md) · fixes implemented.** All seven P1 and three P2 regressions pass in `tests/unit/skills.test.ts` (15 cases including controls). Next: independent verification of the fixes and exercise-demand quality on real coursework before SK7. Visual review remains opt-in.
 
 **Verification (2026-12-20):** After the review fixes, `./scripts/study run build` passed, `./scripts/study test` passed (181 tests, 22 files), and `./scripts/study run test:e2e` passed 59/59. The fix suite covers the ten reproduced failures plus distinct same-title demands, an interior skipped page, and manual section resolution. Scripted providers only; real extraction quality and the opt-in visual review remain pending.

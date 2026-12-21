@@ -2,7 +2,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
 import Fastify from 'fastify'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
@@ -10,41 +9,28 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 process.umask(0o077)
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { 'paid-usd': { type: 'string' }, wasm: { type: 'boolean' } },
+  options: {
+    'paid-usd': { type: 'string' },
+    probes: { type: 'boolean' },
+    answers: { type: 'string' },
+  },
 })
 const [pdf, ...ranges] = positionals
 if (!pdf || !ranges.length)
-  throw Error(
-    'Usage: node scripts/book-eval.mjs book.pdf "11-19:Sets" [...] [--wasm] [--paid-usd 2]',
-  )
-const sections = ranges.map((range) => {
-  const m = /^(\d+)-(\d+):(.+)$/.exec(range)
-  if (!m || +m[1] < 1 || +m[2] < +m[1]) throw Error(`Invalid range: ${range}`)
-  return { from: +m[1], to: +m[2], title: m[3] }
-})
+  throw Error('Usage: node scripts/book-eval.mjs book.pdf "11-19:Sets" [...] [--paid-usd 2]')
+const sections = values.probes
+  ? []
+  : ranges.map((range) => {
+      const m = /^(\d+)-(\d+):(.+)$/.exec(range)
+      if (!m || +m[1] < 1 || +m[2] < +m[1]) throw Error(`Invalid range: ${range}`)
+      return { from: +m[1], to: +m[2], title: m[3] }
+    })
 const budget = Number(values['paid-usd'] ?? 0)
 if (!Number.isFinite(budget) || budget < 0) throw Error('Invalid budget')
 const dir = mkdtempSync(join(tmpdir(), 'manta-book-'))
 console.log('Private results:', dir)
 const save = (name, data) => writeFileSync(join(dir, name), JSON.stringify(data, null, 2))
 
-// Diagnostic only. Stock runs must reproduce missing-decoder failures.
-if (values.wasm) {
-  const wasm = new URL('../node_modules/pdfjs-dist/wasm/', import.meta.url).pathname
-  registerHooks({
-    load(url, ctx, next) {
-      const result = next(url, ctx)
-      if (!url.endsWith('/server/transcribe.ts')) return result
-      const source = String(result.source).replaceAll(
-        'pdf.getDocument({ data:',
-        `pdf.getDocument({ wasmUrl: ${JSON.stringify(wasm)}, data:`,
-      )
-      if (source === String(result.source))
-        throw Error('Decoder override no longer matches; check stock renderer')
-      return { ...result, source }
-    },
-  })
-}
 const { rasterSession, visionConversion } = await import('../src/server/transcribe.ts')
 const { registerStudy } = await import('../src/server/study-store.ts')
 const { registerLibrary } = await import('../src/server/library.ts')
@@ -88,7 +74,157 @@ globalThis.fetch = async (url, options) => {
   save('calls.json', calls)
   return response
 }
+// One isolated course per skill. Use real planner tools and block/chat routes.
+async function probe(models, tutor) {
+  const { registerChat } = await import('../src/server/chat.ts')
+  const { makePlanningTools } = await import('../src/server/planning-tools.ts')
+  const batch = JSON.parse(readFileSync(pdf, 'utf8')).proposal.batch
+  const answers = values.answers && JSON.parse(readFileSync(values.answers, 'utf8'))
+  const choice = { provider: 'openrouter', model, effort: 'low' }
+  const results = []
+  for (const key of ranges) {
+    if (!/^\d+:\d+$/.test(key)) throw Error('Expected batch:skill (zero-based)')
+    const [i, j] = key.split(':').map(Number)
+    const skill = batch[i].skills[j]
+    const d = mkdtempSync(join(dir, 'probe-')),
+      server = Fastify(),
+      dbStore = registerStudy(server, d)
+    try {
+      registerChat(server, dbStore, models, tutor, registerLibrary(server, d, dbStore))
+      async function request(url, payload, method = payload ? 'POST' : 'GET') {
+        const r = await server.inject({ method, url: '/api/' + url, payload })
+        if (r.statusCode >= 300) throw Error(r.body.slice(0, 400))
+        return r
+      }
+      await request('courses', { id: 'book', title: 'Book evaluation' })
+      const path = 'courses/book/curriculum'
+      let view = (await request(path)).json()
+      for (const change of [
+        { op: 'add', title: 'Selected section' },
+        {
+          op: 'skill',
+          skill: {
+            title: skill.title,
+            kind: skill.kind,
+            countsWhen: skill.countsWhen,
+            level: skill.level,
+          },
+        },
+      ]) {
+        if (change.op === 'skill') change.id = view.topics[0].id
+        view = (
+          await request(path, { key: change.op, revision: view.revision, changes: [change] })
+        ).json()
+      }
+      const targetId = view.skills[0].id
+      dbStore.db.prepare('UPDATE targets SET action=? WHERE id=?').run(skill.action, targetId)
+      const record = { key, skill, targetId, cards: [] }
+      results.push(record)
+      if (!answers) {
+        await tutor(
+          models,
+          {
+            ...choice,
+            topic: 'Plan',
+            messages: [
+              {
+                role: 'user',
+                text: 'Start a single fresh standalone cold exam-level problem on the linked skill now, with no hints. Require justification.',
+              },
+            ],
+          },
+          AbortSignal.timeout(120000),
+          () => {},
+          () => {},
+          undefined,
+          {
+            dossier: JSON.stringify({ courseId: 'book', targetId, title: skill.title }),
+            planningTools: makePlanningTools(dbStore.db, dbStore.clock),
+            offerStudyCard: (card) => record.cards.push(card),
+          },
+        )
+        save('probes.json', results)
+      }
+      async function submit(id, lesson, question, text) {
+        const before = dbStore.db
+          .prepare('SELECT coalesce(max(rowid),0) n FROM observations')
+          .get().n
+        const parent = (await request('workspace')).json().active
+        await request('blocks', {
+          id,
+          mode: lesson ? 'learn' : 'practice',
+          title: 'Practice',
+          courseId: 'book',
+          targetIds: [targetId],
+          parent: parent?.id ?? null,
+          parentRevision: parent?.revision ?? null,
+          cardKind: lesson ? 'lesson' : 'problem',
+          problem: question,
+          draft: text,
+        })
+        const turn = {
+          ...choice,
+          turnId: id + '-send',
+          blockId: id,
+          text,
+          revision: 0,
+          intent: 'message',
+        }
+        await request('chat', turn)
+        const reply = (await request('chat', turn)).json()
+        record[id] = {
+          question,
+          text,
+          feedback: reply.text ?? reply.tutorText,
+          steps: reply.artifacts?.filter((a) => a.type === 'study-step'),
+          observations: dbStore.db
+            .prepare('SELECT outcome,help,reason FROM observations WHERE rowid>?')
+            .all(before),
+        }
+        save('probes.json', results)
+        let revision = 1
+        if (lesson) {
+          const mistake = 'I think checking one example proves it for every case.'
+          await request('blocks/' + id, { action: 'edit', revision, draft: mistake }, 'PATCH')
+          const follow = { ...turn, revision: 2, turnId: id + '-follow', text: mistake }
+          await request('chat', follow)
+          const response = (await request('chat', follow)).json()
+          record.repair = {
+            feedback: response.text ?? response.tutorText,
+            steps: response.artifacts?.filter((a) => a.type === 'study-step'),
+          }
+          revision = 3
+          save('probes.json', results)
+        }
+        await request('blocks/' + id, { action: 'finish', revision }, 'PATCH')
+      }
+      if (answers) {
+        const { question, text } = answers[key]
+        await submit('answer', false, question, text)
+      } else {
+        const card = record.cards[0]
+        if (card?.kind === 'problem' && card.targetIds?.includes(targetId))
+          await submit(
+            'wrong',
+            false,
+            card.topic,
+            'It holds by definition. I checked one example so this proves it in general.',
+          )
+        await submit(
+          'guided',
+          true,
+          skill.title,
+          'Start practice on this skill. Give me the first question.',
+        )
+      }
+      console.log(key, skill.title, total())
+    } finally {
+      await server.close()
+    }
+  }
+}
 async function run() {
+  if (values.probes && !budget) throw Error('Probes require an authorized --paid-usd budget')
   let convert, extract, lookup
   if (budget) {
     if (!process.env.OPENROUTER_API_KEY)
@@ -98,6 +234,7 @@ async function run() {
     const credentials = credentialStore(dir)
     const models = tutorModels(credentials)
     await models.refresh({ providers: ['openrouter'] })
+    if (values.probes) return probe(models, tutor)
     convert = visionConversion(credentials)
     lookup = (choice) => models.getModel(choice.provider, choice.model)
     extract = async (choice, prompt, signal, beforeSend) => {
@@ -143,7 +280,6 @@ async function run() {
     model,
     sections,
     budget,
-    wasm: !!values.wasm,
     source: outline?.source,
     outline: JSON.parse(outline?.sectionsJson ?? '[]'),
   })
