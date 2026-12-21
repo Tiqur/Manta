@@ -77,6 +77,8 @@ At 45 min/day with a cumulative exam on Feb 2, weight 50, day 28 reached 21 with
 
 **Report per run:** required families mapped / required, attempted / required, independent / required, distinct delayed successes / required; by-section first attempt day; untouched required items; overdue count, worst lateness and missed hard checks; minutes on new work, repair and review; unusable sessions and budget overruns. Show raw counts and denominators. Measure starts and full solutions separately. Simulated scores do not establish learning gains.
 
+**Handoff to LQ5:** use the [planning facts and worked examples](visual-study-planning.md#lq3-handoff) to freeze representative outputs and identify missing inputs. Show how to explain the next action, an omission, an overloaded week and useful optional work using the same planner. Keep unknowns explicit. LQ3 owns semantics and replay; LQ5 owns presentation.
+
 **Stop gate:** in the feasible control every required family gets its planned cold opportunity and a distinct delayed opportunity by the deadline. In the overloaded control disclose the shortfall and identify omissions; reach eligible later core material before the exam when a swap is feasible. No empty short session when a suitable task fits, no overruns, no evidence-policy regressions. Compare against baseline on every scenario; explicitly review any worsened lateness or lost required opportunity before adoption. A higher raw skill count alone cannot win.
 
 ## LQ4
@@ -97,7 +99,9 @@ Extend the existing `scripts/book-eval.mjs` probes only where needed. Follow one
 
 Dogfood the existing flow before proposing UI changes. In an isolated browser fixture: import → verify ranges → accept → plan 45 min → start → ask for help → Finish → next day check → miss → replan 15 min → return after a week → inspect readiness and challenge a grade. Repeat with a looming cumulative exam and an impossible budget. Inspect the actual Today list, queue, pinned question, feedback, course and calendar. Can the student tell **what to do, why now, what still needs proof and what will not fit** without maintaining the map? Count manual corrections, clicks before first work, unexplained repeats, contradictory dates and lost drafts. Record concrete friction before changing UI. Keep any fixes in separately scoped slices with browser regressions and visual fixtures per project rules.
 
-**Release note:** one before/after table, one full learner trace with exact dates, unresolved failures, cost and limitations. Separate deterministic correctness, scripted behavior, live model quality and actual delayed student outcomes. Only real delayed independent performance supports a learning claim. Revisit MP9f.4 and MP10 after this review.
+**Execution order:** follow [Visual study planning · LQ5a–e](visual-study-planning.md). Start with the walkthrough above. Prototype the connected Today, weekly outlook and course views using synthetic data; obtain owner approval before production UI. The approved slices deliver [MP9f.4](retention.md#mp9f4--one-review-dashboard) through the same views. Do not build a parallel dashboard.
+
+**Release note:** one before/after table, one full learner trace with exact dates, unresolved failures, cost and limitations. Separate deterministic correctness, scripted behavior, live model quality and actual delayed student outcomes. Only real delayed independent performance supports a learning claim. Revisit MP10 after this review.
 
 ## Agent handoff and cost discipline
 

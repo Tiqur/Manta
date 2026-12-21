@@ -54,6 +54,8 @@ One problem may test several **intended, observed** actions. A hint naming the t
 
 ## MP9f.4 · One review dashboard
 
+Deliver through [LQ5 visual study planning](visual-study-planning.md) after the LQ3 pacing gates. The schedule below supplies the brief Today summary, the Week view and course drill-down. Follow the clickable mockup approval gate there.
+
 Extend Courses with **Reviews → All courses** and a course filter; link directly from Readiness and the session briefing. Use the same server projection and existing evidence drill-down. The learner can ignore the dashboard and still get the same recommendations.
 
 - **Schedule:** overdue / today / next 7 days / later, plus first checks and unscheduled gaps. Show actual dates, course, demand, reason, expected minutes or unknown, and any assessment deadline. Distinguish review due dates, recommended work, accepted Session Plan items and fixed calendar commitments. Show all via paging, including deferred work. Don't invent future passes to fill a calendar.

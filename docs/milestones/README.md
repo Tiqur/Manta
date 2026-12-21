@@ -1,6 +1,6 @@
 # What to work on
 
-**Next milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md). Start with [LQ1: offline baseline](learning-quality.md#lq1).** Reproduce the evidence and pacing failures before changing behavior. Then work through SK7 and MP9f.3 under the LQ gates. Defer dashboard expansion, timed-exam features and unrelated UI work. This order supersedes older “next” notes below.
+**Next milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md). Start with [LQ1: offline baseline](learning-quality.md#lq1).** Reproduce the evidence and pacing failures before changing behavior. Then work through SK7 and MP9f.3 under the LQ gates. [Visual study planning](visual-study-planning.md) uses LQ3 facts and begins with an LQ5 walkthrough and clickable mockup. Defer production UI until mockup approval. This order supersedes older “next” notes below.
 
 **Live skills benchmark (2026-12-20):** [Fraleigh 0–2 results and reusable runner](../book-eval.md). Decoder, extraction, planner criteria and tutor prompts updated. Three generated exam-style questions tested with valid and invalid proofs; guided feedback tested separately. Build and 203 unit tests passed. Check transcription signs and course notation on other books before generalizing. Timed exam delivery and delayed learning remain untested.
 
@@ -41,8 +41,10 @@
 | [LQ1](learning-quality.md#lq1) | Freeze exercise demands, evidence cases and semester replay | 47+ / 57+ | Next · offline, no production edits |
 | [LQ2](learning-quality.md#lq2) · [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate demonstrated actions and protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
 | [LQ3](learning-quality.md#lq3) · [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Compare pacing policies, weekly cumulative work and pre-exam retests | 52+ / 60+ | Planned · compare before shipping |
-| [LQ4–5](learning-quality.md#lq4) | Verify teaching, assessment, actual learner flow and held-out results | 47+ / 60+ | Planned · release gate for MP9f, not timed exams |
-| [MP9f.4](retention.md#mp9f4--one-review-dashboard) | All-course review schedule and skill breakdown | 41+ / 55+ | Planned · per-course Readiness exists |
+| [LQ4](learning-quality.md#lq4) | Verify teaching, assessment and held-out results | 47+ / 60+ | Planned · generated practice, not timed exams |
+| [LQ5a](visual-study-planning.md#lq5a) | Learner walkthrough and clickable Today → Week → Course mockup | 47+ / 57+ | Planned · owner approval gate |
+| [LQ5b–d](visual-study-planning.md#lq5b) · [MP9f.4](retention.md#mp9f4--one-review-dashboard) | Today and optional work, weekly outlook, course progress and evidence | 47+ / 60+ | Planned · incremental delivery, one shared review schedule |
+| [LQ5e](visual-study-planning.md#lq5e) | Cross-surface reconciliation and student acceptance | 47+ / 60+ | Planned · release decision |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Started · isolated timed-answer transitions |
 
 **MP10 start (2026-12-17):** `src/server/sitting.ts` and `tests/unit/sitting.test.ts` exercise exact cutoff, serialized state recovery, stale saves/submits, duplicate submit and separate extension answers for a shared engine. No schema/archive changes or live routes. Pending: persistence and process restart tests, assistance locks, generation, grading and UI. `./scripts/study run build` passed, `./scripts/study test` 152/152, `./scripts/study run test:e2e` 48/48 (existing flows, mocked providers; no exam UI).
