@@ -624,7 +624,7 @@ export function parseVisuals(value: unknown): VisualSpec[] | undefined {
     return undefined
   }
 }
-export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean }
+export type Chat = Choice & { topic: string; messages: Message[]; scratch: boolean; systemPrompt?: string }
 export const legacyOpening = 'Begin the lesson on this block’s topic. Teach the first idea with a concrete worked example, then ask a short check for understanding. Keep the rest of the lesson interactive in this block. Do not present the check as evidence of independent mastery.'
 export const lessonOpening = 'Begin the lesson on this block’s topic. For practice, ask just the first problem without hints. For learning, teach one idea with a concrete example and ask a short check. Use set_study_step for the question.'
 export type Submission = Choice & {

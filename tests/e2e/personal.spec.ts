@@ -3352,7 +3352,7 @@ test('curriculum: analyze materials once, recover pending review, map and launch
     await expect(page.getByText(/1 planned request/)).toBeVisible()
     expect(requests).toEqual([[1,2,3]])
     await click('Map skills for study')
-    await expect(page.getByLabel('Skill title')).toHaveValue('Prove uniform convergence')
+    await expect(page.getByLabel('Skill', { exact: true })).toHaveValue('Prove uniform convergence')
     await click('Accept & start studying')
     await expect(page.getByRole('dialog',{name:'Courses'})).toHaveCount(0)
     expect((await app.inject('/api/workspace')).json().active.title).toBe('Prove uniform convergence')
@@ -3417,6 +3417,93 @@ test('curriculum: manual no-provider course, reload, exclude, Undo, start and pr
     expect((await app.inject('/api/blocks/'+parent)).json().draft).toBe('unfinished $x^2$')
     expect((await app.inject('/api/workspace')).json().active.title).toBe('Prove the uniform limit theorem')
   }finally{app.server.closeAllConnections();await app.close()}
+})
+
+test('curriculum: batch review saves successful sections and pre-fills failed ones for retry', async ({ page }) => {
+  const { app, url } = await setup(undefined, {
+    analyze: (prompt) => {
+      const body = JSON.parse(prompt.split('\n').at(-1)!)
+      if (body.section === 'Beta') throw Error('Model request timed out')
+      const title = body.section === 'Alpha' ? 'Use gamma' : 'Know gamma'
+      return JSON.stringify({
+        complete: true,
+        gaps: [],
+        skills: [
+          {
+            title,
+            action: title,
+            countsWhen: `Independently ${title.toLowerCase()}`,
+            kind: body.section === 'Alpha' ? 'procedure' : 'definition',
+            level: 'standard',
+            page: body.excerpts[0].page,
+          },
+        ],
+      })
+    },
+  })
+  try {
+    const course = await app.inject({
+      method: 'POST',
+      url: '/api/courses',
+      payload: { id: 'retry', title: 'Retry Batch' },
+    })
+    expect(course.statusCode, course.body).toBe(200)
+    const uploaded = await app.inject({
+      method: 'POST',
+      url: '/api/courses/retry/files?name=book.txt&role=textbook',
+      headers: { 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('Alpha content page\fBeta content page\fGamma content page'),
+    })
+    expect(uploaded.statusCode, uploaded.body).toBe(200)
+    const path = '/api/courses/retry/curriculum'
+    const before = (await app.inject(path)).json()
+    const file = before.files[0]
+    const add = await app.inject({
+      method: 'POST',
+      url: path,
+      payload: {
+        key: 'add',
+        revision: before.revision,
+        changes: [
+          { op: 'add', title: 'Alpha', source: { file: file.id, stamp: file.stamp, from: 1, to: 1 } },
+          { op: 'add', title: 'Beta', source: { file: file.id, stamp: file.stamp, from: 2, to: 2 } },
+          { op: 'add', title: 'Gamma', source: { file: file.id, stamp: file.stamp, from: 3, to: 3 } },
+        ],
+      },
+    })
+    expect(add.statusCode, add.body).toBe(200)
+    const added = add.json()
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto(url)
+    await page.getByRole('button', { name: 'Courses', exact: true }).click()
+    const drawer = page.getByRole('dialog', { name: 'Courses' })
+    const click = (name: string) => drawer.getByRole('button', { name, exact: true }).click()
+    await expect(drawer.getByLabel('Current course')).toContainText('Retry Batch')
+    await click('Course Map')
+    await click('Sections')
+    await click('Prepare skills')
+    for (const title of ['Alpha', 'Beta', 'Gamma'])
+      await drawer.getByRole('checkbox', { name: title }).check()
+    await click('Review estimate')
+    await click('Approve & start')
+    await expect(drawer.getByText('Review suggested skills')).toBeVisible({ timeout: 10000 })
+    await expect(drawer.getByText(/Extraction failed/)).toBeVisible()
+    await click('Retry failed sections')
+    await expect(drawer.getByText(/Saved the successful sections/)).toBeVisible()
+    await expect(drawer.getByRole('checkbox', { name: 'Beta' })).toBeChecked()
+    await expect(drawer.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked()
+    const after = (await app.inject(path)).json()
+    expect(after.skills.map((s: { title: string }) => s.title).sort()).toEqual([
+      'Know gamma',
+      'Use gamma',
+    ])
+    expect(after.topics.find((t: { id: string }) => t.id === added.topics[1].id).detail).not.toBe(
+      'mapped',
+    )
+  } finally {
+    app.server.closeAllConnections()
+    await app.close()
+  }
 })
 
 test('library: upload in Courses, tutor citation opens the document viewer', async ({ page }) => {

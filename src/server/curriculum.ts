@@ -325,6 +325,35 @@ export function courseView(
   return view
 }
 
+export type SkillApplySession = {
+  skillIds: Map<string, string>
+  prerequisites: PendingPrerequisite[]
+}
+export type PendingPrerequisite = { prerequisite: string; target: string }
+
+/** Resolve and insert prerequisite links after every proposed skill has a real target row. */
+export function finalizePrerequisites(
+  db: DatabaseSync,
+  session: SkillApplySession,
+  activeIds: Set<string>,
+  now: number,
+) {
+  for (const { prerequisite, target } of session.prerequisites) {
+    const prereqId = session.skillIds.get(prerequisite) ?? prerequisite
+    requireValid(
+      session.skillIds.has(prerequisite) || activeIds.has(prereqId),
+      'Choose a valid prerequisite for this skill.',
+    )
+    db.prepare("INSERT INTO target_links VALUES(?,?,'prerequisite',?,NULL,NULL,?)").run(
+      randomUUID(),
+      prereqId,
+      target,
+      now,
+    )
+  }
+  session.prerequisites = []
+}
+
 // Called inside the caller's SQLite transaction, including turn completion.
 export function applyCourse(
   db: DatabaseSync,
@@ -333,6 +362,7 @@ export function applyCourse(
   now: number,
   turnId?: string,
   analysis?: Analysis,
+  session?: SkillApplySession,
 ) {
   requireValid(
     label(body?.key) &&
@@ -374,6 +404,11 @@ export function applyCourse(
   }
   const notes: string[] = []
   const proposalIds = new Map(analysis?.topics.filter((t) => !t.existing).map((t) => [t.id, randomUUID()]))
+  const proposalSkillIds = session?.skillIds ?? new Map<string, string>()
+  const ownPrerequisites: PendingPrerequisite[] = []
+  for (const c of body.changes)
+    if (c.op === 'skill' && c.skill.id && !proposalSkillIds.has(c.skill.id))
+      proposalSkillIds.set(c.skill.id, randomUUID())
   for (const c of body.changes) {
     if (c.op === 'undo') {
       const edit = db
@@ -473,6 +508,7 @@ export function applyCourse(
         if (c.op === 'link') {
           requireValid(view.skills.some((s) => s.id === c.target))
           key = c.target
+          if (c.proposalId) proposalSkillIds.set(c.proposalId, key)
         } else {
           const s = c.skill
           requireValid(
@@ -493,7 +529,7 @@ export function applyCourse(
             s.page === undefined ||
               (r && Number.isSafeInteger(s.page) && s.page >= r.from && s.page <= r.to),
           )
-          key = randomUUID()
+          key = (s.id && proposalSkillIds.get(s.id)) || randomUUID()
           db.prepare(
             `INSERT INTO targets(id,courseId,kind,title,action,countsWhen,sourceFileId,sourcePage,createdAt,level,excluded) VALUES(?,?,?,?,?,?,?,?,?,?,0)`,
           ).run(
@@ -508,15 +544,9 @@ export function applyCourse(
             now,
             s.level ?? 'standard',
           )
-          if (s.prerequisite) {
-            requireValid(view.skills.some((x) => x.active && x.id === s.prerequisite))
-            db.prepare("INSERT INTO target_links VALUES(?,?,'prerequisite',?,NULL,NULL,?)").run(
-              randomUUID(),
-              s.prerequisite,
-              key,
-              now,
-            )
-          }
+          if (s.id) proposalSkillIds.set(s.id, key)
+          if (s.prerequisite)
+            (session?.prerequisites ?? ownPrerequisites).push({ prerequisite: s.prerequisite, target: key })
         }
         const linked = db.prepare(
           'INSERT OR IGNORE INTO section_targets(targetId,section,courseId,createdAt) VALUES(?,?,?,?)',
@@ -563,6 +593,13 @@ export function applyCourse(
     const mapped = spans.length === 1 && spans[0].from === source.from && spans[0].to === source.to
     topic.detail = mapped && !skipped.length && (analysis.complete || topic.detail === 'mapped') ? 'mapped' : 'partial'
   }
+  if (!session && ownPrerequisites.length)
+    finalizePrerequisites(
+      db,
+      { skillIds: proposalSkillIds, prerequisites: ownPrerequisites },
+      new Set(view.skills.filter((s) => s.active).map((s) => s.id)),
+      now,
+    )
   checkDoc(doc)
   db.prepare('INSERT OR REPLACE INTO curricula VALUES(?,?)').run(id, JSON.stringify(doc))
   const note = notes.join(' · ').slice(0, 500)

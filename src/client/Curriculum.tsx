@@ -12,11 +12,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
-import type { Analysis, Change, CourseView, Scope } from '../shared/curriculum.ts'
+import { MAX_ANALYSIS_GROUPS, type Analysis, type Change, type CourseView, type Scope, type Skill } from '../shared/curriculum.ts'
 import type { CardOffer, Choice } from '../shared/chat.ts'
 import { skillLevels, targetKinds } from '../shared/evidence.ts'
 import { api } from './api.ts'
 import { Prose } from './Prose.tsx'
+import { SkillReview } from './SkillReview.tsx'
 import {CourseMap} from './CourseMap.tsx'
 import {
   CURRICULUM_FILTERS,
@@ -353,11 +354,12 @@ export function Curriculum({
     }, actionKey)
   }
 
-  function accept(andStudy = false) {
+  function accept(andStudy = false, overrideSkills?: Skill[]) {
     if (!proposal) return
+    const payload = overrideSkills ? { ...proposal, skills: overrideSkills } : proposal
     void run(
       async () => {
-        const nextView: CourseView = await api(path + '/accept', proposal)
+        const nextView: CourseView = await api(path + '/accept', payload)
         set(nextView)
         review(undefined)
         const t = nextView.topics.find((x) => x.id === proposal.section)
@@ -579,7 +581,28 @@ export function Curriculum({
     </div>
   )
 
-  const preview = proposal && (
+  const preview = proposal?.section ? (
+    <SkillReview
+      key={proposal.key}
+      view={view}
+      proposal={proposal}
+      open={open}
+      busy={busy}
+      allowManualAdd={false}
+      accept={(sections) => accept(false, sections[0]?.skills ?? [])}
+      acceptAndStudy={start ? (sections) => accept(true, sections[0]?.skills ?? []) : undefined}
+      dismiss={() =>
+        void run(
+          async () => {
+            await api(path + '/dismiss', { key: proposal.key })
+            review(undefined)
+          },
+          'dismiss',
+          'Proposal discarded.',
+        )
+      }
+    />
+  ) : proposal && (
     <div
       id="course-analysis"
       className="courseBox courseProposal"
@@ -589,22 +612,10 @@ export function Curriculum({
       <div className="courseCardHead">
         <h3>Here’s what I understood</h3>
         <small className="courseMuted">
-          Review before saving ·{' '}
-          {proposal.section
-            ? `${proposal.skills.length} skills`
-            : `${proposal.topics.length} sections`}{' '}
-          · {proposal.dispatches} model calls · {proposal.gaps.length} gaps
+          Review before saving · {proposal.topics.length} sections · {proposal.dispatches} model
+          calls · {proposal.gaps.length} gaps
         </small>
       </div>
-      {proposal.section && (
-        <p className="courseMuted">
-          Validated pages: {proposal.ranges.map((r) => r.from).join(', ') || 'none'}. Scanning does
-          not establish mastery or guarantee coverage.
-        </p>
-      )}
-      {proposal.section && !proposal.skills.length && (
-        <p>No additions selected. Skipped skills remain unresolved.</p>
-      )}
       {proposal.gaps.map((g, i) => (
         <p key={i} className="courseGapItem">
           {g}
@@ -676,158 +687,18 @@ export function Curriculum({
           </small>
         </div>
       ))}
-      {!!proposal.skills.length && (
-        <p>{proposal.skills.length} selected · Skip any you don’t want to accept.</p>
-      )}
-      {Array.from(
-        Map.groupBy(proposal.skills, (s) =>
-          s.link || s.sharedTitle ? 'Review possible matches' : `${s.level} · ${s.kind}`,
-        ),
-      )
-        .sort(([a], [b]) =>
-          a.startsWith('Review')
-            ? -1
-            : b.startsWith('Review')
-              ? 1
-              : skillLevels.findIndex((l) => a.startsWith(l)) -
-                skillLevels.findIndex((l) => b.startsWith(l)),
-        )
-        .map(([group, skills]) => (
-          <fieldset key={group} className="courseSkillGroup">
-            <legend>
-              {group} ({skills.length})
-            </legend>
-            {skills.length > 1 && (
-              <button
-                type="button"
-                onClick={() =>
-                  review({
-                    ...proposal,
-                    skills: proposal.skills.filter((s) => !skills.includes(s)),
-                    complete: false,
-                  })
-                }
-              >
-                Skip group
-              </button>
-            )}
-            {skills.map((s) => (
-              <div key={s.id} className="row">
-                <input
-                  aria-label="Skill title"
-                  value={s.title}
-                  onChange={(e) =>
-                    review({
-                      ...proposal,
-                      skills: proposal.skills.map((a) =>
-                        a.id === s.id ? { ...a, title: e.target.value } : a,
-                      ),
-                    })
-                  }
-                />
-                <small>
-                  {s.kind} · {s.level} · p. {s.page}
-                </small>
-                <select
-                  aria-label={`Level for ${s.title}`}
-                  value={s.level ?? 'standard'}
-                  onChange={(e) => {
-                    const level = e.target.value
-                    review({
-                      ...proposal,
-                      skills: proposal.skills.map((a) => (a.id === s.id ? { ...a, level } : a)),
-                    })
-                  }}
-                >
-                  {skillLevels.map((level) => (
-                    <option key={level}>{level}</option>
-                  ))}
-                </select>
-                <details open={!!s.link || !!s.sharedTitle}>
-                  <summary>{s.link ? 'Link existing' : 'What counts'}</summary>
-                  {s.sharedTitle && (
-                    <p>
-                      “{s.sharedTitle}” already names a different check. Review the suggested title
-                      or link an existing skill.
-                    </p>
-                  )}
-                  <p>{s.evidence}</p>
-                  <select
-                    aria-label={`Link ${s.title}`}
-                    value={s.link ?? ''}
-                    onChange={(e) =>
-                      review({
-                        ...proposal,
-                        skills: proposal.skills.map((a) =>
-                          a.id === s.id ? { ...a, link: e.target.value || undefined } : a,
-                        ),
-                      })
-                    }
-                  >
-                    <option value="">Create new skill</option>
-                    {view.skills
-                      .filter((a) => a.active)
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.title}
-                        </option>
-                      ))}
-                  </select>
-                  {s.link ? (
-                    <p>Keep the existing skill and history.</p>
-                  ) : (
-                    (['action', 'countsWhen'] as const).map((field) => (
-                      <label key={field}>
-                        {field === 'action' ? 'Action' : 'Counts when'}
-                        <textarea
-                          maxLength={200}
-                          value={s[field] ?? ''}
-                          onChange={(e) =>
-                            review({
-                              ...proposal,
-                              skills: proposal.skills.map((a) =>
-                                a.id === s.id ? { ...a, [field]: e.target.value } : a,
-                              ),
-                            })
-                          }
-                        />
-                      </label>
-                    ))
-                  )}
-                </details>
-                <button
-                  type="button"
-                  onClick={() =>
-                    review({
-                      ...proposal,
-                      skills: proposal.skills.filter((a) => a.id !== s.id),
-                      complete: false,
-                    })
-                  }
-                >
-                  Skip
-                </button>
-              </div>
-            ))}
-          </fieldset>
-        ))}
       <div className="row">
         <button
           type="button"
           className="primary"
-          disabled={!proposal.section && !proposal.topics.length}
+          disabled={!proposal.topics.length}
           onClick={() => accept()}
         >
           {activeAction === 'accept' && (
             <LoaderCircle size={14} className="courseSpinIcon" aria-hidden="true" />
           )}
-          {proposal.section ? 'Accept skills' : 'Accept outline'}
+          Accept outline
         </button>
-        {proposal.section && start && (
-          <button type="button" disabled={!proposal.skills.length} onClick={() => accept(true)}>
-            Accept & start studying
-          </button>
-        )}
         <button
           type="button"
           onClick={() =>
@@ -1015,7 +886,7 @@ export function Curriculum({
               {file && !proposal && (
                 <div className="courseEstimateRow">
                   <small className="courseCostNote">
-                    {file.name} pp. {t.source?.from}–{t.source?.to} · up to 6 model requests ·{' '}
+                    {file.name} pp. {t.source?.from}–{t.source?.to} · up to {MAX_ANALYSIS_GROUPS} model requests ·{' '}
                     {choice.provider} / {choice.model} · {choice.effort} effort. Provider rates
                     apply.
                   </small>

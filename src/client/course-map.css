@@ -336,6 +336,118 @@
 .prep form button {
   color: var(--accent);
 }
+/* Unified skill review (batch course-map preparation and single-section scans). */
+.courseBox.skillReview {
+  width: 100%;
+  justify-items: stretch;
+  align-items: stretch;
+  min-width: 0;
+}
+.skillReview .prepPanel {
+  width: 100%;
+  box-sizing: border-box;
+}
+.skillReview > p,
+.skillReview > .skillReviewBanner {
+  width: 100%;
+  box-sizing: border-box;
+}
+.skillReview .prepSkill summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.skillReviewFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+.skillReviewFilters button {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--sub);
+  background: transparent;
+}
+.skillReviewFilters button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.skillReviewFilters button[aria-selected='true'] {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.skillReviewBanner {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+}
+.skillReviewBanner small {
+  color: var(--text);
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.skillReviewSourceActions {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.skillReviewPeek {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--study-border);
+  border-radius: 10px;
+  background: var(--study-bg);
+}
+.skillReviewPeek .mapLine strong {
+  font-size: 13px;
+  color: var(--study-text);
+}
+.skillReviewPeekBody {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.skillReviewFooter {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+@media (max-width: 550px) {
+  .skillReviewFilters button {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .skillReviewPeekBody {
+    max-height: 210px;
+  }
+}
 @media (max-width: 550px) {
   .prep .prepItem {
     display: grid;

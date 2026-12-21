@@ -4,13 +4,12 @@ import type { Choice } from '../shared/chat.ts'
 import type {
   CourseView,
   PreparationQuote,
-  Skill,
-  Analysis,
   PreparationStep,
 } from '../shared/curriculum.ts'
 import type { CourseReadiness, TargetReadiness } from '../shared/readiness.ts'
 import { api } from './api.ts'
 import { Prose } from './Prose.tsx'
+import { SkillReview } from './SkillReview.tsx'
 import { Toggle } from './PreparationPreview.tsx'
 import { buildCurriculumTree, type CourseTopic as Topic } from './curriculum-tree.ts'
 import './course-map.css'
@@ -131,248 +130,6 @@ function estimateDetails(quote: PreparationQuote) {
   )
 }
 
-type Row = Skill & { key: string; keep: boolean; section: string }
-function Review({
-  view,
-  proposal,
-  open,
-  accept,
-  dismiss,
-}: {
-  view: CourseView
-  proposal: Analysis
-  open: Props['open']
-  accept: (sections: { id: string; skills: Skill[] }[]) => void
-  dismiss: () => void
-}) {
-  const batch = proposal.batch!
-  const [rows, set] = useState<Row[]>(() =>
-    batch.flatMap((a) =>
-      a.skills.map((s) => ({ ...s, section: a.section!, key: s.id, keep: true })),
-    ),
-  )
-  const [confirm, ask] = useState(false)
-  const kept = rows.filter((r) => r.keep)
-  const titleSet = new Set(view.skills.map((s) => s.title.trim()))
-  const conflicts = new Set<string>()
-  for (const r of kept)
-    if (!r.link) {
-      if (titleSet.has(r.title.trim())) conflicts.add(r.key)
-      titleSet.add(r.title.trim())
-    }
-  function edit(key: string, fields: Partial<Row>) {
-    set(rows.map((r) => (r.key === key ? { ...r, ...fields } : r)))
-  }
-  return (
-    <>
-      <h2>Review suggested skills</h2>
-      <p>
-        Open a skill to check its source or edit it. New skills start untested. Save before leaving
-        to keep edits.
-      </p>
-      {proposal.gaps.map((g) => (
-        <p key={g}>{g}</p>
-      ))}
-      {batch.map((a) => {
-        const t = view.topics.find((t) => t.id === a.section)!,
-          group = rows.filter((r) => r.section === t.id)
-        return (
-          <div className="prepPanel" key={t.id}>
-            <div className="mapLine">
-              <strong>
-                <Prose text={t.title} />
-              </strong>
-              <small>{group.filter((r) => r.keep).length} selected</small>
-            </div>
-            {a.gaps.map((g, i) => (
-              <p key={i}>{g}</p>
-            ))}
-            {!group.length && <p>No new skills found. You can add one below.</p>}
-            {group.map((r) => (
-              <div className="prepSkill" key={r.key}>
-                <input
-                  type="checkbox"
-                  aria-label={`Keep ${r.title}`}
-                  checked={r.keep}
-                  onChange={(e) => edit(r.key, { keep: e.target.checked })}
-                />
-                <details>
-                  <summary>
-                    <Prose text={r.title || 'Name this skill'} /> {r.link && ' · Link existing'}
-                    {conflicts.has(r.key) && ' · Rename duplicate'}
-                  </summary>
-                  {r.page && t.source && (
-                    <button onClick={() => open(t.source!.file, r.page!)}>
-                      View source · p. {r.page}
-                    </button>
-                  )}
-                  <small>
-                    {r.kind.replace('_', ' ')}
-                    {r.prerequisite &&
-                      ` · Requires ${view.skills.find((s) => s.id === r.prerequisite)?.title}`}
-                  </small>
-                  {r.link ? (
-                    <p>{view.skills.find((s) => s.id === r.link)?.countsWhen}</p>
-                  ) : (
-                    <>
-                      <label>
-                        Skill
-                        <input
-                          maxLength={200}
-                          value={r.title}
-                          onChange={(e) => edit(r.key, { title: e.target.value })}
-                        />
-                      </label>
-                      {r.id && (
-                        <label>
-                          Task
-                          <input
-                            maxLength={200}
-                            value={r.action ?? ''}
-                            onChange={(e) => edit(r.key, { action: e.target.value })}
-                          />
-                        </label>
-                      )}
-                      <label>
-                        What counts
-                        <textarea
-                          maxLength={200}
-                          value={r.countsWhen ?? ''}
-                          onChange={(e) => edit(r.key, { countsWhen: e.target.value })}
-                        />
-                      </label>
-                      <label>
-                        Difficulty
-                        <select
-                          value={r.level}
-                          onChange={(e) => edit(r.key, { level: e.target.value })}
-                        >
-                          <option value="foundational">Foundational</option>
-                          <option value="standard">Standard</option>
-                          <option value="exam">Exam</option>
-                        </select>
-                      </label>
-                      {group.some((x) => x !== r && !x.link) && (
-                        <label>
-                          Merge into
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const other = group.find((x) => x.key === e.target.value)
-                              if (!other) return
-                              const title = `${other.title} / ${r.title}`,
-                                criteria = `${other.countsWhen ?? ''} ${r.countsWhen ?? ''}`.trim(),
-                                action = `${other.action ?? other.title} / ${r.action ?? r.title}`
-                              set(
-                                rows.map((x) =>
-                                  x === r
-                                    ? { ...r, keep: false }
-                                    : x === other
-                                      ? {
-                                          ...other,
-                                          title,
-                                          action,
-                                          countsWhen: criteria || undefined,
-                                          keep: true,
-                                        }
-                                      : x,
-                                ),
-                              )
-                            }}
-                          >
-                            <option value="">Choose another suggestion</option>
-                            {group
-                              .filter((x) => x !== r && !x.link)
-                              .map((x) => (
-                                <option key={x.key} value={x.key}>
-                                  {x.title}
-                                </option>
-                              ))}
-                          </select>
-                        </label>
-                      )}
-                    </>
-                  )}
-                </details>
-              </div>
-            ))}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const form = e.currentTarget,
-                  title = String(new FormData(form).get('skill')).trim()
-                if (title) {
-                  set([
-                    ...rows,
-                    {
-                      title,
-                      section: t.id,
-                      key: crypto.randomUUID(),
-                      kind: 'problem_family',
-                      level: 'standard',
-                      keep: true,
-                    },
-                  ])
-                  form.reset()
-                }
-              }}
-            >
-              <input
-                name="skill"
-                maxLength={200}
-                required
-                aria-label={`Missing skill for ${t.title}`}
-                placeholder="Add a missing skill…"
-              />
-              <button>Add</button>
-            </form>
-          </div>
-        )
-      })}
-      {conflicts.size > 0 && <p role="alert">Rename or uncheck duplicate skill titles.</p>}
-      {kept.some((s) =>
-        [s.title, s.action, s.countsWhen].some(
-          (v) => v !== undefined && (!v.trim() || v.length > 200),
-        ),
-      ) && <p role="alert">Keep each title, task and criterion between 1 and 200 characters.</p>}
-      <footer>
-        {confirm ? (
-          <>
-            <button onClick={() => ask(false)}>Keep review</button>
-            <button onClick={dismiss}>Discard suggestions</button>
-          </>
-        ) : (
-          <>
-            <button onClick={() => ask(true)}>Discard</button>
-            <button
-              className="primary"
-              disabled={
-                !!conflicts.size ||
-                kept.some((s) =>
-                  [s.title, s.action, s.countsWhen].some(
-                    (v) => v !== undefined && (!v.trim() || v.length > 200),
-                  ),
-                )
-              }
-              onClick={() =>
-                accept(
-                  batch.map((a) => ({
-                    id: a.section!,
-                    skills: kept.filter((r) => r.section === a.section),
-                  })),
-                )
-              }
-            >
-              {kept.length
-                ? `Accept ${kept.length} skill${kept.length === 1 ? '' : 's'}`
-                : 'Save scan without skills'}
-            </button>
-          </>
-        )}
-      </footer>
-    </>
-  )
-}
 
 export function CourseMap({ path, view, go, choice, study, open, block, refresh }: Props) {
   const [query, search] = useState(''),
@@ -848,11 +605,12 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                 </div>
               </>
             ) : proposal?.batch ? (
-              <Review
+              <SkillReview
                 key={proposal.key}
                 view={view}
                 proposal={proposal}
                 open={open}
+                busy={busy}
                 dismiss={() => dismiss(proposal.key)}
                 accept={(sections) =>
                   void run(async () => {
@@ -868,6 +626,25 @@ export function CourseMap({ path, view, go, choice, study, open, block, refresh 
                       ),
                     )
                     tell('Saved to your map. New skills start untested.')
+                  })
+                }
+                retryFailed={(sections, failedIds) =>
+                  void run(async () => {
+                    await send('accept', { key: proposal.key, sections })
+                    await refresh()
+                    search('')
+                    choose(failedIds)
+                    expand(
+                      Object.fromEntries(
+                        included.map((g) => [
+                          g.root.id,
+                          g.items.some((t) => failedIds.includes(t.id)),
+                        ]),
+                      ),
+                    )
+                    tell(
+                      `Saved the successful sections. Review the estimate to retry ${failedIds.length} failed section${failedIds.length === 1 ? '' : 's'}.`,
+                    )
                   })
                 }
               />

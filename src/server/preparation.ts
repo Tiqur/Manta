@@ -17,9 +17,11 @@ import {
   applyCourse,
   courseRevision,
   courseView,
+  finalizePrerequisites,
   inventory,
   readOutline,
   requireValid as check,
+  type SkillApplySession,
 } from './curriculum.ts'
 
 type Sources = ReturnType<typeof registerSources>
@@ -307,8 +309,12 @@ export function registerPreparation(
       ).run(revision, JSON.stringify(durable), id, key)
       emit()
     }
-    let wake: (() => void) | undefined
-    signal.addEventListener('abort', () => wake?.(), { once: true })
+    const waiters = new Set<() => void>()
+    const wakeAll = () => {
+      for (const wake of [...waiters]) wake()
+      waiters.clear()
+    }
+    signal.addEventListener('abort', wakeAll, { once: true })
     active.set(key, {
       id,
       controller,
@@ -320,7 +326,7 @@ export function registerPreparation(
           prep.activity = { state: 'paused', label: 'Paused between steps', ...(section ? { section } : {}) }
         else if (progress.stage === 'extracting')
           prep.activity = { state: 'idle', label: 'Resuming the next step', ...(section ? { section } : {}) }
-        if (!paused) wake?.()
+        if (!paused) wakeAll()
         report()
       },
     })
@@ -333,7 +339,11 @@ export function registerPreparation(
       }
       while (prep.paused) {
         await new Promise<void>((resolve) => {
-          wake = resolve
+          const resume = () => {
+            waiters.delete(resume)
+            resolve()
+          }
+          waiters.add(resume)
         })
         signal.throwIfAborted()
       }
@@ -481,16 +491,25 @@ export function registerPreparation(
               revision = courseRevision(db, id)
               prep.done++
               prep.visionDone++
-              prep.activity = {
-                state: 'idle',
-                label: 'Saved page transcript; getting the next step ready',
-              }
-              if (prep.visionDone === visionCount)
+              if (prep.visionDone === visionCount) {
                 move(
                   visionStep,
                   'done',
                   `${visionCount} missing page${visionCount === 1 ? '' : 's'} transcribed`,
                 )
+                prep.activity = {
+                  state: 'idle',
+                  label: 'Saved page transcript; getting the next step ready',
+                }
+              } else {
+                prep.activity = {
+                  state: 'waiting',
+                  label: `Transcribing missing pages · ${prep.visionDone}/${visionCount} saved`,
+                  request: 'Waiting for vision transcription',
+                  startedAt: prep.activity.startedAt ?? clock(),
+                  ...(prep.activity.section ? { section: prep.activity.section } : {}),
+                }
+              }
               report()
             },
           },
@@ -507,68 +526,106 @@ export function registerPreparation(
         progress.stage = 'extracting'
         prep.activity = { state: 'idle', label: 'Preparing the pages for skill analysis', section }
         move(analysisStep, 'running', 'Preparing pages for analysis')
-        const result = await analyze(
-          db,
-          id,
-          { ...choice, notes: '', revision, key, section },
-          async (c, prompt, _activitySignal, _allowed, active) => {
-            await gate()
-            check(++calls <= quote.calls, 'Request limit reached')
-            progress.dispatches++
-            sectionCalls++
-            const request = sectionCalls
-            const groupOf = sectionTotal ? ` of ${sectionTotal}` : ''
-            analysisStep.detail = `Page group ${request}${groupOf} · waiting for the model to identify skills`
-            await startStep(
-              'analysis',
-              `${sectionName} · page group ${request}${groupOf}`,
-              'Waiting for the skill-analysis model to finish this response',
-            )
-            return compile!(c, prompt, signal, guard, (activity) => {
-              // UI progress only: no model content is persisted here.
-              if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section)
-                return
-              const previous = prep.activity.stream
-              // Intermediate tokens are activity only. Never expose or persist the model's reasoning.
-              prep.activity.stream = {
-                kind: 'writing',
-                characters: (previous?.characters ?? 0) + activity.characters,
-                chunks: (previous?.chunks ?? 0) + 1,
-                at: clock(),
+        let result: Analysis
+        try {
+          result = await analyze(
+            db,
+            id,
+            { ...choice, notes: '', revision, key, section },
+            async (c, prompt, _activitySignal, _allowed, active) => {
+              await gate()
+              check(++calls <= quote.calls, 'Request limit reached')
+              progress.dispatches++
+              sectionCalls++
+              const request = sectionCalls
+              const groupOf = sectionTotal ? ` of ${sectionTotal}` : ''
+              analysisStep.detail = `Page group ${request}${groupOf} · waiting for the model to identify skills`
+              await startStep(
+                'analysis',
+                `${sectionName} · page group ${request}${groupOf}`,
+                'Waiting for the skill-analysis model to finish this response',
+              )
+              return compile!(c, prompt, signal, guard, (activity) => {
+                // UI progress only: no model content is persisted here.
+                if (prep.paused || activity.kind !== 'writing' || prep.activity.section !== section)
+                  return
+                const previous = prep.activity.stream
+                // Intermediate tokens are activity only. Never expose or persist the model's reasoning.
+                prep.activity.stream = {
+                  kind: 'writing',
+                  characters: (previous?.characters ?? 0) + activity.characters,
+                  chunks: (previous?.chunks ?? 0) + 1,
+                  at: clock(),
+                }
+                if ((previous?.characters ?? 0) === 0) report()
+                emit()
+              })
+            },
+            (update) => {
+              guard()
+              if (update.stage === 'extracting' && update.total) {
+                sectionTotal = update.total
+                sectionChecked = update.chunk ?? sectionChecked
               }
-              if ((previous?.characters ?? 0) === 0) report()
-              emit()
-            })
-          },
-          (update) => {
-            guard()
-            if (update.stage === 'extracting' && update.total) {
-              sectionTotal = update.total
-              sectionChecked = update.chunk ?? sectionChecked
-            }
-            if (update.stage === 'validating') {
-              analysisStep.detail = 'Response received — validating citations and skill fields'
-              prep.activity = {
-                state: 'validating',
-                label: 'Response received — checking citations and skill fields',
-                section,
-                request:
-                  'Manta is checking the model’s suggestions against the selected pages; this can take a few seconds.',
+              if (update.stage === 'validating') {
+                analysisStep.detail = 'Response received — validating citations and skill fields'
+                prep.activity = {
+                  state: 'validating',
+                  label: 'Response received — checking citations and skill fields',
+                  section,
+                  request:
+                    'Manta is checking the model’s suggestions against the selected pages; this can take a few seconds.',
+                }
               }
-            }
-            report(update.label)
-          },
-          modelFor?.(choice),
-          { pending },
-        )
+              report(update.label)
+            },
+            modelFor?.(choice),
+            { pending },
+          )
+        } catch (err) {
+          const status =
+            err && typeof err === 'object' && 'statusCode' in err ? Number(err.statusCode) : 0
+          if (signal.aborted || !(status === 422 || status === 502)) throw err
+          guard()
+          const message = err instanceof Error ? err.message : 'The request failed.'
+          result = {
+            key,
+            section,
+            revision,
+            topics: [],
+            gaps: [`Extraction failed. ${message}`],
+            notes: [],
+            skills: [],
+            complete: false,
+            dispatches: 0,
+            ranges: [],
+          }
+        }
         guard()
         const alreadySuggested = new Set(pending.map(demandKey))
+        const pendingTitles = new Set(pending.map((x) => cleanField(x.title)))
         const duplicates = result.skills.filter((s) => alreadySuggested.has(demandKey(s)))
         if (duplicates.length) {
           result.skills = result.skills.filter((s) => !alreadySuggested.has(demandKey(s)))
           result.gaps.push(
             `${duplicates.length} duplicate suggestion${duplicates.length === 1 ? '' : 's'} from an earlier section skipped${duplicates.length === 1 ? `: ${duplicates[0].title}` : ''}.`,
           )
+        }
+        // Catch cross-section title collisions early so batch review can disambiguate them cleanly.
+        for (const skill of result.skills) {
+          if (skill.link) continue
+          const titleKey = cleanField(skill.title)
+          if (pendingTitles.has(titleKey)) {
+            skill.sharedTitle = skill.sharedTitle ?? skill.title
+            const base = cleanField(skill.action || skill.title)
+            let candidate = base
+            for (let n = 2; pendingTitles.has(candidate); n++) {
+              const suffix = ` (${n})`
+              candidate = base.slice(0, 200 - suffix.length) + suffix
+            }
+            skill.title = candidate
+          }
+          pendingTitles.add(cleanField(skill.title))
         }
         pending.push(
           ...result.skills
@@ -614,8 +671,21 @@ export function registerPreparation(
           label: `Received suggestions for ${sectionName}; ${prep.done < prep.steps ? 'continuing' : 'opening review'}`,
         }
         report()
-        if (result.gaps.some((g) => g.startsWith('Extraction failed'))) break
+        // Continue remaining sections even if one section failed so partial batches remain maximally useful.
       }
+      const failedOnly = batch.filter((a) =>
+        a.gaps.some((g) => g.startsWith('Extraction failed')),
+      )
+      if (failedOnly.length === batch.length && failedOnly.length)
+        throw Object.assign(
+          Error(
+            (failedOnly[0].gaps.find((g) => g.startsWith('Extraction failed')) ?? '').replace(
+              /^Extraction failed\. /,
+              '',
+            ) || 'Analysis failed.',
+          ),
+          { statusCode: 422 },
+        )
       const suggested = batch.reduce((n, a) => n + a.skills.length, 0)
       const incomplete = batch.some((a) => !a.complete) || batch.length !== sections.length
       move(
@@ -635,7 +705,10 @@ export function registerPreparation(
         void run()
           .catch((err) => {
             if (signal.aborted) return
-            if (batch.length && courseRevision(db, id) === revision) {
+            const usable = batch.some(
+              (a) => !a.gaps.some((g) => g.startsWith('Extraction failed')),
+            )
+            if (usable && courseRevision(db, id) === revision) {
               publish()
               return
             }
@@ -730,6 +803,7 @@ export function registerPreparation(
             sections.length &&
             new Set(sections.map((s) => s.id)).size === sections.length,
         )
+        const skillSession: SkillApplySession = { skillIds: new Map(), prerequisites: [] }
         for (const group of sections) {
           const original = saved.batch.find((a) => a.section === group.id)
           check(original && Array.isArray(group.skills) && group.skills.length <= 150)
@@ -749,8 +823,18 @@ export function registerPreparation(
             const source = original.skills.find((x) => x.id === s.id)
             check(source && !seen.has(s.id))
             seen.add(s.id)
-            if (source.link)
-              return { op: 'link', id: group.id, proposalId: s.id, target: source.link }
+            const targetLink = s.link ?? source.link
+            if (targetLink) {
+              check(
+                typeof targetLink === 'string' &&
+                  targetLink.trim() &&
+                  targetLink.length <= 200 &&
+                  db
+                    .prepare('SELECT 1 FROM scoped_targets WHERE id=? AND courseId=?')
+                    .get(targetLink, id),
+              )
+              return { op: 'link', id: group.id, proposalId: s.id, target: targetLink }
+            }
             return {
               op: 'skill',
               id: group.id,
@@ -760,6 +844,7 @@ export function registerPreparation(
                 countsWhen: s.countsWhen,
                 level: s.level,
                 action: s.action ?? source.action,
+                prerequisite: s.prerequisite === '' ? undefined : (s.prerequisite ?? source.prerequisite),
               },
             }
           })
@@ -770,8 +855,20 @@ export function registerPreparation(
             clock(),
             undefined,
             original,
+            skillSession,
           )
         }
+        if (skillSession.prerequisites.length)
+          finalizePrerequisites(
+            db,
+            skillSession,
+            new Set(
+              courseView(db, id, clock())
+                .skills.filter((s) => s.active)
+                .map((s) => s.id),
+            ),
+            clock(),
+          )
         db.prepare(
           "UPDATE course_jobs SET state='accepted',result=NULL WHERE courseId=? AND key=?",
         ).run(id, key)

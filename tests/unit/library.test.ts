@@ -324,16 +324,21 @@ test('preparation sees other course skills and skips duplicates suggested across
   })
   expect(created.statusCode, created.body).toBe(200)
   const doc = (await a.app.inject(path)).json()
+  const bookMeta = doc.files.find((f: { id: string }) => f.id === book.id)
   const staged = (
     await post(path, {
       key: 'add',
       revision: doc.revision,
       changes: [
-        { op: 'add', title: 'Bases', source: { file: book.id, stamp: doc.files[0].stamp, from: 1, to: 1 } },
+        {
+          op: 'add',
+          title: 'Bases',
+          source: { file: book.id, stamp: bookMeta.stamp, from: 1, to: 1 },
+        },
         {
           op: 'add',
           title: 'Dimension',
-          source: { file: book.id, stamp: doc.files[0].stamp, from: 2, to: 2 },
+          source: { file: book.id, stamp: bookMeta.stamp, from: 2, to: 2 },
         },
       ],
     })
@@ -740,7 +745,10 @@ test('40-page mapping: cancel, keep two good chunks on failure, resume only rema
       await hold
     }
     if (calls.length === 5) throw Error('unexpected disconnect')
-    if (calls.length === 4) expect(earlierSkills).toContain('Construct a plane')
+    if (calls.length === 4)
+      expect(
+        earlierSkills.some((skill: { title: string }) => skill.title === 'Construct a plane'),
+      ).toBe(true)
     return JSON.stringify({
       skills: [
         {

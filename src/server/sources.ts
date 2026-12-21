@@ -266,6 +266,54 @@ export function registerSources(
     owner?.signal.addEventListener('abort',stop,{once:true})
     async function run() {
       let bytes: Buffer | undefined, doc: ReturnType<typeof rasterSession> | undefined
+      let opening: Promise<{ bytes: Buffer; doc: ReturnType<typeof rasterSession> }> | undefined
+      const open = (signal: AbortSignal) => {
+        opening ??= (async () => {
+          bytes ??= await readFile(join(filesDir, String(f.storageKey)), { signal })
+          doc ??= rasterSession(bytes, String(f.kind))
+          return { bytes, doc }
+        })()
+        return opening
+      }
+      const transcribePage = async (n: number, signal: AbortSignal, active?: Owner) => {
+        const opened = await open(signal)
+        signal.throwIfAborted()
+        let prevTail: string | undefined
+        if (n > 1 && numbers.includes(n - 1)) {
+          const prev = page.get(id, n - 1) as { status?: string; markdown?: string } | undefined
+          if (
+            (prev?.status === 'ready' || prev?.status === 'manual') &&
+            typeof prev.markdown === 'string' &&
+            prev.markdown.trim()
+          ) {
+            prevTail = prev.markdown.slice(-500)
+          }
+        }
+        active?.check()
+        const at = performance.now()
+        const result = await convert!(
+          opened.bytes,
+          String(f.kind),
+          n,
+          signal,
+          rate,
+          opened.doc,
+          prevTail,
+        )
+        signal.throwIfAborted()
+        if (!validTranscript(result)) throw Error('Invalid math')
+        atomic(() => {
+          active?.check()
+          write.run(id, n, 'ready', result, rate.id, null)
+          indexPage(id, n)
+          active?.saved(n)
+        })
+        timings.set(rate.id, [
+          ...(timings.get(rate.id) ?? []).slice(-11),
+          (performance.now() - at) / 1000,
+        ])
+        job.progress.done++
+      }
       try {
         if (mode === 'toc-probe') {
           try {
@@ -303,50 +351,51 @@ export function registerSources(
           }
           return
         }
-        for (const n of numbers) {
-          if(owner) {await owner.before(n);owner.check()}
-          if (jobs.get(id) !== job || job.controller.signal.aborted) break
-          job.progress.currentPage = n
-          if(!owner)write.run(id, n, 'running', null, rate.id, null)
-          try {
-            const at = performance.now()
-            const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(90000)])
-            bytes ??= await readFile(join(filesDir, String(f.storageKey)), { signal })
-            signal.throwIfAborted()
-            doc ??= rasterSession(bytes, String(f.kind))
-            let prevTail: string | undefined
-            if (n > 1 && numbers.includes(n-1)) {
-              const prev = page.get(id, n - 1) as { status?: string; markdown?: string } | undefined
-              if (
-                (prev?.status === 'ready' || prev?.status === 'manual') &&
-                typeof prev.markdown === 'string' &&
-                prev.markdown.trim()
-              ) {
-                prevTail = prev.markdown.slice(-500)
+        if (owner) {
+          // Preparation can overlap up to three pages; writes stay serialized in atomic()
+          // and pause is enforced before each new page starts.
+          const workers = Math.min(3, numbers.length)
+          let next = 0
+          let failure: unknown
+          const worker = async () => {
+            for (;;) {
+              if (failure || jobs.get(id) !== job || job.controller.signal.aborted) return
+              const index = next++
+              if (index >= numbers.length) return
+              const n = numbers[index]
+              try {
+                await owner.before(n)
+                owner.check()
+                if (failure || jobs.get(id) !== job || job.controller.signal.aborted) return
+                job.progress.currentPage = n
+                const signal = AbortSignal.any([
+                  job.controller.signal,
+                  AbortSignal.timeout(90000),
+                ])
+                await transcribePage(n, signal, owner)
+              } catch (error) {
+                if (!failure) failure = error
+                return
               }
             }
-            owner?.check()
-            const result = await convert!(bytes, String(f.kind), n, signal, rate, doc, prevTail)
-            signal.throwIfAborted()
-            if (!validTranscript(result)) throw Error('Invalid math')
-            atomic(() => {
-              owner?.check()
-              write.run(id, n, 'ready', result, rate.id, null)
-              indexPage(id, n)
-              owner?.saved(n)
-            })
-            timings.set(rate.id, [
-              ...(timings.get(rate.id) ?? []).slice(-11),
-              (performance.now() - at) / 1000,
-            ])
-            job.progress.done++
-          } catch (error) {
-            if(owner)throw error
+          }
+          await Promise.all(Array.from({ length: workers }, () => worker()))
+          if (failure) throw failure
+        } else {
+          for (const n of numbers) {
             if (jobs.get(id) !== job || job.controller.signal.aborted) break
-            write.run(id, n, 'failed', null, rate.id, 'Conversion failed or invalid math')
-            job.progress.failed++
-            // Don't run an entire book against a disconnected or unsupported route.
-            if (!(error instanceof Error) || error.message !== 'Invalid math') break
+            job.progress.currentPage = n
+            write.run(id, n, 'running', null, rate.id, null)
+            try {
+              const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(90000)])
+              await transcribePage(n, signal)
+            } catch (error) {
+              if (jobs.get(id) !== job || job.controller.signal.aborted) break
+              write.run(id, n, 'failed', null, rate.id, 'Conversion failed or invalid math')
+              job.progress.failed++
+              // Don't run an entire book against a disconnected or unsupported route.
+              if (!(error instanceof Error) || error.message !== 'Invalid math') break
+            }
           }
         }
       } finally {

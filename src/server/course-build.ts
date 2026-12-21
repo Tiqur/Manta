@@ -2,7 +2,16 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { providers, type Choice } from '../shared/chat.ts'
-import type { Analysis, Change, JobProgress, Scope, Skill } from '../shared/curriculum.ts'
+import {
+  ANALYSIS_GROUP_CHARS,
+  ANALYSIS_GROUP_PAGES,
+  MAX_ANALYSIS_GROUPS,
+  type Analysis,
+  type Change,
+  type JobProgress,
+  type Scope,
+  type Skill,
+} from '../shared/curriculum.ts'
 import { targetKinds } from '../shared/evidence.ts'
 import {
   applyCourse,
@@ -37,7 +46,67 @@ const short = (s: unknown): s is string => typeof s === 'string' && !!s.trim() &
 const boilerplate =
   /^(?:front matter|contents|table of contents|preface\b.*|about the author|acknowledg(?:e)?ments?|photo credits|symbol index|notation index|index|colophon\b.*|bibliography|references|copyright|dedication)$/i
 
-const ANALYSIS_GROUP_PAGES = 6, ANALYSIS_GROUP_CHARS = 20000, MAX_ANALYSIS_GROUPS = 12
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'where',
+  'which', 'their', 'given', 'using', 'without', 'hints', 'show', 'prove',
+  'find', 'determine', 'whether', 'about', 'each', 'only', 'then', 'than',
+])
+function tokenize(text: string): Set<string> {
+  const out = new Set<string>()
+  for (const raw of text.toLowerCase().split(/[^a-z0-9_]+/)) {
+    if (raw.length >= 3 && !STOP_WORDS.has(raw)) out.add(raw)
+  }
+  return out
+}
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0
+  let inter = 0
+  for (const tok of a) if (b.has(tok)) inter++
+  return inter / (a.size + b.size - inter)
+}
+function trimSoft(text: string, max: number): string {
+  const t = text.trim().replace(/\s+/g, ' ')
+  if (t.length <= max) return t
+  const cut = t.slice(0, max - 1)
+  const space = cut.lastIndexOf(' ')
+  return (space > max * 0.6 ? cut.slice(0, space) : cut) + '…'
+}
+function extractJsonObject(raw: string): unknown {
+  const stripped = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```$/, '')
+    .trim()
+  try {
+    return JSON.parse(stripped)
+  } catch {
+    // Fallback: extract outermost balanced JSON object ignoring braces inside strings.
+    const start = stripped.indexOf('{')
+    if (start < 0) throw Error('No JSON object found')
+    let depth = 0,
+      inString = false,
+      escaped = false
+    for (let i = start; i < stripped.length; i++) {
+      const ch = stripped[i]
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (inString) {
+        if (ch === '\\') escaped = true
+        else if (ch === '"') inString = false
+        continue
+      }
+      if (ch === '"') inString = true
+      else if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth === 0) return JSON.parse(stripped.slice(start, i + 1))
+      }
+    }
+    throw Error('Incomplete JSON object')
+  }
+}
 
 export async function analyze(
   db: DatabaseSync,
@@ -74,18 +143,46 @@ export async function analyze(
     revision: b.revision,
     topics: [],
     gaps: [],
+    notes: [],
     skills: [],
     complete: false,
     dispatches: 0,
     ranges: [],
   }
   const activeSkills = view.skills.filter((s) => s.active)
-  const existing = section
-    ? [
-        ...activeSkills.filter((s) => section.targets.includes(s.id)),
-        ...activeSkills.filter((s) => !section.targets.includes(s.id)).slice(0, 80),
-      ].map(({ id, title, action, kind }) => ({ id, title, action, kind }))
-    : undefined
+  const sectionIdx = section ? view.topics.findIndex((t) => t.id === section.id) : -1
+  const skillSectionMap = new Map<string, number>()
+  view.topics.forEach((t, idx) => {
+    for (const tid of t.targets) if (!skillSectionMap.has(tid)) skillSectionMap.set(tid, idx)
+  })
+  const rankExisting = (sectionText: string) => {
+    if (!section) return undefined
+    const inSection = activeSkills.filter((s) => section.targets.includes(s.id))
+    const sectionTokens = tokenize(section.title + ' ' + sectionText.slice(0, 40000))
+    const others = activeSkills
+      .filter((s) => !section.targets.includes(s.id))
+      .map((s) => {
+        const idx = skillSectionMap.get(s.id)
+        const topic = idx !== undefined ? view.topics[idx] : undefined
+        let score = 0
+        if (topic && section.parent && topic.parent === section.parent) score += 0.4
+        if (idx !== undefined && sectionIdx >= 0 && Math.abs(idx - sectionIdx) <= 2) score += 0.25
+        score += jaccard(tokenize(`${s.title} ${s.action} ${s.countsWhen}`), sectionTokens)
+        return { s, score }
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 80)
+      .map((x) => x.s)
+    return [...inSection, ...others].map(({ id, title, action, countsWhen, kind, level }) => ({
+      id,
+      title,
+      action,
+      countsWhen,
+      kind,
+      level,
+    }))
+  }
+  let existing = section ? rankExisting('') : undefined
   const pending = context?.pending ?? []
   const detected = focused ? [] : tocOutline(db, main.id)
   const saved = focused ? [] : (savedOutline(db, main.id)?.sections ?? [])
@@ -179,6 +276,7 @@ export async function analyze(
     page: number
   }[] = []
   if (useModel) {
+    if (section) existing = rankExisting(excerpts.map((e) => e.text).join(' '))
     check(
       compile &&
         providers.includes(b.provider) &&
@@ -188,7 +286,7 @@ export async function analyze(
       'Choose a connected model',
     )
     const task = focused
-      ? `Return JSON {skills:[{title,action,countsWhen,kind,page,level,prerequisite}],complete,gaps:[]}. Up to 35 distinct skills in these pages only. Inventory definitions, hypotheses, proofs, worked methods and exercise demands. Group exercises by what an independent learner must choose, construct, refute, prove or solve. Look for exercise-only demands. Separate stating, choosing, applying and proving when they require different checks. Preserve whole problem families. Compare against existing skills and pendingSkills proposed from earlier sections; do not duplicate or pad. Give an observable action (<=200 chars) and a specific independent success criterion countsWhen (<=160 chars). Cite actual PDF pages. kind: ${targetKinds.join('|')}. level: foundational, standard or exam. Optional prerequisite is a supplied existing skill ID. Set complete only if all content covered.`
+      ? `Return JSON {skills:[{title,action,countsWhen,kind,page,level,prerequisite,evidence}],complete,gaps:[],notes:[]}. Up to 35 distinct skills in these pages only. Inventory definitions, hypotheses, proofs, worked methods and exercise demands. Group exercises by what an independent learner must choose, construct, refute, prove or solve. Look for exercise-only demands. Separate stating, choosing, applying and proving when they require different checks. Preserve whole problem families. Compare against existing skills, earlierSkills from prior chunks of this section, and pendingSkills proposed from earlier sections; do not duplicate or pad. Give an observable action (<=200 chars) and a specific independent success criterion countsWhen (<=200 chars). Cite actual PDF pages from excerpts (never from contextOverlap alone). kind: ${targetKinds.join('|')}. level: foundational, standard or exam. Optional prerequisite is a supplied existing or earlierSkills ID. Use gaps ONLY for missing/unreadable/uncovered content; put benign caveats in notes. Set complete only if all content in excerpts is covered.`
       : 'Return JSON {topics:[{from,title,scope,reason,file,page}],gaps:[]}. Use primary PDF heading start pages as from. Cite supplied evidence file and page for scope. Learner corrections then explicit syllabus outrank textbook, exams suggest difficulty only. Scope included, excluded or uncertain. Do not infer exclusion from silence. Report conflicts, exam assumptions and incomplete ranges in gaps. No skill extraction.'
     const chunks: (typeof excerpts)[] = [[]]
     let size = 0
@@ -230,7 +328,24 @@ export async function analyze(
             section: section?.title,
             existing,
             pendingSkills: pending.length ? pending.slice(-80) : undefined,
-            earlierSkills: focused ? result.skills.map((s) => s.title) : undefined,
+            earlierSkills: focused && result.skills.length
+              ? result.skills.slice(-80).map(({ id, title, action, countsWhen, kind, page }) => ({
+                  id,
+                  title,
+                  action,
+                  countsWhen,
+                  kind,
+                  page,
+                }))
+              : undefined,
+            contextOverlap:
+              focused && index > 0 && chunks[index - 1]?.length
+                ? {
+                    page: chunks[index - 1].at(-1)!.page,
+                    text: chunks[index - 1].at(-1)!.text.slice(-1500),
+                    note: 'Read-only context from the previous page boundary; do not extract skills solely from here.',
+                  }
+                : undefined,
             excerpts: batch,
           })
         check(
@@ -269,14 +384,9 @@ export async function analyze(
           label: 'Validating analysis',
           dispatches: result.dispatches,
         })
-        let parsed
+        let rawParsed: unknown
         try {
-          parsed = JSON.parse(
-            raw
-              .trim()
-              .replace(/^```(?:json)?\s*/i, '')
-              .replace(/```$/, ''),
-          )
+          rawParsed = extractJsonObject(raw)
         } catch {
           check(
             false,
@@ -284,26 +394,73 @@ export async function analyze(
             422,
           )
         }
-        check(parsed && typeof parsed === 'object', 'Invalid model response')
+        check(
+          rawParsed && typeof rawParsed === 'object' && !Array.isArray(rawParsed),
+          'Invalid model response',
+        )
+        const parsed = rawParsed as {
+          gaps?: unknown
+          notes?: unknown
+          skills?: unknown
+          complete?: unknown
+          topics?: unknown
+        }
         if (Array.isArray(parsed.gaps)) result.gaps.push(...parsed.gaps.filter(short).slice(0, 20))
+        if (Array.isArray(parsed.notes))
+          result.notes?.push(...parsed.notes.filter(short).slice(0, 20))
         if (focused) {
-          check(Array.isArray(parsed.skills) && parsed.skills.length <= 35)
+          const rawSkills = parsed.skills
+          check(Array.isArray(rawSkills) && rawSkills.length <= 35)
           const validated: Analysis['skills'] = []
           let rejected = 0,
             wrongPage = 0,
             badSchema = 0
-          for (const skill of parsed.skills as Skill[]) {
-            const validCitation = !!skill && batch.some((x) => x.page === skill.page),
+          const validPrereqPool = [
+            ...(existing ?? []).map((s) => ({ id: s.id, title: s.title })),
+            ...result.skills.map((s) => ({ id: s.id, title: s.title })),
+          ]
+          type RawSkill = Omit<
+            Skill,
+            'page' | 'level' | 'prerequisite' | 'evidence'
+          > & {
+            page?: unknown
+            level?: unknown
+            prerequisite?: unknown
+            evidence?: unknown
+          }
+          for (const skill of rawSkills as RawSkill[]) {
+            const coercedPage =
+              skill && typeof skill.page === 'string' && /^\d+$/.test(skill.page.trim())
+                ? Number(skill.page.trim())
+                : skill?.page
+            const normLevel =
+              typeof skill?.level === 'string' ? skill.level.trim().toLowerCase() : ''
+            const normTitle = typeof skill?.title === 'string' ? trimSoft(skill.title, 200) : ''
+            const normAction = typeof skill?.action === 'string' ? trimSoft(skill.action, 200) : ''
+            const normCountsWhen =
+              typeof skill?.countsWhen === 'string' ? trimSoft(skill.countsWhen, 200) : ''
+            const normEvidence =
+              typeof skill?.evidence === 'string' && skill.evidence.trim()
+                ? trimSoft(skill.evidence, 200)
+                : undefined
+            // Resolve prerequisite by exact ID or exact title match; drop invalid prereq instead of discarding the skill.
+            let resolvedPrereq: string | undefined
+            if (typeof skill?.prerequisite === 'string' && skill.prerequisite.trim()) {
+              const rawPrereq = skill.prerequisite.trim()
+              const byId = validPrereqPool.find((x) => x.id === rawPrereq)
+              const byTitle = !byId
+                ? validPrereqPool.find((x) => norm(x.title) === norm(rawPrereq))
+                : undefined
+              resolvedPrereq = byId?.id ?? byTitle?.id
+            }
+            const validCitation = !!skill && batch.some((x) => x.page === coercedPage),
               validFields =
                 !!skill &&
-                short(skill.title) &&
-                short(skill.action) &&
-                short(skill.countsWhen) &&
-                skill.countsWhen.length <= 160 &&
-                (skill.evidence === undefined || short(skill.evidence)) &&
-                ['foundational', 'standard', 'exam'].includes(String(skill.level)) &&
-                targetKinds.includes(skill.kind) &&
-                (!skill.prerequisite || !!existing?.some((s) => s.id === skill.prerequisite))
+                short(normTitle) &&
+                short(normAction) &&
+                short(normCountsWhen) &&
+                ['foundational', 'standard', 'exam'].includes(normLevel) &&
+                targetKinds.includes(skill.kind)
             if (!(validCitation && validFields)) {
               rejected++
               if (!validCitation) wrongPage++
@@ -312,16 +469,14 @@ export async function analyze(
             }
             validated.push({
               id: randomUUID(),
-              title: skill.title,
-              evidence: skill.evidence,
-              action: skill.action,
-              countsWhen: skill.countsWhen,
+              title: normTitle,
+              evidence: normEvidence,
+              action: normAction,
+              countsWhen: normCountsWhen,
               kind: skill.kind,
-              page: skill.page,
-              level: ['foundational', 'standard', 'exam'].includes(String(skill.level))
-                ? skill.level
-                : undefined,
-              prerequisite: skill.prerequisite,
+              page: coercedPage as number,
+              level: normLevel,
+              prerequisite: resolvedPrereq,
             })
           }
           if (rejected) {
@@ -359,6 +514,27 @@ export async function analyze(
               }
               skill.title = candidate
             }
+            if (!skill.link && !skill.sharedTitle && active.length) {
+              const candTokens = tokenize(`${skill.title} ${skill.action ?? ''} ${skill.countsWhen ?? ''}`)
+              let best: { id: string; score: number } | undefined
+              for (const existingSkill of active) {
+                const compatible =
+                  existingSkill.kind === skill.kind ||
+                  (['procedure', 'problem_family'].includes(existingSkill.kind) &&
+                    ['procedure', 'problem_family'].includes(skill.kind))
+                if (!compatible) continue
+                const score = jaccard(
+                  candTokens,
+                  tokenize(`${existingSkill.title} ${existingSkill.action} ${existingSkill.countsWhen}`),
+                )
+                if (score >= 0.62 && (!best || score > best.score))
+                  best = { id: existingSkill.id, score }
+              }
+              if (best) {
+                skill.suggestedLink = best.id
+                skill.suggestedLinkScore = Math.round(best.score * 100)
+              }
+            }
             used.add(key)
             used.add(demand(skill))
             titles.add(clean(skill.title))
@@ -368,8 +544,8 @@ export async function analyze(
             result.gaps = result.gaps.filter((g) => !g.startsWith('Extraction incomplete'))
           if (
             parsed.complete !== true ||
-            parsed.gaps?.length ||
-            parsed.skills.length === 35 ||
+            (Array.isArray(parsed.gaps) && parsed.gaps.length > 0) ||
+            rawSkills.length === 35 ||
             result.skills.length >= 120
           )
             result.gaps.push(`Extraction incomplete · ${pages}`)
@@ -386,9 +562,17 @@ export async function analyze(
           continue
         }
         check(Array.isArray(parsed.topics) && parsed.topics.length <= 500)
+        const rawTopics = parsed.topics as {
+          from: number
+          title: unknown
+          reason: unknown
+          scope: string
+          file: string
+          page: number
+        }[]
         const counts = new Map<number, number>()
-        for (const d of parsed.topics) counts.set(d?.from, (counts.get(d?.from) ?? 0) + 1)
-        for (const d of parsed.topics) {
+        for (const d of rawTopics) counts.set(d?.from, (counts.get(d?.from) ?? 0) + 1)
+        for (const d of rawTopics) {
           if (
             !d ||
             !short(d.title) ||
@@ -406,9 +590,9 @@ export async function analyze(
               continue
             candidates.push({ from: d.from, to: d.from, title: d.title, chapter: '' })
           }
-          decisions.push(d)
+          decisions.push(d as (typeof decisions)[number])
         }
-        const skipped = parsed.topics.length - decisions.length
+        const skipped = rawTopics.length - decisions.length
         if (skipped)
           result.gaps.push(
             `${skipped} unsupported or conflicting decisions ignored. Check uncertain headings before accepting.`,
@@ -747,6 +931,8 @@ export function registerBuild(
                 level: skill.level ?? original.level,
                 action: skill.action ?? original.action,
                 countsWhen: skill.countsWhen ?? original.countsWhen,
+                prerequisite:
+                  skill.prerequisite === '' ? undefined : (skill.prerequisite ?? original.prerequisite),
               },
             }
           })

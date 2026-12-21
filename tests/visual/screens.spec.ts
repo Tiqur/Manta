@@ -183,6 +183,20 @@ test('textbook to skills', async ({page}) => {
     await capture('live-scope','.prep')
     await click('Include')
     await expect(drawer.getByText('Chapter 3 Linear Maps',{exact:true})).toBeVisible()
+    const existingSkill = await book.app.inject({
+      method:'POST',
+      url:'/api/targets',
+      payload:{
+        courseId:id,
+        kind:'proof',
+        title:'Prove a subspace criterion',
+        action:'Check closure and the zero vector',
+        countsWhen:'Justify all conditions without notes',
+        sourceFileId:file.id,
+        sourcePage:2,
+      },
+    })
+    expect(existingSkill.statusCode,existingSkill.body).toBe(200)
     await click('Prepare skills')
     await drawer.getByRole('checkbox',{name:'Subspaces'}).check()
     await capture('live-choose','.prep')
@@ -206,8 +220,17 @@ test('textbook to skills', async ({page}) => {
     await capture('live-paused','.prep')
     await click('Resume')
     await expect(drawer.getByText('Review suggested skills')).toBeVisible()
-    await drawer.locator('.prepSkill summary').first().click()
+    await expect(drawer.getByRole('tablist',{name:'Filter suggested skills'})).toBeVisible()
+    await expect(drawer.locator('.skillReviewBanner')).toContainText('Similar to existing skill')
+    await capture('live-review-panel','.courseProposal')
+    await capture('live-review-match','.skillReviewBanner')
+    if (!(await drawer.locator('.prepSkill details').first().evaluate((d) => (d as HTMLDetailsElement).open)))
+      await drawer.locator('.prepSkill summary').first().click()
     await capture('live-review','.prepSkill')
+    await drawer.getByRole('button',{name:/Peek page/}).click()
+    await expect(drawer.locator('.skillReviewPeek .skillReviewPeekBody')).toContainText('Diagonalization')
+    await capture('live-review-peek','.skillReviewPeek')
+    await click('Close preview')
     await drawer.getByLabel('Skill',{exact:true}).fill('Prove the subspace criterion')
     await click('Accept 1 skill')
     await expect(drawer.getByText('Prove the subspace criterion')).toBeVisible()

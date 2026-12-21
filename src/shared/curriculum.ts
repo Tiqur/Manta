@@ -1,5 +1,9 @@
 import type { SkillLevel, TargetKind } from './evidence.ts'
 
+export const MAX_ANALYSIS_GROUPS = 12
+export const ANALYSIS_GROUP_PAGES = 6
+export const ANALYSIS_GROUP_CHARS = 20000
+
 export type Scope = 'included' | 'excluded' | 'uncertain'
 export type Range = { file: string; from: number; to: number; stamp: string }
 export type Topic = {
@@ -20,6 +24,8 @@ export type Topic = {
 export type Skill = {
   sharedTitle?: string
   link?: string
+  suggestedLink?: string
+  suggestedLinkScore?: number
   evidence?: string
   id?: string
   title: string
@@ -155,6 +161,7 @@ export type Analysis = {
   revision: string
   section?: string
   gaps: string[]
+  notes?: string[]
   topics: (Topic & { existing?: string; before?: string })[]
   skills: (Skill & { id: string })[]
   complete: boolean

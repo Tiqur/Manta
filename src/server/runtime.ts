@@ -249,7 +249,7 @@ export async function tutor(
     initialState: {
       model,
       thinkingLevel: model.reasoning ? chat.effort : 'off',
-      systemPrompt:
+      systemPrompt: chat.systemPrompt ?? (
         (orchestrator ? orchestratorInstructions : instructions) +
         (orchestrator
           ? ''
@@ -311,7 +311,7 @@ PHASE 4 — Output & Launch: Write a crisp, structured Session Briefing with exa
           ? `\nAttached image(s): the student's handwritten notebook page(s) sent from their Supernote (a lasso crop when cropped, otherwise the full page). Treat the handwriting as the student's current work on this problem: read it, respond to what they actually wrote, and refer to specific lines or steps by describing their content (e.g. 'your second line'). If part is unreadable, say which part. You may call annotate to place a few specific marks on the attached page(s): kind 'correction' for a wrong step, 'hint' for where to look, 'key' for a key idea; box is [left, top, right, bottom] as fractions of the full image with top-left origin; short text per mark.${notebookPageIds?.length ? ` Attached page ids: ${notebookPageIds.join(', ')}.` : ''}${uploadedImageCount ? ` ${uploadedImageCount} additional image(s) in this message were uploaded by the learner in chat, not sent from their Supernote; do not annotate those.` : ''}`
           : images?.length
             ? `\nAttached image(s): ${uploadedImageCount || images.length} image(s) uploaded by the learner in this chat message. Treat them as learner-provided context for this message; read what they show and respond to that content. They are not Supernote pages and annotate cannot be called for them.`
-            : ''),
+            : '')),
       tools: [
         ...(toolKit?.adaptiveLesson ? [{
           name: 'set_study_step', label: 'Update study step',

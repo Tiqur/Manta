@@ -39,7 +39,7 @@ export async function fixture() {
   const store = registerStudy(app, dir)
   const lib = registerLibrary(app, dir, store,async (_bytes,_kind,_page,signal)=>{
     await new Promise<void>((resolve,reject)=>{
-      const timer=setTimeout(resolve,1600)
+      const timer=setTimeout(resolve,3200)
       signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason)},{once:true})
     })
     return 'Diagonalization: $AV=VD$.'
