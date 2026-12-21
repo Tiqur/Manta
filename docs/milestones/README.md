@@ -1,5 +1,7 @@
 # What to work on
 
+**Next milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md). Start with [LQ1: offline baseline](learning-quality.md#lq1).** Reproduce the evidence and pacing failures before changing behavior. Then work through SK7 and MP9f.3 under the LQ gates. Defer dashboard expansion, timed-exam features and unrelated UI work. This order supersedes older “next” notes below.
+
 **Live skills benchmark (2026-12-20):** [Fraleigh 0–2 results and reusable runner](../book-eval.md). Decoder, extraction, planner criteria and tutor prompts updated. Three generated exam-style questions tested with valid and invalid proofs; guided feedback tested separately. Build and 203 unit tests passed. Check transcription signs and course notation on other books before generalizing. Timed exam delivery and delayed learning remain untested.
 
 **[SK1–6 correctness review](review-sk1-6.md) · fixes implemented.** All seven P1 and three P2 regressions pass in `tests/unit/skills.test.ts` (15 cases including controls). Next: independent verification of the fixes and exercise-demand quality on real coursework before SK7. Visual review remains opt-in.
@@ -36,8 +38,10 @@
 | [SK4](skills.md#sk4) | Resumable page coverage and exercise-family refinement | 47+ / 57+ | Fixes tested · deduplication and coverage |
 | [SK5](skills.md#sk5) | Existing-course hierarchy, Curriculum controls and Readiness launchpad | 41+ / 55+ | Fixes tested · section identity and scope |
 | [SK6](skills.md#sk6) = [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Chat corrections, homework → linked skill → first cold check | 47+ / 57+ | Fixes tested · authority and question binding |
-| [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate theorem demands, full solutions and transfer; protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
-| [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Weekly cumulative work, harder unseen problems and pre-exam retests | 52+ / 57+ | Planned · daily review advice exists |
+| [LQ1](learning-quality.md#lq1) | Freeze exercise demands, evidence cases and semester replay | 47+ / 57+ | Next · offline, no production edits |
+| [LQ2](learning-quality.md#lq2) · [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate demonstrated actions and protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
+| [LQ3](learning-quality.md#lq3) · [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Compare pacing policies, weekly cumulative work and pre-exam retests | 52+ / 60+ | Planned · compare before shipping |
+| [LQ4–5](learning-quality.md#lq4) | Verify teaching, assessment, actual learner flow and held-out results | 47+ / 60+ | Planned · release gate for MP9f, not timed exams |
 | [MP9f.4](retention.md#mp9f4--one-review-dashboard) | All-course review schedule and skill breakdown | 41+ / 55+ | Planned · per-course Readiness exists |
 | [MP10](semester.md#mp10) | Timed diagnostics and shared assessment engine (M12) | 47+ / 60+ | Started · isolated timed-answer transitions |
 
