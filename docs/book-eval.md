@@ -37,3 +37,15 @@ Local file `Fraleigh_Abstract_Algebra_with_toc.pdf`, SHA-256 `6925db1ee706b41683
 - Detected outline: only 1/3 usable section ranges. Bookmarks for 1–3 all point to page 20. Manta retains a part spanning pages 20–45 in place of the individual sections. Supplied the ranges above by hand.
 - Stock renderer: JBIG2 failed to initialize. All 27 transcripts were marked ready (8–124 characters), yet all three proposals were incomplete with zero skills. Pixel counts for pages 11, 28 and 35 were 0, 0, 0; supplying the PDF.js WASM directory produced 61,044, 44,003 and 49,101 dark pixels. Fix the renderer and prevent empty renderings from becoming reusable transcripts. Invalidate or offer repair for old bad transcripts.
 - Decoder diagnostic: preparation stopped after 13 pages and again after 22; re-estimation reused work. Checkpoints matter. Against the scan, page 28 exercises 16–28, page 35 tables 2.26–2.28 (including holes) and page 36 exercise 23's matrix matched. In contrast, **both** independent transcriptions of page 19 exercise 36(b) changed positive integers to negative integers. The one-page run then generated a skill about negative integers. A second pass with the same model is not a reliable safeguard for ambiguous signs.
+
+### Scored diagnostic
+
+After the second resume, all 27 pages were ready. Six analysis calls produced 88 suggestions. Combined provider-reported cost including the failed stock path, retries and single-page smoke test: $0.03213. No acceptance or student test. Manual strict recall: **31/34**. This measures exercise moves, not correctness of every row.
+
+| Section | Suggestions | Complete flag | Families | Review |
+| --- | ---: | --- | ---: | --- |
+| 0 | 35 | yes | 12/12 | Includes indicator bijection, diagonal argument and partition counting with justification. The full run actually says Z+ despite the transcript error. |
+| 1 | 25 | no | 8/9 | Counted rectangular arithmetic across multiple rows. Withheld roots: asks for solutions in a real angle interval instead of complex roots with arguments in that interval. Reports missing 16–21, 39, 41 despite later excerpts containing them. |
+| 2 | 28 | yes | 11/13 | No requirement to justify how associativity forces missing entries. Ex.15 is already valid with permuted variable names, but criterion asks for correction. Two rows teach section 3 from page 37. |
+
+The map distinguishes verifying a supplied relation from constructing a bijection, and completing a symmetric table from using associativity. It includes the moves behind all three fresh probes (bijection in both directions, order obstruction, associative rearrangement), but the criteria are tied to the source examples. For example the order criterion specifically demands order 6 and image 4; the fresh test needs order 12 versus order 3 for 8 modulo 12. Keep those numbers in evidence, require a general order comparison in the skill. Check with actual new problems before using these results to infer readiness.
