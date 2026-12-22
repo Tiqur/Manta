@@ -27,6 +27,19 @@ Use these as paired regressions, not a list of compulsory micro-skills. Change *
 
 ## LQ1
 
+**Partial pacing replay · 2026-12-21 · bb923d0.** `./scripts/study exec -- node scripts/pacing-eval.mjs` runs 27 offline combinations. Fixed synthetic IDs in section order, no RNG, local noon Jan 5. Every fitted item immediately gets a distinct written attempt. `end` counts distinct targets by section; `delayed` counts targets with at least two fold advances, `late` is maximum days overdue at day end, `empty` excludes absences. `firstDiff` compares selected IDs with stock. The daily stock runs reproduced all four rows below. All changes in selection started day 1; the 15-minute and section-only controls never diverged.
+
+| 45 min/day | Stock | Rotate new ties | Rotate all ties |
+|---|---|---|---|
+| 56 days, perfect | 37/0/0 | 12/12/12 | 13/12/12 |
+| 28 days, cumulative, perfect | 21/0/0 | 7/7/7 | 7/7/7 |
+| Every third attempt missed | 15/0/0 | 5/4/4 | 5/5/5 |
+| Two fixed skills always missed | 12/0/0 | 4/4/4 | 4/4/4 |
+| Days 8–14 absent, misses fixed by position and exposure | 12/0/0 | 4/4/4 | 4/4/4 |
+| Section 2 exam only | 0/0/21 | 0/0/21 | 0/0/21 |
+
+New-only rotation lost two delayed successes and added one day of lateness in the every-third stress test. Consistent rotation recovered both; in the absence test it improved delayed counts 11→12 and lateness 8→7. No variant fits a cold 20-minute item into 15 minutes. This is a tie-order experiment on interchangeable proofs, not a production recommendation. Prerequisites, family coverage, stored evidence, actual plan acceptance and realistic teaching time remain unvalidated.
+
 ### Freeze the baseline · build 47+ / independent review 57+
 
 **Hand this slice to the next agent.** Deliver a small deterministic offline replay, synthetic fixtures, characterization tests and a short results table. No production edits or provider requests. Use `scripts/` and `tests/unit/` conventions. Record the exact command, seed, revision, expected counts and first divergent day. No private book, database, provider output or credentials in git. A clean checkout must suffice.
