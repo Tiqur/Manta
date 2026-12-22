@@ -18,6 +18,8 @@ The primary experience remains the study stream. Put a small summary where it ch
 
 ## LQ3 handoff
 
+Include the [semester maintenance](semester-maintenance.md) mixed case: a successful blank-page statement, a different definition needing repair and a longer problem deferred for time. Today, Week, course detail and the briefing must agree on what was demonstrated and what is still open. In the walkthrough check for answer or method leaks from visible labels before the cold attempt. Keep the existing mockup approval gate.
+
 **Owner: pacing agent, 52+ / 60+ review.** Produce a fixture and a short field-to-source map with the replay report. Identify which facts already exist, which are derived and which are unavailable. These are questions the data must answer, not a requirement to create new tables or endpoints.
 
 | Fact | Meaning and guardrail |

@@ -1,5 +1,7 @@
 # What to work on
 
+**Semester priority · [Prevent neglect before midterms and finals](semester-maintenance.md).** This expands the [LQ1–3 plan](learning-quality.md#semester-maintenance-plan). Begin with S1 under LQ1: freeze the 14-week baseline including **blank-page theorem and definition recall** alongside independent full problems. Existing Quick Checks and exam pacing are starting points. S2 evidence → S3 weekly selection → S4 integrated delivery, then LQ4–5 validation. Planned, not implemented by this spec.
+
 **Next milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md). Start with [LQ1: offline baseline](learning-quality.md#lq1).** Reproduce the evidence and pacing failures before changing behavior. Then work through SK7 and MP9f.3 under the LQ gates. [Visual study planning](visual-study-planning.md) uses LQ3 facts and begins with an LQ5 walkthrough and clickable mockup. Defer production UI until mockup approval. This order supersedes older “next” notes below.
 
 **Live skills benchmark (2026-12-20):** [Fraleigh 0–2 results and reusable runner](../book-eval.md). Decoder, extraction, planner criteria and tutor prompts updated. Three generated exam-style questions tested with valid and invalid proofs; guided feedback tested separately. Build and 203 unit tests passed. Check transcription signs and course notation on other books before generalizing. Timed exam delivery and delayed learning remain untested.

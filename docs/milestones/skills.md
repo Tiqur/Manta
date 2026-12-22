@@ -149,6 +149,8 @@ Use this instruction in substance, alongside strict JSON, bounds and untrusted-i
 
 ## SK7
 
+For the [semester maintenance contract](semester-maintenance.md#what-counts-as-remembering), inspect the course's actual requirement to **state** a definition or theorem separately from its use, proof or recognition. Keep required but unmapped statements visible to planning. Use the same accepted skill IDs and criteria in the book audit, recall, review dates and delayed evaluation.
+
 **Tell which ability held up.** Implement [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) including its exact January and sibling-exposure regressions. Use the existing IDs for distinct required actions. Add typed distinctions only where the eligible check actually differs. No blanket rubric matrix. Naming a method can test its use but cannot establish independent selection. Do not move a full-solution deadline after an easier success. In Readiness show what was asked, evidence, help, last independent verification, next check and unknowns. Verify a dispute recomputes all consumers consistently. Weekly rotation and the all-course dashboard remain MP9f.3–4.
 
 ## Subspaces fixture

@@ -20,6 +20,8 @@ Start with one complete path, including a course with **zero** skills. On normal
 
 ## MP9f.2 · Separate what the learner can do
 
+For definitions and theorems apply the [semester evidence contract](semester-maintenance.md#what-counts-as-remembering), including the fixed-statement prompt case. Distinguish successful retrieval of the same statement from a fresh application or proof. Reproduce both before any change to exposure policy.
+
 This is [SK7](skills.md#sk7). Use the [subspaces fixture](skills.md#subspaces-fixture) alongside the dated regressions below. Never infer a demonstrated level from the section map or declared card intent.
 
 Use existing target IDs as the units of practice. Group related IDs under a stable course concept or problem family for display. Add a typed demand to a skill where it changes the check. Split only when the course or observed mistakes justify separate follow-up. Don't generate a grid of every possible pairing. Preserve legacy targets and history; ambiguous old evidence stays unsplit and cannot certify new skills.
@@ -46,6 +48,8 @@ One problem may test several **intended, observed** actions. A hint naming the t
 - **Sibling-skill leak (review 2026-12-19):** Jan 1 solve exam problem X under *application*; Jan 2 solve Y under *problem-family completion*; Jan 3 repeat X under *completion*. All independent. Today's per-target exposure check treats the repeat as fresh and grants delayed completion. Exposure must follow the **question** across target IDs, while grades stay target-specific: completion stays *once*, the full check stays due Jan 3, no delayed credit.
 
 ## MP9f.3 · Bring it back in time
+
+Use the [semester maintenance scenarios](semester-maintenance.md) for quick retrieval and full-depth work in the same weekly plan. A successful short check cannot discharge a deferred full problem, and routine solutions cannot erase missing statement recall.
 
 - On requested plans use the same due items as the dashboard. Prioritize cold checks **before** related warmups. Respect pasted work, Discuss first, skips and urgent deadlines. Verify proposed work matches the required action, depth and time, not just an ID in a list or prose saying “review”. An invalid or unaffordable suggestion leaves a named open check. Never silently add a to-do.
 - Each study week reserve a cumulative slot for taught material. Rotate older families and under-tested demands across courses. Include both **maintenance** of previously solved work and a **stretch** beyond homework where assessment expectations warrant it. At the first weekly review after routine success, surface a representative harder or unlabeled problem even if there has never been an exam-level pass. Unknown exam demand calls for a labeled diagnostic, not a claim of exam alignment.
