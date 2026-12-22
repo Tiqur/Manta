@@ -10,6 +10,12 @@ import { courseView } from '../src/server/curriculum.ts'
 import { fitSemester } from '../src/server/semester.ts'
 import { foldSchedules, dayNumber, studyDayKey } from '../src/server/reviews.ts'
 
+if (process.argv.includes('--semester')) {
+  await import('./semester-replay.mjs')
+} else await compareTies()
+
+async function compareTies() {
+
 const dir = mkdtempSync(join(tmpdir(), 'manta-pacing-'))
 const app = Fastify()
 const noon = day => new Date(2027, 0, 4 + day, 12).getTime()
@@ -109,4 +115,5 @@ try {
 } finally {
   await app.close()
   rmSync(dir, {recursive:true, force:true})
+}
 }

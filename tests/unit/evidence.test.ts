@@ -6,14 +6,18 @@ import { join } from 'node:path'
 import { registerStudy } from '../../src/server/study-store.ts'
 import { registerLibrary } from '../../src/server/library.ts'
 import { assessmentFor } from '../../src/server/assessment.ts'
+import { allSchedules } from '../../src/server/reviews.ts'
+import { planGuard } from '../../src/server/semester.ts'
+import { makePlanningTools } from '../../src/server/planning-tools.ts'
+import { buildSemesterDossier } from '../../src/server/dossier.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!()
 })
-function setup(dir = mkdtempSync(join(tmpdir(), 'manta-evidence-'))) {
+function setup(dir = mkdtempSync(join(tmpdir(), 'manta-evidence-')),clock = Date.now) {
   const app = Fastify(),
-    store = registerStudy(app, dir)
+    store = registerStudy(app, dir,clock)
   registerLibrary(app, dir, store)
   cleanup.push(async () => {
     await app.close()
@@ -43,6 +47,60 @@ const target = {
   action: 'Factor quadratic',
   countsWhen: 'Unprompted',
 }
+test.each(['identical','disputed'])('S1 stored statement retrieval: %s', async branch => {
+  let day=5
+  const clock=()=>new Date(2027,0,day,12).getTime()
+  const {api,store,app}=setup(undefined,clock)
+  const {db}=store
+  await api('courses',{id:'analysis',title:'Analysis'})
+  const path='courses/analysis/curriculum'
+  const outline=await api(path,{revision:(await api(path)).revision,key:'outline',changes:[{op:'add',title:'Continuity'}]})
+  const criterion='One radius for every pair of points at each tolerance.'
+  const state=await api(path,{revision:outline.revision,key:'skill',changes:[{op:'skill',id:outline.topics[0].id,
+    skill:{kind:'definition',title:'Uniform continuity',action:'State the definition',countsWhen:criterion}}]})
+  const id=state.skills[0].id
+  const dossier=()=>buildSemesterDossier(db,clock(),{availableMinutes:45})
+  expect(dossier()).toContain(id)
+  const tool=makePlanningTools(db,clock)[0]
+  const data=await tool.execute('coverage',{courseId:'analysis'})
+  expect(JSON.parse((data.content[0] as {text:string}).text).courses[0].priorityTargets[0]).toMatchObject({targetId:id,countsWhen:criterion})
+  const original='State uniform continuity from memory, including all conditions.'
+  async function attempt(problem:string){
+    const turnId=`turn-${day}`,blockId=`block-${day}`
+    const card={type:'study-card' as const,kind:'check' as const,courseId:'analysis',topic:problem,targetIds:[id]}
+    expect(planGuard(db,clock,45).check(card)).toEqual(card)
+    const text='For f:D→R, D⊆R, for every ε>0 there exists δ>0 such that for all x,y in D, |x-y|<δ implies |f(x)-f(y)|<ε.'
+    const {active}=await api('workspace')
+    await api('blocks',{...block,id:blockId,draft:text,problem,cardKind:card.kind,parent:active?.id??null,parentRevision:active?.revision??null,targetIds:card.targetIds})
+    store.begin({...send,blockId,turnId,text})
+    const grade=assessmentFor(db,turnId)!
+    await grade.tool.execute('grade',{observations:[{targetId:id,sourceRef:`turn:${turnId}`,outcome:'correct',help:'independent',reason:'Correct dependencies',audit:{domain:'met',hypotheses:'met',quantifiers:'met',conclusion:'met',edgeCase:'na'}}]})
+    store.finish(turnId,'complete','Correct',undefined,undefined,grade.commit)
+    expect(db.prepare('SELECT promptAsShown FROM attempts WHERE id=?').get(turnId)?.promptAsShown).toBe(problem)
+    const done=await app.inject({method:'PATCH',url:`/api/blocks/${blockId}`,payload:{action:'finish',revision:1}})
+    expect(done.statusCode,done.body).toBe(200)
+  }
+  await attempt(original)
+  day=6
+  expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-06')
+  expect(dossier()).toContain('Due recall')
+  await attempt(branch==='identical'?original:'Give the full definition of uniform continuity.')
+  if(branch==='disputed'){
+    expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-09')
+    day=7
+    await attempt('Reconstruct the definition of uniform continuity from memory.')
+    expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-09')
+    day=8
+    const observationId=db.prepare("SELECT id FROM observations WHERE sourceRef='turn:turn-6'").get()!.id
+    await api('attempts/turn-6/override',{observationId,outcome:'unclear',reason:'Disputed aid'})
+  }
+  const restored=setup(undefined,clock)
+  await restored.api('import',await api('export'))
+  const schedule=allSchedules(db,clock()).get(id)
+  expect(allSchedules(restored.store.db,clock()).get(id)).toEqual(schedule)
+  // Known S2 gaps: desired dates are Jan 9 and Jan 6 respectively.
+  expect(schedule?.dueKey).toBe(branch==='identical'?'2027-01-06':'2027-01-10')
+})
 test('linked past exam evidence freezes at presentation, survives restore and respects disputes', async () => {
   const { api, app, store } = setup()
   await api('courses', { id: 'math', title: 'Math' })

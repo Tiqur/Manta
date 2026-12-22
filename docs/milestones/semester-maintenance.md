@@ -1,5 +1,26 @@
 # Semester maintenance · remembering the mathematics
 
+## S1 baseline results
+
+2026-12-21 · application revision `c740ee8` (planner `73e91dd`), deterministic fixed inputs without RNG, day 1 = Jan 5 2027 local noon. Offline only, pending independent review. Use `./scripts/study exec -- node scripts/pacing-eval.mjs --semester` for cutoff totals (definition/theorem/proof); append `--json` for 98 daily budgets, selections, timed actions, events and weekly per-course reports including midterms, finals and T−14. Without `--semester` the original 27 comparisons remain available. `./scripts/study test -- -t 'S1 stored|mixed cold recall'` exercises stored cases.
+
+Each course releases ten weekly units; each has three distinct demands. Algebra has one permitted reference outside the required count. Analysis has one required but unmapped definition. One shared Algebra definition counts once. Homework deadlines overlap; Algebra is skipped in weeks 4–5 and both courses miss week 8. Daily minutes cycle 45/15/60/45/10/90/25. A definition costs 5 min, theorem 8, proof 30, blank 3, plus up to 5 for repair and production breaks. A fitted list is attempted in order without a second fit when time remains. Incomplete work earns nothing. The profile/response trace is fixed by demand and exposure. These are synthetic attempts, not observed learner results or actual model offers.
+
+| Profile or control | Algebra attempted / 29 | Analysis attempted / 30 | Delayed evidence A / B | Longest proof gap in days A / B |
+|---|---:|---:|---:|---:|
+| Always correct | 3 | 4 | 1 / 0 | 29 / 98 |
+| Strong solver, partial recall | 3 | 4 | 1 / 0 | 29 / 98 |
+| Strong recall, helped proofs | 3 | 3 | 1 / 0 | 21 / 98 |
+| Help on second exposure | 3 | 3 | 1 / 0 | 21 / 98 |
+| Algebra final moved from day 91 to 84 | 3 | 4 | 1 / 0 | 22 / 98 |
+| Exams hidden, original evaluation dates | 4 | 3 | 1 / 0 | 29 / 98 |
+| Constant 720 min capacity input probe | 3 | 4 | 1 / 0 | 29 / 98 |
+| Same answers, new card number on recall prompt | 22 | 16 | 21 / 15 | 18 / 32 |
+
+Delayed counts use `retentionEvidence`, not verified exam depth. Proof gap includes course start and cutoff; 98 means no completed Analysis proof. The capacity probe supplies the same estimate each day, not a spending ledger. The label probe isolates sensitivity to text, **not** a proposed fix. First divergence day 3: fixed text selects the two first definitions and Algebra theorem again; relabeling makes room for an Algebra proof. Day 1 already omits `0-0-theorem`: two 20-minute boxes plus break reserve 45 minutes, actual retrieval takes 10. For a hand-checkable feasible control offer one definition, one theorem and one proof on **days 3 and 6** (60 and 90 minutes): 43 active + 5 break minutes each. Both retrieval and delayed opportunities fit. With only two 15-minute sessions even the first uninterrupted 30-minute proof cannot fit.
+
+Stored reproduction (`tests/unit/evidence.test.ts`): actual curriculum criterion → coverage/dossier → guarded scripted card → saved question/answer and assessment → effective schedule → next dossier and archive restore. Identical independent prompts Jan 5/6 leave Jan 6 due instead of Jan 9. With distinct wording, disputing Jan 6 on Jan 8 makes the Jan 7 early rehearsal move the due date to Jan 10 instead of restoring Jan 6. Assertions freeze **observed defects** until S2. The existing mixed audit control covers omitted and unsupported claims. Full simulation uses a pure projection, not saved activity, measured card durations, a browser or live teaching; the stored tests exercise those evidence paths separately.
+
 **Planned · 2026-12-21 · no implementation in this handoff.** Detailed acceptance contract for the [semester maintenance plan](learning-quality.md#semester-maintenance-plan), [MP8](semester.md#mp8) and [MP9f.2–3](retention.md#mp9f2--separate-what-the-learner-can-do). S1–S4 are slices of LQ1–3. Start with **S1 offline characterization only** when assigned. The existing scope, evidence, source, budget and independent review gates still apply.
 
 ## The semester this must change
