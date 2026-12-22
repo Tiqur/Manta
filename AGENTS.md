@@ -5,7 +5,7 @@ Personal app for one applied math student. Success = solving new problems indepe
 ## Start here
 
 1. Read [README](README.md), `git status -sb`, the [milestone index](docs/milestones/README.md), and [session orchestration & handoff](docs/milestones/session-orchestration.md). Follow the requested task; the index is a route, not permission to build every milestone. Read only the relevant work package and linked contracts.
-2. Current user direction takes precedence. For planned behavior use the active milestone and [decisions](docs/architecture.md). For what actually runs check code and tests. `STUDY-PLAN.md` contains the educational rationale. `Axiom — Unified Stream Math Tutor.html` is a layout reference only. Use [Manta's neutral theme](docs/design.md), inspired by LearnHarness. `math-study-tutor-architecture.md` is historical. Don't copy its scoring, keyword routing, or five-file state model.
+2. Current user direction takes precedence. For planned behavior use the active milestone and [decisions](docs/architecture.md). For what actually runs check code and tests. `STUDY-PLAN.md` contains the educational rationale. The [Axiom prototype](docs/references/axiom-layout.html) is a layout reference only. Use [Manta's neutral theme](docs/design.md), inspired by LearnHarness. The [original tutor architecture](docs/references/historical-tutor-architecture.md) is historical. Don't copy its scoring, keyword routing, or five-file state model.
 3. Use `./scripts/study` (loopback port 4317); commands and isolated tests in [testing](docs/testing.md). **Always keep the live preview on `http://127.0.0.1:4317` unless the owner explicitly names another port for that task. Restart/reuse that server rather than starting previews on ad-hoc ports; only Playwright's isolated `4398` test server is exempt.** Browser code in `src/client`, Fastify and Pi in `src/server`, wire types in `src/shared`. Keep secrets server-side. Never read real auth stores for tests, claim the user's relay room, send paid prompts, modify the neighboring repos, or push commits unless specifically requested.
 4. Visual screenshot review exists and is opt-in: `./scripts/study run test:visual` builds, captures desktop and mobile PNGs into git-ignored `screenshots/` with a gallery at `screenshots/index.html`, and covers all main surfaces and themes. Run it only when the owner explicitly asks for the visual test; otherwise skip it. Report defects from review, don't fix unrelated ones.
 
@@ -24,21 +24,3 @@ Personal app for one applied math student. Success = solving new problems indepe
 - Finish saves; it never grants mastery. Help matters at the step it supplied. Missing work is unknown. A graph edge alone grants no credit. Only one review algorithm.
 - No scratch transcript in durable history unless explicitly saved. A strict exam has no tutoring escape through another surface. Don't send notebook images from a preview action.
 - Keep originals and revisions. Save work before model processing; retries must not multiply credit or cost. No background agent for a problem plain code can solve.
-## Keeping the Architecture Map current
-
-`docs/architecture-map/` holds the interactive visual map of Manta's runtime, SQLite schema, context builder, memory lifecycle, Pi tools, and user flows. All diagram content lives in one structured file: `docs/architecture-map/architecture-data.js`.
-
-Update `docs/architecture-map/architecture-data.js` in the same task (before committing) whenever a feature changes any of the following:
-
-- **SQLite schema or storage**: new/altered tables, columns, FTS indexes, migrations (`PRAGMA user_version`), or blob/auth storage rules → update `schemaGroups` and `meta.schemaVersion`.
-- **Server routes or SSE events**: new Fastify endpoints, headers, or SSE frame types → update the owning node's `routes` / `summary` in `layers` and any affected trace in `flows`.
-- **Pi Agent tools or roles**: new/removed/renamed tools in `runtime.ts` or role-gating changes in `access.ts` / `chat.ts` → update `contextRoles`, `layers` (`ctx-tools`, `tool-runtime`), and `meta.stats`.
-- **Context, dossier, memory, or review budgets**: token limits, memory caps/expiry rules, pacing logic, or `reviews.ts` scheduling rules → update `layers` (`layer-context`, `evidence-engine`), `contextRoles`, and `memoryMechanics`.
-- **Major runtime or UI flows**: new learner surfaces, session compilation changes, or relay behavior → update `layers` (`layer-ui`), `flows`, or `userFlows`.
-
-Skip updating the map for purely cosmetic styling tweaks, copy edits, or internal refactors that do not change architecture boundaries, routes, schemas, tools, or flows.
-
-After editing `architecture-data.js`:
-1. Bump `meta.lastUpdated` (and `meta.schemaVersion` / `meta.stats` if counts changed).
-2. Keep every file path, route, table name, and invariant grounded in the actual code under `src/` — no speculative or unimplemented features.
-3. Verify syntax cleanly with `node --check docs/architecture-map/architecture-data.js` (and ensure `docs/architecture-map/index.html` loads without console errors if you touched layout or `app.js`).
