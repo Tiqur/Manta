@@ -165,6 +165,10 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
   const schedules = allSchedules(db, now)
 
   const result: CoverageCourse[] = courses.map((course) => {
+    const view = course.id !== 'notebook-captures' && db.prepare(
+      'SELECT 1 FROM curricula WHERE courseId=? UNION SELECT 1 FROM course_plans WHERE courseId=?',
+    ).get(course.id,course.id) ? courseView(db, course.id, now, schedules) : undefined
+    const order = new Map(view?.recommendations.map((r,i) => [r.target, {i, why:r.why}]))
     const courseTargets = targets.filter((t) => t.courseId === course.id)
     const courseIdsForTargets = new Set(courseTargets.map((t) => t.id))
     const totals = emptyCounts()
@@ -230,6 +234,7 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       title: course.title,
       ...totals,
       totalTargets: courseTargets.length,
+      assessmentPace: view?.assessmentPace?.slice(0, 6),
       examCoverage,
       theory: examCoverage.theory,
       computation: examCoverage.computation,
@@ -239,13 +244,14 @@ function listCourseCoverage(db: DatabaseSync, now: number, args: { courseId?: un
       priorityTargets: priorityTargets
         .sort(
           (a, b) =>
+            (order.get(a.targetId)?.i ?? Infinity) - (order.get(b.targetId)?.i ?? Infinity) ||
             b.score - a.score ||
             (a.dueKey ?? '9999').localeCompare(b.dueKey ?? '9999') ||
             a.title.localeCompare(b.title) ||
             a.targetId.localeCompare(b.targetId),
         )
         .slice(0, 15)
-        .map(({ score: _score, ...target }) => target),
+        .map(({ score: _score, ...target }) => ({...target, why:order.get(target.targetId)?.why})),
     }
   })
   return {
@@ -465,7 +471,7 @@ export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.n
       name: 'list_course_coverage',
       label: 'Course coverage',
       description:
-        'Read-only course & section coverage from recorded targets and M9 schedules: delayed/independent/assisted/missed/untested counts, theory/computation split with imbalance flag, dueCount, top failure modes, and up to 15 highest-priority target IDs per course with section and linked source PDF page.',
+        'Read-only course & section coverage from recorded targets and M9 schedules: assessment pace estimates, delayed/independent/assisted/missed/untested counts, theory/computation split with imbalance flag, dueCount, top failure modes, and up to 15 highest-priority target IDs per course with reasons, section and linked source PDF page.',
       parameters: {
         type: 'object',
         properties: {
@@ -484,7 +490,7 @@ export function makePlanningTools(db: DatabaseSync, clock: () => number = Date.n
             isError: true,
           }
         if(typeof args.courseId==='string'&&typeof args.outlineOffset==='number'&&Number.isSafeInteger(args.outlineOffset)&&args.outlineOffset>=0){
-          const v=courseView(db,args.courseId),offset=args.outlineOffset
+          const v=courseView(db,args.courseId,clock()),offset=args.outlineOffset
           Object.assign(data,{revision:v.revision,known:v.known,totalSections:v.topics.length,outline:v.topics.slice(offset,offset+20).map(({history,targets,...t})=>({...t,targets:targets.slice(0,12)}))})
         }
         return result(data, {

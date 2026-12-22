@@ -66,6 +66,9 @@ export type Recommendation = {
   card?: string
   range?: { low: number; high: number }
   priority: number
+  // Only an ungraded introduction can use a shorter time box.
+  introductory?: boolean
+  examPrep?: { date: string; minutes: number }
 }
 export type FileRead = {
   total: number
@@ -114,6 +117,7 @@ export type CourseView = {
   history: { key: string; note: string; at: number; canUndo: boolean }[]
   warnings: string[]
   recommendations: Recommendation[]
+  assessmentPace?: { date: string; detail: string }[]
 }
 export type PreparationStep = {
   id: string

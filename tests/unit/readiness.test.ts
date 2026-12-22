@@ -220,6 +220,51 @@ test('week six: deadlines compete with unmapped sections; scope follows rename t
   expect((await restored.api(path)).history[0].canUndo).toBe(true)
 })
 
+test('assessment pacing respects shared scope, exclusions, weight, rollover and partial lessons', async () => {
+  const {api,store,now}=setup(at(20))
+  await api('courses',{id:'alg',title:'Algebra'})
+  const path='courses/alg/curriculum'
+  const outline=await api(path,{revision:(await api(path)).revision,key:'outline',
+    changes:['Sets','Relations','Operations'].map(title=>({op:'add',title}))})
+  const changes=outline.topics.map((t:{id:string;title:string})=>({op:'skill',id:t.id,skill:{kind:'proof',title:t.title+' proof'}}))
+  const state=await api(path,{revision:outline.revision,key:'detail',changes})
+  const [a,b,c]=state.topics.map((t:{targets:string[]})=>t.targets[0])
+  const mid={...blankEvent(),scope:'selected',targets:[a,b],title:'Midterm',kind:'midterm',weight:30,date:'2026-01-25'}
+  const final={...mid,scope:'cumulative',targets:[],exclude:[a],title:'Final',kind:'final',weight:60,date:'2026-03-25'}
+  const other={...mid,targets:[c],title:'Other',weight:10}
+  const set=async (events:object[])=>{
+    const snap=await api('courses/alg/plan')
+    await api('courses/alg/plan',{revision:snap.revision,plan:{...snap.plan,events},targets:[]})
+    return api(path)
+  }
+  const plan=await set([mid,final,other,{...other,title:'Unknown',scope:'unknown',weight:100}])
+  expect(plan.recommendations.map((r:{target:string})=>r.target)).toEqual([b,a,c])
+  expect(plan.recommendations[0].why).toMatch(/Midterm.*Final/)
+  expect(plan.recommendations[1].why).not.toContain('Final')
+  expect(plan.assessmentPace[0].detail).toContain('2/2 need first pass or repair')
+  expect(plan.assessmentPace[2].detail).toContain('scope unknown')
+  const dossier=buildSemesterDossier(store.db,now,{availableMinutes:45,capacity:60})
+  // Three unique skills, two shared, 20+10 min each and three 5-min breaks.
+  expect(dossier).toContain('shared work once): 105 min')
+  expect(dossier).toContain('estimated 45 min short')
+  const fit=fitSemester([plan.recommendations],15)
+  expect(fit).toMatchObject({selected:[],intro:{target:b},minutes:15})
+  const guard=planGuard(store.db,()=>now,15)
+  const task={title:'Introduction',targetId:b}
+  expect(guard.check({type:'task-offer',tasks:[{...task,mode:'practice'}]})).toBeUndefined()
+  expect(guard.check({type:'task-offer',tasks:[{...task,mode:'first-pass'}]})).toBeTruthy()
+  const card={type:'study-card' as const,courseId:'alg',targetIds:[b],topic:'Relations'}
+  expect(guard.check({...card,kind:'problem'})).toBeUndefined()
+  expect(guard.check({...card,kind:'lesson'})).toBeTruthy()
+  expect((await api('courses/alg/readiness')).untested).toBe(3)
+  const shifted=await set([{...mid,date:'2026-01-19'},final,{...other,archived:true}])
+  expect(shifted.assessmentPace).toHaveLength(1)
+  expect(shifted.recommendations.at(-1).target).toBe(a)
+  expect(shifted.recommendations[0].why).not.toContain('Midterm')
+  const heavier=await set([mid,{...other,weight:90}])
+  expect(heavier.recommendations[0].target).toBe(c)
+})
+
 test('target bucket mapping is explicit', () => {
   expect(targetBucket('definition')).toBe('theory')
   expect(targetBucket('theorem')).toBe('theory')

@@ -171,12 +171,13 @@ export function restoreOutline(db: DatabaseSync, id: string, raw: string) {
 function orderSkills(db: DatabaseSync, id: string, skills: CourseView['skills'], schedules: ReadonlyMap<string,TargetSchedule>) {
   const waiting = new Set(db.prepare(`SELECT l.fromId,l.toId FROM target_links l JOIN scoped_targets p ON p.id=l.fromId
     JOIN scoped_targets t ON t.id=l.toId WHERE l.relation='prerequisite' AND t.courseId=? AND p.courseId=t.courseId`).all(id)
-    .filter(e=>schedules.get(String(e.fromId))?.status !== 'independent').map(e=>e.toId))
+    .filter(e=>schedules.get(String(e.fromId))?.status !== 'independent').map(e=>String(e.toId)))
   const kinds = ['definition','theorem','procedure','problem_family','proof','connection']
   const levels = ['foundational','standard','exam']
   skills.sort((a,b)=>Number(waiting.has(a.id))-Number(waiting.has(b.id)) || levels.indexOf(a.level)-levels.indexOf(b.level) ||
     (a.sourceFileId??'').localeCompare(b.sourceFileId??'') || (a.sourcePage??Infinity)-(b.sourcePage??Infinity) ||
     kinds.indexOf(a.kind)-kinds.indexOf(b.kind) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+  return waiting
 }
 export function staleSource(t: Topic, files: CourseView['files']) {
   const changed = (r: Range) => !files.some(f=>f.id===r.file && f.stamp===r.stamp)
@@ -227,7 +228,7 @@ export function courseView(
     )
     .all(id) as CourseView['skills']
   schedules ??= allSchedules(db,now)
-  orderSkills(db,id,skills,schedules)
+  const waiting = orderSkills(db,id,skills,schedules)
   const members = db
     .prepare('SELECT targetId,section FROM section_targets WHERE courseId=?')
     .all(id)
@@ -321,7 +322,7 @@ export function courseView(
     primary: defaultOutline(files.filter((f) => f.pages && doc.analyzed?.[f.id] !== f.stamp))?.name,
     nextEvent,
   }
-  view.recommendations = candidates(db, id, view, now, schedules ?? allSchedules(db, now))
+  view.recommendations = candidates(db, id, view, now, schedules, waiting)
   return view
 }
 

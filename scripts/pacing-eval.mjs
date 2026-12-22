@@ -46,10 +46,10 @@ function replay(db, minutes, scenario, policy) {
   const exam = scenario !== 'daily'
   db.prepare("INSERT OR REPLACE INTO course_plans VALUES('math',?)").run(JSON.stringify({
     events: exam ? [{id:'exam', title:'Exam', date:'2027-02-02', weight:50,
-      scope:scenario === 'last' ? 'selected' : 'cumulative', sections:['s2'], targets:[], exclude:[]}] : [],
+      kind:'midterm', scope:scenario === 'last' ? 'selected' : 'cumulative', sections:['s2'], targets:[], exclude:[]}] : [],
   }))
   const events = [], first = new Map(), positions = new Map(), trace = [], exposures = new Map()
-  let late = 0, empty = 0
+  let late = 0, empty = 0, intros = 0
   for (let day = 1; day <= (exam ? 28 : 56); day++) {
     const now = noon(day), schedules = foldSchedules(events, now)
     const rows = courseView(db, 'math', now, schedules).recommendations
@@ -57,13 +57,15 @@ function replay(db, minutes, scenario, policy) {
       assert.equal(new Set(rows.map(r => r.target)).size, 86)
       for (const r of rows) positions.set(r.target, Number(r.target.split('-')[1]))
     }
-    // Second variant uses the same interleaved order for equal-priority reviews.
-    const ranked = policy === 'stock' ? rows : interleave(rows, policy === 'new' ? schedules : new Map(), positions)
+    // Reconstruct only the old section-first tie order on this fixed fixture.
+    const section = [...rows].sort((a,b) => b.priority-a.priority || a.target.localeCompare(b.target))
+    const ranked = policy === 'current' ? rows : policy === 'new' ? interleave(section, schedules, positions) : section
     assert.deepEqual(ranked.map(r => r.priority), rows.map(r => r.priority))
     const away = scenario === 'week' && day >= 8 && day <= 14
     const fit = fitSemester([ranked], away ? 0 : minutes)
     assert.ok(fit.minutes <= minutes)
-    if (!away && !fit.selected.length) empty++
+    if (fit.intro) intros++ // Offer only; never simulate an independent pass for it.
+    if (!away && !fit.selected.length && !fit.intro) empty++
     trace.push(fit.selected.map(r => r.target).join(','))
     for (const {target:id} of fit.selected) {
       if (!first.has(id)) first.set(id, day)
@@ -84,7 +86,7 @@ function replay(db, minutes, scenario, policy) {
   const bySection = sizes.map((_,i) => [...first.keys()].filter(id => id.startsWith(`s${i}-`)).length)
   const delayed = [...foldSchedules(events,noon(trace.length)).values()].filter(s => s.advances >= 2).length
   return {trace, summary:{scenario, minutes, policy,
-    day28:[...first.values()].filter(d => d <= 28).length, end:bySection.join('/'), delayed, late, empty}}
+    day28:[...first.values()].filter(d => d <= 28).length, end:bySection.join('/'), delayed, late, empty, intros}}
 }
 
 try {
@@ -94,9 +96,9 @@ try {
   const results = []
   for (const scenario of ['daily','perfect','third','stuck','last','week']) {
     for (const minutes of scenario === 'daily' ? [15,45,90,120] : [45]) {
-      const baseline = replay(store.db, minutes, scenario, 'stock')
+      const baseline = replay(store.db, minutes, scenario, 'section')
       results.push(baseline.summary)
-      for (const policy of ['new','all']) {
+      for (const policy of ['new','current']) {
         const variant = replay(store.db, minutes, scenario, policy)
         const diff = baseline.trace.findIndex((row,i) => row !== variant.trace[i])
         results.push({...variant.summary, firstDiff:diff < 0 ? '-' : diff+1})

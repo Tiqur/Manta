@@ -11,10 +11,12 @@ import { registerLibrary } from '../../src/server/library.ts'
 import { registerRelay } from '../../src/server/relay.ts'
 import { registerSessions, type NarrativeCompileInput } from '../../src/server/sessions.ts'
 import { allSchedules } from '../../src/server/reviews.ts'
+import { blankEvent } from '../../src/shared/course-plan.ts'
 import type { tutor, tutorModels } from '../../src/server/runtime.ts'
 import type { Convert } from '../../src/server/transcribe.ts'
 
 async function setup(holdVisual?: Promise<void>, options: {
+  planFromCoverage?: boolean
   holdCompile?: Promise<void>
   holdCompileOn?: number
   holdPlan?: Promise<void>
@@ -113,6 +115,19 @@ async function setup(holdVisual?: Promise<void>, options: {
       if (last.startsWith('Plan my session') && toolKit?.planSession) {
         planSessions.push(toolKit.planSession)
         planningInputs.push(toolKit.dossier ?? '')
+        if (options.planFromCoverage) {
+          const tool = toolKit.planningTools!.find(t => t.name === 'list_course_coverage')!
+          const data = await tool.execute('coverage', {courseId:'algebra'})
+          const first = JSON.parse((data.content[0] as {text:string}).text).courses[0].priorityTargets[0]
+          const offer = {type:'task-offer' as const, tasks:[{title:first.title, targetId:first.targetId, mode:'first-pass' as const, reason:first.why}]}
+          toolKit.offerTask?.(offer)
+          toolKit.onArtifact?.(offer)
+          const card = {type:'study-card' as const, kind:'lesson' as const, topic:first.title, courseId:'algebra', targetIds:[first.targetId]}
+          toolKit.offerStudyCard?.(card)
+          toolKit.onArtifact?.(card)
+          emit(`### Diagnosis\n${first.why}\n\n### Step 1\n${first.title}`)
+          return
+        }
         planCallCount++
         const started = Date.now()
         const describer = toolKit.planStepDescriber
@@ -1482,6 +1497,41 @@ test('discuss then plan with draft and PDF, preserve on rejection and replan aft
     await draft.fill('Actually just ten problems');await compact.getByText('Update plan').click()
     await expect.poll(()=>planSessions.length).toBe(2)
   }finally{app.server.closeAllConnections();await app.close()}
+})
+
+test('exam scope changes reach Plan and Replan through coverage and linked offers', async ({page}) => {
+  const {app,url,planningInputs} = await setup(undefined,{planFromCoverage:true})
+  try {
+    async function api(path:string, payload?:object) {
+      const res = await app.inject({url:'/api/'+path,method:payload?'POST':'GET',payload})
+      expect(res.statusCode,res.body).toBeLessThan(300)
+      return res.json()
+    }
+    await api('courses',{id:'algebra',title:'Algebra'})
+    const path = 'courses/algebra/curriculum'
+    const outline = await api(path,{revision:(await api(path)).revision,key:'outline',
+      changes:['Sets','Operations'].map(title=>({op:'add',title}))})
+    const changes = outline.topics.map((t:{id:string;title:string})=>({op:'skill',id:t.id,skill:{kind:'proof',title:t.title+' proof'}}))
+    const state = await api(path,{revision:outline.revision,key:'skills',changes})
+    async function setScope(index:number) {
+      const planPath='courses/algebra/plan', snap=await api(planPath)
+      const event={...blankEvent(),kind:'midterm',title:'Algebra midterm',scope:'selected',sections:[state.topics[index].id],weight:40,
+        date:new Date(Date.now()+7*86400000).toISOString().slice(0,10)}
+      await api(planPath,{revision:snap.revision,plan:{...snap.plan,events:[event]},targets:[]})
+    }
+    await setScope(1)
+    await page.goto(url)
+    await page.getByRole('button',{name:'Plan my session',exact:true}).click()
+    await expect(page.getByRole('article',{name:'Suggested lesson: Operations proof'})).toBeVisible()
+    expect(planningInputs[0]).toMatch(/Operations proof · .*Algebra midterm/)
+    await setScope(0)
+    await page.reload()
+    await page.getByRole('button',{name:'Session Plan',exact:true}).click()
+    await page.getByRole('button',{name:'Replan',exact:true}).click()
+    await page.locator('.quickPlanning').getByText('Update plan').click()
+    await expect(page.getByRole('article',{name:'Suggested lesson: Sets proof'})).toBeVisible()
+    expect(planningInputs[1]).toMatch(/Sets proof · .*Algebra midterm/)
+  } finally {app.server.closeAllConnections(); await app.close()}
 })
 
 test('chat accepts uploaded and pasted images, removes pending ones and persists sent attachments', async ({ page }) => {
