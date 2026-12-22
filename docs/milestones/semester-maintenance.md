@@ -1,8 +1,10 @@
 # Semester maintenance · remembering the mathematics
 
+**Paused at partial S2.** Read the [resume handoff](semester-maintenance-handoff.md) for the checkpoint, verification and next actions. The requirements below are not a list of shipped behavior.
+
 ## S1 baseline results
 
-2026-12-21 · application revision `c740ee8` (planner `73e91dd`), deterministic fixed inputs without RNG, day 1 = Jan 5 2027 local noon. Offline only, pending independent review. Use `./scripts/study exec -- node scripts/pacing-eval.mjs --semester` for cutoff totals (definition/theorem/proof); append `--json` for 98 daily budgets, selections, timed actions, events and weekly per-course reports including midterms, finals and T−14. Without `--semester` the original 27 comparisons remain available. `./scripts/study test -- -t 'S1 stored|mixed cold recall'` exercises stored cases.
+2026-12-21 · frozen baseline commit `565db19` (planner `73e91dd`), deterministic fixed inputs without RNG, day 1 = Jan 5 2027 local noon. Offline only, pending independent review. In a checkout of the baseline commit, use `./scripts/study exec -- node scripts/pacing-eval.mjs --semester` for cutoff totals (definition/theorem/proof); append `--json` for daily budgets, selections, timed actions, events and weekly per-course reports including midterms, finals and T−14. Without `--semester` the original 27 comparisons remain available. At that commit `./scripts/study test -- -t 'S1 stored|mixed cold recall'` exercises the historical reproductions. The checkpoint uses updated S2 assertions and replay inputs; see the handoff above.
 
 Each course releases ten weekly units; each has three distinct demands. Algebra has one permitted reference outside the required count. Analysis has one required but unmapped definition. One shared Algebra definition counts once. Homework deadlines overlap; Algebra is skipped in weeks 4–5 and both courses miss week 8. Daily minutes cycle 45/15/60/45/10/90/25. A definition costs 5 min, theorem 8, proof 30, blank 3, plus up to 5 for repair and production breaks. A fitted list is attempted in order without a second fit when time remains. Incomplete work earns nothing. The profile/response trace is fixed by demand and exposure. These are synthetic attempts, not observed learner results or actual model offers.
 
@@ -21,7 +23,7 @@ Delayed counts use `retentionEvidence`, not verified exam depth. Proof gap inclu
 
 Stored reproduction (`tests/unit/evidence.test.ts`): actual curriculum criterion → coverage/dossier → guarded scripted card → saved question/answer and assessment → effective schedule → next dossier and archive restore. Identical independent prompts Jan 5/6 leave Jan 6 due instead of Jan 9. With distinct wording, disputing Jan 6 on Jan 8 makes the Jan 7 early rehearsal move the due date to Jan 10 instead of restoring Jan 6. Assertions freeze **observed defects** until S2. The existing mixed audit control covers omitted and unsupported claims. Full simulation uses a pure projection, not saved activity, measured card durations, a browser or live teaching; the stored tests exercise those evidence paths separately.
 
-**Planned · 2026-12-21 · no implementation in this handoff.** Detailed acceptance contract for the [semester maintenance plan](learning-quality.md#semester-maintenance-plan), [MP8](semester.md#mp8) and [MP9f.2–3](retention.md#mp9f2--separate-what-the-learner-can-do). S1–S4 are slices of LQ1–3. Start with **S1 offline characterization only** when assigned. The existing scope, evidence, source, budget and independent review gates still apply.
+Detailed acceptance contract for the [semester maintenance plan](learning-quality.md#semester-maintenance-plan), [MP8](semester.md#mp8) and [MP9f.2–3](retention.md#mp9f2--separate-what-the-learner-can-do). S1–S4 are slices of LQ1–3. The existing scope, evidence, source, budget and independent review gates still apply.
 
 ## The semester this must change
 
@@ -58,6 +60,8 @@ Before scheduling, read the accepted skill's **action and independent success cr
 An exercise may cover multiple **preselected** demands when the learner actually supplies each independently. Use one elapsed duration. If it asks for a general statement after solving, keep the parts distinguishable and withhold feedback until both are submitted. Naming the theorem up front invalidates independent selection. If attribution or order cannot be established, keep the uncertain demand open and test separately. Don't ask for a redundant drill when an equivalent eligible demonstration already exists.
 
 ### Decision: repeated retrieval of a fixed statement
+
+**S2 checkpoint storage decision.** Effective observations alone lose whether Jan 7 was early when submitted. Capture per-target conditions on the original attempt in `captureWork`, before grading (a dispute can land during grading). The checkpoint uses a nullable `attempts.conditions` column and versioned evidence export; assessment still verifies the actual work and independence separately. Bind to original turn and intended IDs, preserve legacy ambiguity and original verdicts, and verify archive ownership, missing-condition behavior and compatibility before sign-off. Statement retention does not imply novel exercise or exam difficulty.
 
 `reviews.ts` currently uses `promptAsShown` as the task key for stored events and filters repeated correct answers. This is a useful defense against rehearsed exercises. **A fixed theorem has a fixed answer.** The learner should be able to earn delayed *statement retrieval* by producing it again from a blank page when due, even if the short request is identical. Rewording the request or shuffling a batch is not the learning objective.
 

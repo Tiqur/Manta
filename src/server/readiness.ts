@@ -37,12 +37,12 @@ export function readinessFold() {
     if (!v.peak || rank[proof.level] >= rank[v.peak.level]) v.peak = proof
     if (proof.level === 'exam') {
       v.lastExam = proof
+      v.examDueKey = dueKey
       if (
         decision === 'due' &&
         s.supported.some((p) => p.level === 'exam' && p.key !== proof.key)
       ) {
         v.lastDelayedExam = proof
-        v.examDueKey=dueKey
         s.delayed = true
       }
     }

@@ -27,7 +27,7 @@ Use these as paired regressions, not a list of compulsory micro-skills. Change *
 
 ## Semester maintenance plan
 
-**Planned · 2026-12-21.** Success means arriving at midterms and finals able to reconstruct essential definitions and theorems from memory and solve unfamiliar full problems from earlier weeks, with time left to correct gaps. This is the semester case for LQ1–3 and [MP9f.3](retention.md#mp9f3--bring-it-back-in-time). Use existing Plan/Replan and the evidence fold. Start with S1 only.
+**Paused at partial S2 · [handoff and next actions](semester-maintenance-handoff.md).** Success means arriving at midterms and finals able to reconstruct essential definitions and theorems from memory and solve unfamiliar full problems from earlier weeks, with time left to correct gaps. This is the semester case for LQ1–3 and [MP9f.3](retention.md#mp9f3--bring-it-back-in-time). Use existing Plan/Replan and the evidence fold. S1 is frozen; finish the S1/S2 evidence gate before S3.
 
 **Required companion: [Semester maintenance · remembering the mathematics](semester-maintenance.md).** Read it before any slice below. Include the statement inventory and paired recall/application cases in S1, protect evidence in S2, budget both kinds of work in S3, and follow them through the same actual offers and projections in S4. Report definition and theorem production separately alongside the full-problem measures below. The companion defines the common cases for LQ4 teaching probes and LQ5 walkthroughs too.
 

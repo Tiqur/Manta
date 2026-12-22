@@ -3185,7 +3185,7 @@ test('readiness: recall starts a scoped blank-page check and empty course shows 
       .click()
     await expect(drawer).toHaveCount(0)
     const workspace = (await app.inject('/api/workspace')).json()
-    expect(workspace.active.title).toBe('Recall: Eigenvalue definition')
+    expect(workspace.active.problem).toBe('State Eigenvalue definition from memory, including all conditions.')
     const card = store.db
       .prepare('SELECT kind FROM study_cards WHERE blockId=?')
       .get(workspace.active.id) as { kind: string }

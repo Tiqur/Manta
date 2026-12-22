@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { statementDemand, statementPrompt } from '../shared/statement.ts'
 import type { TargetKind } from '../shared/evidence.ts'
 import { targetKinds } from '../shared/evidence.ts'
 import {
@@ -586,14 +587,14 @@ export function CourseReadinessView({
 
   function recallTargets(targets: TargetReadiness[], label: string) {
     const pool = targets
-      .filter((target) => ['definition', 'theorem'].includes(target.kind))
+      .filter((target) => statementDemand(target.kind,target.action,target.countsWhen))
       .slice(0, 3)
     if (!pool.length) return
     startWith(
       {
         type: 'study-card',
         kind: 'check',
-        topic: `Recall: ${label}`.slice(0, 200),
+        topic: statementPrompt(pool.map(t=>t.title)),
         courseId,
         targetIds: pool.map((target) => target.id),
       },
@@ -784,7 +785,7 @@ export function CourseReadinessView({
       target.schedule.readiness?.overdue === true,
   )
   const recallPool = (() => {
-    const defs = detailTargets.filter((target) => ['definition', 'theorem'].includes(target.kind))
+    const defs = detailTargets.filter(t => statementDemand(t.kind,t.action,t.countsWhen))
     const priority = defs.filter(
       (target) =>
         target.schedule.due ||
@@ -907,7 +908,7 @@ export function CourseReadinessView({
             )}
           </button>
           <div className="targetActions">
-            {['definition', 'theorem'].includes(target.kind) && (
+            {statementDemand(target.kind,target.action,target.countsWhen) && (
               <button
                 type="button"
                 disabled={!startCard || !!busy}

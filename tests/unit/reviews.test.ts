@@ -78,7 +78,14 @@ test('exam readiness requires distinct due work, resets and recovers independent
   expect(view([one, two])?.band).toBe('delayed')
   const ids = [{ id: 't1' }, { id: 'other' }]
   const easy=project([one,two,task(6,'practice exercise','foundational')],6)
-  expect(easy.get('t1')?.due).toBe(false)
+  expect(easy.get('t1')?.due).toBe(true)
+  const basic=task(5,'easy variation','standard')
+  const full=task(6,'another full problem')
+  expect(project([one,two,basic],5).get('t1')).toMatchObject({due:true,dueKey:'2026-01-05'})
+  expect(view([one,two,basic,full],6)?.lastExam?.attemptId).toBe(full.attemptId)
+  expect(project([one,task(2,'short drill','standard')],3).get('t1')?.dueKey).toBe('2026-01-02')
+  const sibling={...one,targetId:'other'}
+  expect(view([sibling,two,task(3,one.taskKey!)],3)?.band).toBe('once')
   expect(coverage(ids,easy)).toMatchObject({ready:0,overdue:1})
   expect(coverage(ids, project([one, two], 5))).toMatchObject({
     ready: 1,

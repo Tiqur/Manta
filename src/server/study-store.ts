@@ -266,6 +266,8 @@ export function registerStudy(app: FastifyInstance, dir: string, clock: () => nu
     db.exec('PRAGMA user_version=22')
   })
   db.exec(difficultySQL)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('attempts') WHERE name='conditions'").get())
+    db.exec('ALTER TABLE attempts ADD COLUMN conditions TEXT CHECK(conditions IS NULL OR json_valid(conditions))')
   atomic(()=>{
     installScope(db)
     if (!db.prepare("SELECT 1 FROM pragma_table_info('study_cards') WHERE name='sourceBlockId'").get()) {

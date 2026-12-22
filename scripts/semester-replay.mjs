@@ -129,6 +129,7 @@ async function run(profile,scenario){
         a.attemptId=`day${d}-${id}`
         const proof=x.kind==='proof'
         events.push({targetId:id,kind:x.kind,format:proof?'written':'recall',attemptId:a.attemptId,
+          condition:schedules.get(id)?.dueKey && !schedules.get(id)?.due?'early':proof?'ordinary':'statement',
           taskKey:proof?`Prove ${x.title} variant ${n}`:`State ${x.title} from memory.`+(scenario==='label'?` Card ${n}`:''),
           submittedAt:now,revision:0,help:result==='assisted'?'assisted':'independent',
           outcome:result==='blank'?'unclear':result==='assisted'?'correct':result})

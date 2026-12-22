@@ -1,10 +1,10 @@
 # What to work on
 
-**S1 offline implementation · [baseline results and reproduction](semester-maintenance.md#s1-baseline-results).** Stored recall and dispute failures reproduced. Pending independent review; S2–4 remain planned.
+**Paused · Semester maintenance. [Resume from the S2 handoff](semester-maintenance-handoff.md).** S1 [offline baseline](semester-maintenance.md#s1-baseline-results) is frozen. Partial S2 evidence changes are checkpointed, not signed off. When assigned, finish the S1/S2 evidence gate before S3 policy comparisons or S4 integration. Do not restart S1 implementation.
 
-**Semester priority · [Prevent neglect before midterms and finals](semester-maintenance.md).** This expands the [LQ1–3 plan](learning-quality.md#semester-maintenance-plan). Begin with S1 under LQ1: freeze the 14-week baseline including **blank-page theorem and definition recall** alongside independent full problems. Existing Quick Checks and exam pacing are starting points. S2 evidence → S3 weekly selection → S4 integrated delivery, then LQ4–5 validation. Planned, not implemented by this spec.
+**Semester priority · [Prevent neglect before midterms and finals](semester-maintenance.md).** This expands the [LQ1–3 plan](learning-quality.md#semester-maintenance-plan). Track **blank-page theorem and definition recall** alongside independent full problems. S2 evidence → S3 weekly selection → S4 integrated delivery, then LQ4–5 validation.
 
-**Next milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md). Start with [LQ1: offline baseline](learning-quality.md#lq1).** Reproduce the evidence and pacing failures before changing behavior. Then work through SK7 and MP9f.3 under the LQ gates. [Visual study planning](visual-study-planning.md) uses LQ3 facts and begins with an LQ5 walkthrough and clickable mockup. Defer production UI until mockup approval. This order supersedes older “next” notes below.
+**Active milestone · [Learning Quality & Semester Validation (LQ)](learning-quality.md).** Work through SK7 and MP9f.3 under the LQ gates when resumed. [Visual study planning](visual-study-planning.md) uses LQ3 facts and begins with an LQ5 walkthrough and clickable mockup. Defer production UI until mockup approval. The handoff above supersedes older “next” notes below.
 
 **Live skills benchmark (2026-12-20):** [Fraleigh 0–2 results and reusable runner](../book-eval.md). Decoder, extraction, planner criteria and tutor prompts updated. Three generated exam-style questions tested with valid and invalid proofs; guided feedback tested separately. Build and 203 unit tests passed. Check transcription signs and course notation on other books before generalizing. Timed exam delivery and delayed learning remain untested.
 
@@ -42,8 +42,8 @@
 | [SK4](skills.md#sk4) | Resumable page coverage and exercise-family refinement | 47+ / 57+ | Fixes tested · deduplication and coverage |
 | [SK5](skills.md#sk5) | Existing-course hierarchy, Curriculum controls and Readiness launchpad | 41+ / 55+ | Fixes tested · section identity and scope |
 | [SK6](skills.md#sk6) = [MP9f.1](retention.md#mp9f1--make-ordinary-study-count) | Chat corrections, homework → linked skill → first cold check | 47+ / 57+ | Fixes tested · authority and question binding |
-| [LQ1](learning-quality.md#lq1) | Freeze exercise demands, evidence cases and semester replay | 47+ / 57+ | Next · offline, no production edits |
-| [LQ2](learning-quality.md#lq2) · [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate demonstrated actions and protect hard reviews | 52+ / 60+ | Planned · conflicting due dates reproduced |
+| [LQ1](learning-quality.md#lq1) | Freeze exercise demands, evidence cases and semester replay | 47+ / 57+ | S1 baseline frozen · independent verification pending |
+| [LQ2](learning-quality.md#lq2) · [SK7](skills.md#sk7) = [MP9f.2](retention.md#mp9f2--separate-what-the-learner-can-do) | Separate demonstrated actions and protect hard reviews | 52+ / 60+ | S2 partial · paused before evidence sign-off |
 | [LQ3](learning-quality.md#lq3) · [MP9f.3](retention.md#mp9f3--bring-it-back-in-time) | Compare pacing policies, weekly cumulative work and pre-exam retests | 52+ / 60+ | Planned · compare before shipping |
 | [LQ4](learning-quality.md#lq4) | Verify teaching, assessment and held-out results | 47+ / 60+ | Planned · generated practice, not timed exams |
 | [LQ5a](visual-study-planning.md#lq5a) | Learner walkthrough and clickable Today → Week → Course mockup | 47+ / 57+ | Planned · owner approval gate |

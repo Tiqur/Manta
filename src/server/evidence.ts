@@ -6,6 +6,7 @@ import { allSchedules, studyDayStartHour, type TargetSchedule } from './reviews.
 import { makeHistory } from './history.ts'
 import { validMemory } from '../shared/memory.ts'
 import { buildCourseReadiness } from './course-readiness.ts'
+import { statementDemand } from '../shared/statement.ts'
 
 export const HISTORY_BACKFILL_SQL = `
 INSERT INTO history_fts(body,blockId,refId,kind,targetId,createdAt)
@@ -150,9 +151,9 @@ const optionalTables: readonly string[] = [
   'session_digests',
 ]
 export function exportEvidence(db: DatabaseSync) {
-  return Object.fromEntries(
+  return { ...Object.fromEntries(
     tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]),
-  )
+  ), conditionsVersion: 1 }
 }
 // Called inside the archive transaction, after restoring the owning turns.
 export function importEvidence(db: DatabaseSync, value: unknown) {
@@ -186,6 +187,16 @@ export function importEvidence(db: DatabaseSync, value: unknown) {
                     .prepare('SELECT * FROM assignment_parts WHERE assignmentId=? AND ordinal=?')
                     .get(key, Number(row.ordinal))
                 : db.prepare(`SELECT * FROM ${table} WHERE ${pk}=?`).get(key)
+        if (table === 'attempts') {
+          if (row.conditions === undefined && data.conditionsVersion === undefined) row.conditions = null
+          if (row.conditions !== null) {
+            const intended = JSON.parse(String(row.intended))
+            const frozen = object(JSON.parse(String(row.conditions)))
+            if (!Array.isArray(intended) || Object.keys(frozen).length !== intended.length ||
+              intended.some(id => !Object.hasOwn(frozen,id) || !['early','statement','ordinary','unsupported'].includes(String(frozen[id]))))
+              invalid('Invalid attempt conditions')
+          }
+        }
         if (table === 'tasks' && row.dismissed === undefined) row.dismissed = 0
         if (table === 'card_links') {
           row.sectionId ??= null
@@ -524,9 +535,26 @@ export function captureWork(db: DatabaseSync, turnId: string, input?: unknown) {
       invalid('Invalid targets')
     const exists = db.prepare('SELECT 1 FROM targets WHERE id=?')
     for (const id of ids) if (typeof id !== 'string' || !exists.get(id)) invalid('Unknown target')
+    // Capture before dispatch: a dispute while grading must never promote an
+    // early rehearsal to a due test. The assessment still has to pass its audit.
+    const schedules = ids.length ? allSchedules(db,Number(t.createdAt)) : new Map<string,TargetSchedule>()
+    const recall = db.prepare(`SELECT 1 FROM study_cards c LEFT JOIN focus f USING(blockId)
+      WHERE c.blockId=? AND c.kind='check' AND coalesce(f.format,'recall')='recall'`).get(t.blockId)
+    const conditions = Object.fromEntries(ids.map(id => {
+      const s = schedules.get(id)
+      if (s?.dueKey && !s.due && !s.readiness?.overdue) return [id,'early']
+      if (!recall) return [id,'ordinary']
+      const g = db.prepare('SELECT kind,title,action,countsWhen FROM scoped_targets WHERE id=?').get(id)
+      const prompt = String(t.problem).trim().toLowerCase()
+      const production = g && statementDemand(String(g.kind),String(g.action),String(g.countsWhen)) &&
+        prompt.includes(String(g.title).trim().toLowerCase()) &&
+        /^(state|give|define|recall|reconstruct|write|provide|recite)\b/.test(prompt) &&
+        !/\b(choose|select|true or false|which|fill in|hint|answer|prove|apply)\b|[=⇒→]|\(a\).*\(b\)/.test(prompt)
+      return [id,production?'statement':'unsupported']
+    }))
     db.prepare(
-      `INSERT INTO attempts(id,blockId,promptAsShown,intended,submittedAt,mode) VALUES(?,?,?,?,?,?)`,
-    ).run(turnId, t.blockId, t.problem, JSON.stringify(ids), t.createdAt, t.mode)
+      `INSERT INTO attempts(id,blockId,promptAsShown,intended,submittedAt,mode,conditions) VALUES(?,?,?,?,?,?,?)`,
+    ).run(turnId, t.blockId, t.problem, JSON.stringify(ids), t.createdAt, t.mode,JSON.stringify(conditions))
   }
   db.prepare('INSERT INTO attempt_work(turnId,attemptId,revision) VALUES(?,?,?)').run(
     turnId,

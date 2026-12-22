@@ -16,6 +16,7 @@ type Task = {
   reason?: string | null
   deadline: string | null
   targetId: string | null
+  recallPrompt?: string
   complete: boolean
   schedule?: {
     due?: boolean
@@ -234,6 +235,7 @@ export function Today({
   }
 
   async function quickCheck(task: Task) {
+    if (!task.recallPrompt) return
     wait(true)
     fail('')
     try {
@@ -243,7 +245,7 @@ export function Today({
         id: crypto.randomUUID(),
         title: 'Focused check',
         mode: 'practice',
-        problem: `State ${task.title} from memory, including all conditions.`,
+        problem: task.recallPrompt,
         format: 'recall',
         taskId: task.id,
         parent: active?.id ?? null,
@@ -390,7 +392,7 @@ export function Today({
                     {task.groupTitle && <span>Group: {task.groupTitle}</span>}
                     {!hasDetails && !task.groupTitle && <span>Manual session item</span>}
                   </div>
-                  {task.targetId && !task.complete && ['definition', 'theorem'].includes(task.kind ?? '') && (
+                  {task.targetId && !task.complete && task.recallPrompt && (
                     <button
                       type="button"
                       className="planQuickCheckBtn"
@@ -405,7 +407,7 @@ export function Today({
               {!isExpanded &&
                 task.targetId &&
                 !task.complete &&
-                ['definition', 'theorem'].includes(task.kind ?? '') && (
+                task.recallPrompt && (
                   <button disabled={busy || queueBusy} onClick={() => void quickCheck(task)}>
                     Quick Check
                   </button>

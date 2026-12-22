@@ -47,7 +47,7 @@ const target = {
   action: 'Factor quadratic',
   countsWhen: 'Unprompted',
 }
-test.each(['identical','disputed'])('S1 stored statement retrieval: %s', async branch => {
+test.each(['identical','disputed','pending'])('S2 stored statement retrieval: %s', async branch => {
   let day=5
   const clock=()=>new Date(2027,0,day,12).getTime()
   const {api,store,app}=setup(undefined,clock)
@@ -65,6 +65,10 @@ test.each(['identical','disputed'])('S1 stored statement retrieval: %s', async b
   const data=await tool.execute('coverage',{courseId:'analysis'})
   expect(JSON.parse((data.content[0] as {text:string}).text).courses[0].priorityTargets[0]).toMatchObject({targetId:id,countsWhen:criterion})
   const original='State uniform continuity from memory, including all conditions.'
+  async function dispute(){
+    const observationId=db.prepare("SELECT id FROM observations WHERE sourceRef='turn:turn-6'").get()!.id
+    await api('attempts/turn-6/override',{observationId,outcome:'unclear',reason:'Disputed aid'})
+  }
   async function attempt(problem:string){
     const turnId=`turn-${day}`,blockId=`block-${day}`
     const card={type:'study-card' as const,kind:'check' as const,courseId:'analysis',topic:problem,targetIds:[id]}
@@ -73,6 +77,7 @@ test.each(['identical','disputed'])('S1 stored statement retrieval: %s', async b
     const {active}=await api('workspace')
     await api('blocks',{...block,id:blockId,draft:text,problem,cardKind:card.kind,parent:active?.id??null,parentRevision:active?.revision??null,targetIds:card.targetIds})
     store.begin({...send,blockId,turnId,text})
+    if(day===7 && branch==='pending') await dispute()
     const grade=assessmentFor(db,turnId)!
     await grade.tool.execute('grade',{observations:[{targetId:id,sourceRef:`turn:${turnId}`,outcome:'correct',help:'independent',reason:'Correct dependencies',audit:{domain:'met',hypotheses:'met',quantifiers:'met',conclusion:'met',edgeCase:'na'}}]})
     store.finish(turnId,'complete','Correct',undefined,undefined,grade.commit)
@@ -85,21 +90,20 @@ test.each(['identical','disputed'])('S1 stored statement retrieval: %s', async b
   expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-06')
   expect(dossier()).toContain('Due recall')
   await attempt(branch==='identical'?original:'Give the full definition of uniform continuity.')
-  if(branch==='disputed'){
+  if(branch!=='identical'){
     expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-09')
     day=7
     await attempt('Reconstruct the definition of uniform continuity from memory.')
-    expect(allSchedules(db,clock()).get(id)?.dueKey).toBe('2027-01-09')
     day=8
-    const observationId=db.prepare("SELECT id FROM observations WHERE sourceRef='turn:turn-6'").get()!.id
-    await api('attempts/turn-6/override',{observationId,outcome:'unclear',reason:'Disputed aid'})
+    if(branch==='disputed') await dispute()
   }
   const restored=setup(undefined,clock)
   await restored.api('import',await api('export'))
   const schedule=allSchedules(db,clock()).get(id)
   expect(allSchedules(restored.store.db,clock()).get(id)).toEqual(schedule)
-  // Known S2 gaps: desired dates are Jan 9 and Jan 6 respectively.
-  expect(schedule?.dueKey).toBe(branch==='identical'?'2027-01-06':'2027-01-10')
+  expect(schedule?.dueKey).toBe(branch==='identical'?'2027-01-09':'2027-01-06')
+  expect(schedule?.advances).toBe(branch==='identical'?2:1)
+  expect(schedule?.retainedDays).toBe(branch==='identical'?1:undefined)
 })
 test('linked past exam evidence freezes at presentation, survives restore and respects disputes', async () => {
   const { api, app, store } = setup()

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { statementDemand, statementPrompt } from '../shared/statement.ts'
 import type { FastifyInstance } from 'fastify'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolArtifact, TaskMode } from '../shared/chat.ts'
@@ -66,7 +67,7 @@ export function taskState(db: DatabaseSync, now: number) {
     )
     const tasks = db
       .prepare(
-        `SELECT k.*,c.title course,g.kind,g.action,g.courseId FROM tasks k LEFT JOIN targets g ON g.id=k.targetId LEFT JOIN courses c ON c.id=g.courseId WHERE k.dismissed=0 ORDER BY CASE WHEN k.position IS NULL THEN 1 ELSE 0 END,k.position,k.deadline IS NULL,k.deadline,k.rowid`,
+        `SELECT k.*,c.title course,g.kind,g.action,g.title subject,g.countsWhen,g.courseId FROM tasks k LEFT JOIN targets g ON g.id=k.targetId LEFT JOIN courses c ON c.id=g.courseId WHERE k.dismissed=0 ORDER BY CASE WHEN k.position IS NULL THEN 1 ELSE 0 END,k.position,k.deadline IS NULL,k.deadline,k.rowid`,
       )
       .all()
       .map((t) => ({
@@ -74,6 +75,7 @@ export function taskState(db: DatabaseSync, now: number) {
         id: t.id, title: t.title, day: t.day, kind: t.kind,
         deadline: t.deadline, groupTitle: t.groupTitle, mode: t.mode,
         targetId: t.targetId,
+        recallPrompt: statementDemand(String(t.kind),String(t.action),String(t.countsWhen)) ? statementPrompt([String(t.subject)]) : undefined,
         complete: t.targetId ? completed.has(t.id) : !!t.done,
         schedule: schedules.get(String(t.targetId)),
       }))

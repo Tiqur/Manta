@@ -13,6 +13,7 @@ export const GAPS = [1, 3, 7, 14, 30, 60] as const
 export type ScheduleFormat = 'written' | 'mcq' | 'recall'
 
 export type ScheduleEvent = {
+  condition?: 'early' | 'statement' | 'unsupported' | 'ordinary'
   basis?: Basis
   targetId: string
   kind: TargetKind
@@ -80,7 +81,13 @@ export function foldSchedules(
 ): Map<string, TargetSchedule> {
   const today = dayNumber(studyDayKey(now, startHour))
   const byTarget = new Map<string, ScheduleEvent[]>()
+  const firstExposure = new Map<string,ScheduleEvent>()
   for (const e of events) {
+    if (!e.revision && e.taskKey && e.format !== 'recall') {
+      const key = exerciseKey(e.taskKey)
+      const old = firstExposure.get(key)
+      if (!old || e.submittedAt < old.submittedAt || (e.submittedAt === old.submittedAt && e.attemptId < old.attemptId)) firstExposure.set(key,e)
+    }
     const list = byTarget.get(e.targetId) ?? []
     list.push(e)
     byTarget.set(e.targetId, list)
@@ -104,6 +111,7 @@ export function foldSchedules(
       advances: 0,
     }
     let dueDay: number | null = null
+    let protectedExam = false
     const seen = new Set<string>()
     const presented = record ? new Set<string>() : undefined
     for (const e of list) {
@@ -112,15 +120,29 @@ export function foldSchedules(
       const fresh = !!task && !seen.has(task)
       // Preserve M9 credit semantics, but a re-labelled or previously rehearsed
       // exercise cannot supply new evidence, even after a dispute or early pass.
-      const canonical = presented ? exerciseKey(task) : ''
-      const novel = fresh && !presented?.has(canonical)
+      const canonical = exerciseKey(task)
+      const original = firstExposure.get(canonical)
+      const novel = fresh && !presented?.has(canonical) && (!original || original.attemptId===e.attemptId)
       presented?.add(canonical)
       if (task) seen.add(task)
-      if (e.bypassed) continue
+      if (e.bypassed || e.condition === 'unsupported') continue
       if (e.outcome === 'unclear' || e.help === 'unknown') continue
       if (!retires(e.kind, e.format)) continue
       const day = dayNumber(studyDayKey(e.submittedAt, startHour))
-      if (dueDay !== null && !fresh && e.outcome === 'correct' && e.help === 'independent') continue
+      const full = e.basis?.level==='exam' && e.basis.production && e.format!=='recall' && e.format!=='mcq'
+      if (e.outcome === 'correct' && e.help === 'independent') {
+        if (e.condition === 'early') continue
+        if (e.format !== 'recall' && e.taskKey && !novel && dueDay !== null) continue
+        // A routine success can show progress after help but cannot move
+        // the protected full problem's date or complete its check task.
+        if (protectedExam && !full) {
+          if (state.status!=='independent' && dueDay!==null && day>=dueDay)
+            record?.(e,'first',novel,dueDay)
+          continue
+        }
+        if (dueDay !== null && !fresh && !(e.condition === 'statement' && e.format === 'recall' && day >= dueDay)) continue
+      }
+      if (full && novel) protectedExam = true
       state.lastAt = e.submittedAt
       state.lastFailureMode = e.failureMode ?? null
       if (e.help === 'assisted' || e.outcome !== 'correct') {
@@ -176,7 +198,7 @@ export function retentionEvidence(
       return
     }
     if (
-      !fresh ||
+      (!fresh && !(event.condition === 'statement' && event.format === 'recall')) ||
       !event.taskKey?.trim() ||
       event.format === 'mcq' ||
       event.basis?.production === false
@@ -209,7 +231,7 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
     .prepare(
       `SELECT o.targetId AS targetId,g.kind AS kind,o.attemptId AS attemptId,a.submittedAt AS submittedAt,
         coalesce(f.format,CASE WHEN c.kind='check' THEN 'recall' ELSE 'written' END) format,a.promptAsShown AS taskKey,o.revision AS revision,o.outcome AS outcome,o.help AS help,o.failureMode AS failureMode
-       ,CASE WHEN t.ordinal=1 THEN cb.bases END bases FROM observations o
+        ,a.conditions,CASE WHEN t.ordinal=1 THEN cb.bases END bases FROM observations o
        JOIN assessments s ON s.id=o.assessmentId AND s.effective=1
        JOIN attempts a ON a.id=o.attemptId
         LEFT JOIN focus f ON f.blockId=a.blockId
@@ -222,7 +244,8 @@ export function loadScheduleEvents(db: DatabaseSync): ScheduleEvent[] {
        ORDER BY a.submittedAt,o.attemptId`,
     )
     .all()
-    .map(({ bases, ...row }) => {
+    .map(({ bases, conditions, ...row }) => {
+      if (conditions) row.condition = JSON.parse(String(conditions))[String(row.targetId)]
       const data = bases ? JSON.parse(String(bases)) : null
       return data && Object.hasOwn(data, String(row.targetId))
         ? { ...row, basis: data[String(row.targetId)] }
